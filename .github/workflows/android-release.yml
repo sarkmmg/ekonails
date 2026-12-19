@@ -45,7 +45,9 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: |
+          npm install --legacy-peer-deps
+          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capgo/capacitor-updater
 
       - name: Build production web bundle
         env:
@@ -68,9 +70,8 @@ jobs:
           zip -r ../dist.zip .
           cd ..
 
-      - name: Install Capacitor CLI and Android platform
+      - name: Sync Capacitor Android platform
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capgo/capacitor-updater
           if [ ! -d "android" ]; then
             npx cap add android
           fi
