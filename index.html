@@ -4,6 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#FAF8F5" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('ekonails_theme');
+          if (t !== 'dark' && t !== 'light') {
+            var raw = localStorage.getItem('ekonails_settings_v1');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && (parsed.theme === 'dark' || parsed.theme === 'light')) {
+                t = parsed.theme;
+              }
+            }
+          }
+          if (t === 'dark') {
+            document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#161311');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>EkoNails — ეკო • პედიკური და მანიკური გამოძახებით</title>
     <meta
       name="description"

@@ -1,0 +1,135 @@
+import { CarProfile, ThemeMode, TransportMode, UserSettings } from '../types';
+import { createDefaultSettings } from '../data/sampleData';
+
+export const THEME_STORAGE_KEY = 'ekonails_theme';
+export const SETTINGS_STORAGE_KEY = 'ekonails_settings_v1';
+
+const VALID_MODES: readonly TransportMode[] = ['car', 'taxi', 'transit'];
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
+}
+
+function sanitizeCarId(val: unknown, fallback: string): string {
+  const raw = String(val ?? '').trim();
+  if (/^[a-zA-Z0-9_-]{1,128}$/.test(raw)) return raw;
+  return fallback;
+}
+
+export function sanitizeCarsList(rawCars: unknown, fallbackCars: CarProfile[]): CarProfile[] {
+  if (!Array.isArray(rawCars) || rawCars.length === 0) {
+    return fallbackCars.map((c) => ({ ...c }));
+  }
+
+  const cleaned: CarProfile[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < Math.min(rawCars.length, 10); i++) {
+    const item = rawCars[i] as Partial<CarProfile> | null | undefined;
+    if (!item || typeof item !== 'object') continue;
+    const baseId = sanitizeCarId(item.id, `car-${i + 1}`);
+    const id = seenIds.has(baseId) ? `${baseId}-${i}` : baseId;
+    seenIds.add(id);
+
+    const name = String(item.name ?? '').trim().slice(0, 80) || `ავტომობილი ${i + 1}`;
+    cleaned.push({
+      id,
+      name,
+      consumptionPer100Km: clampNumber(item.consumptionPer100Km, 0, 40, 5.5),
+      fuelPricePerLiter: clampNumber(item.fuelPricePerLiter, 0, 20, 3.2),
+    });
+  }
+
+  return cleaned.length > 0 ? cleaned : fallbackCars.map((c) => ({ ...c }));
+}
+
+export function normalizeTheme(val: unknown, fallback: ThemeMode = 'light'): ThemeMode {
+  if (val === 'dark' || val === 'light') return val;
+  return fallback;
+}
+
+export function normalizeUserSettings(
+  raw: Partial<UserSettings> | null | undefined,
+  ownerId = 'local-user',
+  fallbackTheme: ThemeMode = 'light'
+): UserSettings {
+  const defaults = createDefaultSettings(ownerId);
+  if (!raw || typeof raw !== 'object') {
+    return { ...defaults, theme: fallbackTheme };
+  }
+
+  const cars = sanitizeCarsList(raw.cars, defaults.cars);
+  const rawActiveId = sanitizeCarId(raw.activeCarId, cars[0].id);
+  const activeCarId = cars.some((c) => c.id === rawActiveId) ? rawActiveId : cars[0].id;
+  const transportMode = VALID_MODES.includes(raw.transportMode as TransportMode)
+    ? (raw.transportMode as TransportMode)
+    : defaults.transportMode;
+
+  return {
+    ownerId: sanitizeCarId(ownerId || raw.ownerId, 'local-user'),
+    theme: normalizeTheme(raw.theme, fallbackTheme),
+    transportMode,
+    activeCarId,
+    cars,
+    taxiAvgFare: clampNumber(raw.taxiAvgFare, 0, 1000, defaults.taxiAvgFare),
+    transitFare: clampNumber(raw.transitFare, 0, 100, defaults.transitFare),
+    parkingRatePerHour: clampNumber(raw.parkingRatePerHour, 0, 100, defaults.parkingRatePerHour),
+    setupBufferMinutes: Math.round(
+      clampNumber(raw.setupBufferMinutes, 0, 120, defaults.setupBufferMinutes)
+    ),
+    googleCalendarSync: Boolean(raw.googleCalendarSync),
+    autoReminders:
+      typeof raw.autoReminders === 'boolean' ? raw.autoReminders : defaults.autoReminders,
+  };
+}
+
+export interface CloudSettingsDocPayload {
+  ownerId: string;
+  theme: ThemeMode;
+  transportMode: TransportMode;
+  activeCarId: string;
+  cars: CarProfile[];
+  taxiAvgFare: number;
+  transitFare: number;
+  parkingRatePerHour: number;
+  setupBufferMinutes: number;
+  googleCalendarSync: boolean;
+  autoReminders: boolean;
+}
+
+export function buildCloudSettingsPayload(
+  uid: string,
+  settings: UserSettings
+): CloudSettingsDocPayload {
+  const normalized = normalizeUserSettings(settings, uid, settings.theme);
+  return {
+    ownerId: uid,
+    theme: normalized.theme,
+    transportMode: normalized.transportMode,
+    activeCarId: normalized.activeCarId,
+    cars: normalized.cars,
+    taxiAvgFare: normalized.taxiAvgFare,
+    transitFare: normalized.transitFare,
+    parkingRatePerHour: normalized.parkingRatePerHour,
+    setupBufferMinutes: normalized.setupBufferMinutes,
+    googleCalendarSync: normalized.googleCalendarSync,
+    autoReminders: normalized.autoReminders,
+  };
+}
+
+export function readStoredTheme(): ThemeMode {
+  try {
+    const direct = localStorage.getItem(THEME_STORAGE_KEY);
+    if (direct === 'dark' || direct === 'light') return direct;
+    const rawSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (rawSettings) {
+      const parsed = JSON.parse(rawSettings) as Partial<UserSettings>;
+      if (parsed?.theme === 'dark' || parsed?.theme === 'light') return parsed.theme;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'light';
+}

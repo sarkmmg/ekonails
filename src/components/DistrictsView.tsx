@@ -35,7 +35,7 @@ type FilterChip = 'all' | 'scheduled' | 'waitlist' | 'regions' | 'overdue';
 
 interface DistrictsViewProps {
   clients: Client[];
-  onSaveClient: (client: Client, isNew: boolean) => void;
+  onSaveClient: (client: Client, isNew: boolean, onSaved?: () => void) => void;
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
 }
@@ -339,8 +339,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
           initialClient={editingClient}
           onClose={() => setIsClientModalOpen(false)}
           onSave={(c, isNew) => {
-            onSaveClient(c, isNew);
-            setIsClientModalOpen(false);
+            onSaveClient(c, isNew, () => setIsClientModalOpen(false));
           }}
         />
       )}

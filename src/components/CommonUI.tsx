@@ -115,8 +115,9 @@ export const ToastBanner: React.FC<{
 export const UpdateBanner: React.FC<{
   updateInfo: UpdateCheckResult | null;
   onDismiss: () => void;
+  onOpenDetails?: () => void;
   onApplyOta?: () => void;
-}> = ({ updateInfo, onDismiss, onApplyOta }) => {
+}> = ({ updateInfo, onDismiss, onOpenDetails, onApplyOta }) => {
   if (!updateInfo || !updateInfo.hasUpdate) return null;
 
   return (
@@ -126,14 +127,23 @@ export const UpdateBanner: React.FC<{
           <Download className="w-4 h-4 shrink-0" />
           <span>{ka.settings.updateAvailableBanner(updateInfo.latestVersion)}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {onOpenDetails && (
+            <button
+              type="button"
+              onClick={onOpenDetails}
+              className="px-2.5 py-1 rounded-lg bg-surface-card text-on-surface text-xs font-semibold border border-outline hover:bg-surface-variant transition-colors whitespace-nowrap"
+            >
+              {ka.changelog.btnDetails}
+            </button>
+          )}
           {updateInfo.otaBundleUrl && onApplyOta && (
             <button
               type="button"
               onClick={onApplyOta}
-              className="px-3 py-1 rounded-lg bg-surface-card text-on-surface font-semibold border border-outline flex items-center gap-1"
+              className="px-2.5 py-1 rounded-lg bg-surface-card text-on-surface text-xs font-semibold border border-outline flex items-center gap-1 whitespace-nowrap"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
               <span>{ka.settings.applyOta}</span>
             </button>
           )}
@@ -141,7 +151,7 @@ export const UpdateBanner: React.FC<{
             href={updateInfo.apkDownloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="px-3 py-1 rounded-lg bg-primary-deep text-on-primary-deep font-semibold"
+            className="px-2.5 py-1 rounded-lg bg-primary-deep text-on-primary-deep text-xs font-semibold whitespace-nowrap"
           >
             {ka.settings.downloadApk}
           </a>

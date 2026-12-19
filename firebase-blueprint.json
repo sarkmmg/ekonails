@@ -2,10 +2,11 @@
   "entities": {
     "UserSettings": {
       "title": "UserSettings",
-      "description": "Transport, vehicle fleet, parking rate, setup buffer, and integration settings for an EkoNails specialist.",
+      "description": "Theme, transport, vehicle fleet, parking rate, setup buffer, and integration settings for an EkoNails specialist.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
         "transportMode": { "type": "string", "enum": ["car", "taxi", "transit"] },
         "activeCarId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "cars": { "type": "array", "description": "Up to 10 user vehicle profiles" },
@@ -19,6 +20,7 @@
       },
       "required": [
         "ownerId",
+        "theme",
         "transportMode",
         "activeCarId",
         "cars",
@@ -176,9 +178,13 @@
     }
   },
   "firestore": {
+    "/users/{userId}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user private preferences document including theme, transport, parking, and integration settings (docId = 'preferences')."
+    },
     "/users/{userId}/profile/{docId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
-      "description": "Per-user private transport, parking, and integration settings document (docId = 'settings')."
+      "description": "Legacy per-user settings document retained read-only for seamless migration (docId = 'settings')."
     },
     "/users/{userId}/services/{serviceId}": {
       "schema": { "$ref": "#/entities/ServiceItem" },

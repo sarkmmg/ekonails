@@ -11,6 +11,7 @@ export function getLocalIsoDate(offsetDays = 0, baseDate = new Date()): string {
 export function createDefaultSettings(ownerId = 'local-user'): UserSettings {
   return {
     ownerId,
+    theme: 'light',
     transportMode: 'car',
     activeCarId: 'car-prius-2008',
     cars: [

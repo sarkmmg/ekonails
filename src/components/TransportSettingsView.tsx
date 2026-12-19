@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { CarProfile, TransportMode, UserSettings } from '../types';
 import { ka } from '../locales/ka';
@@ -15,6 +15,10 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
   const [draft, setDraft] = useState<UserSettings>(settings);
   const [addingCar, setAddingCar] = useState(false);
   const [newCarName, setNewCarName] = useState('');
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   const activeCar =
     draft.cars.find((c) => c.id === draft.activeCarId) || draft.cars[0];

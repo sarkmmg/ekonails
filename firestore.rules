@@ -47,17 +47,18 @@ service cloud.firestore {
     // Entity Validation Blueprints (Anti-Update-Gap)
     function isValidUserSettings(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'transportMode', 'activeCarId', 'cars',
+          'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars',
           'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
           'setupBufferMinutes', 'googleCalendarSync', 'autoReminders', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'transportMode', 'activeCarId', 'cars',
+          'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars',
           'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
           'setupBufferMinutes', 'googleCalendarSync', 'autoReminders', 'updatedAt'
         ])
         && data.ownerId == userId
         && isValidId(data.ownerId)
+        && data.theme in ['light', 'dark']
         && data.transportMode in ['car', 'taxi', 'transit']
         && isValidId(data.activeCarId)
         && data.cars is list
@@ -182,27 +183,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Per-user Private Settings
-    match /users/{userId}/profile/{docId} {
-      allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'settings';
+    // Per-user Private Preferences (Theme, Transport, Parking, Buffer, Integrations)
+    match /users/{userId}/settings/{docId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'preferences';
       allow list: if false;
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
-        && docId == 'settings'
+        && docId == 'preferences'
         && isValidUserSettings(incoming(), userId)
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedOwner(userId)
         && isValidId(userId)
-        && docId == 'settings'
+        && docId == 'preferences'
         && isValidUserSettings(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'transportMode', 'activeCarId', 'cars', 'taxiAvgFare',
+          'theme', 'transportMode', 'activeCarId', 'cars', 'taxiAvgFare',
           'transitFare', 'parkingRatePerHour', 'setupBufferMinutes',
           'googleCalendarSync', 'autoReminders', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Legacy Per-user Private Settings (Read-only migration fallback)
+    match /users/{userId}/profile/{docId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'settings';
+      allow list, create, update, delete: if false;
     }
 
     // Per-user Service Catalog

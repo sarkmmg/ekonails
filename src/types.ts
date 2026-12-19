@@ -1,7 +1,9 @@
+import type { ParsedReleaseNotes } from './utils/changelogParser';
+
 export type TransportMode = 'car' | 'taxi' | 'transit';
 export type ThemeMode = 'light' | 'dark';
 export type TabId = 'schedule' | 'districts' | 'import' | 'analytics';
-export type SettingsSubPage = 'hub' | 'transport' | 'services';
+export type SettingsSubPage = 'hub' | 'transport' | 'services' | 'changelog';
 export type ClientStatus = 'scheduled' | 'waitlist' | 'active';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
 export type TravelSource = 'live' | 'offline';
@@ -16,6 +18,7 @@ export interface CarProfile {
 
 export interface UserSettings {
   ownerId: string;
+  theme: ThemeMode;
   transportMode: TransportMode;
   activeCarId: string;
   cars: CarProfile[];
@@ -152,7 +155,10 @@ export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
+  releaseName: string;
+  publishedAt: string;
   releaseNotes: string;
+  parsedNotes: ParsedReleaseNotes;
   apkDownloadUrl: string;
   otaBundleUrl: string | null;
   checkedAt: string;

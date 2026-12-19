@@ -9,6 +9,7 @@ import {
   LogOut,
   MapPin,
   RotateCcw,
+  History,
 } from 'lucide-react';
 import { SettingsSubPage, UserSettings } from '../types';
 import { ka } from '../locales/ka';
@@ -222,20 +223,34 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           </div>
         </div>
 
-        {/* Check for Updates Button */}
-        <button
-          type="button"
-          disabled={checkingUpdate}
-          onClick={onCheckUpdate}
-          className="w-full h-11 rounded-2xl bg-surface-variant hover:bg-outline/60 text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors border border-outline/60"
-        >
-          <Download className="w-4 h-4 text-primary-deep" />
-          <span>
-            {checkingUpdate
-              ? ka.settings.checkingUpdates
-              : ka.settings.checkUpdatesBtn(CURRENT_APP_VERSION)}
-          </span>
-        </button>
+        {/* Check for Updates & Version History Buttons */}
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={onCheckUpdate}
+            className="w-full h-11 rounded-2xl bg-surface-variant hover:bg-outline/60 text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors border border-outline/60"
+          >
+            <Download className="w-4 h-4 text-primary-deep" />
+            <span>
+              {checkingUpdate
+                ? ka.settings.checkingUpdates
+                : ka.settings.checkUpdatesBtn(CURRENT_APP_VERSION)}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateSubPage('changelog')}
+            className="w-full h-11 rounded-2xl bg-surface-card hover:bg-surface-variant/70 text-on-surface text-sm font-semibold flex items-center justify-between px-4 transition-colors border border-outline"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <History className="w-4 h-4 text-primary-deep shrink-0" />
+              <span className="truncate">{ka.settings.changelogHistoryBtn}</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-on-surface-variant shrink-0" />
+          </button>
+        </div>
 
         {/* Secondary Reset Sample Data Action */}
         <button

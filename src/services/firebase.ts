@@ -29,6 +29,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 import { Appointment, Client, ServiceItem, UserSettings } from '../types';
+import { buildCloudSettingsPayload, normalizeUserSettings } from '../utils/settingsSync';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -208,49 +209,76 @@ function clampCoord(val: number, min: number, max: number, fallback: number): nu
   return Math.max(min, Math.min(max, val));
 }
 
-export async function loadUserSettingsCloud(uid: string): Promise<UserSettings | null> {
+export async function loadUserSettingsCloud(
+  uid: string,
+  fallbackTheme: 'light' | 'dark' = 'light'
+): Promise<{ settings: UserSettings; migratedFromLegacy: boolean } | null> {
   ensureFirebaseInit();
   if (!db) return null;
-  const path = `users/${uid}/profile/settings`;
+  const prefsPath = `users/${uid}/settings/preferences`;
   try {
-    const snap = await getDoc(doc(db, 'users', uid, 'profile', 'settings'));
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      ownerId: uid,
-      transportMode: data.transportMode,
-      activeCarId: data.activeCarId,
-      cars: data.cars,
-      taxiAvgFare: data.taxiAvgFare,
-      transitFare: data.transitFare,
-      parkingRatePerHour: data.parkingRatePerHour,
-      setupBufferMinutes: data.setupBufferMinutes,
-      googleCalendarSync: Boolean(data.googleCalendarSync),
-      autoReminders: Boolean(data.autoReminders),
-    };
+    const snap = await getDoc(doc(db, 'users', uid, 'settings', 'preferences'));
+    if (snap.exists()) {
+      return {
+        settings: normalizeUserSettings(snap.data() as Partial<UserSettings>, uid, fallbackTheme),
+        migratedFromLegacy: false,
+      };
+    }
+
+    // Fallback: check legacy path users/{uid}/profile/settings for seamless migration
+    const legacySnap = await getDoc(doc(db, 'users', uid, 'profile', 'settings'));
+    if (legacySnap.exists()) {
+      return {
+        settings: normalizeUserSettings(
+          legacySnap.data() as Partial<UserSettings>,
+          uid,
+          fallbackTheme
+        ),
+        migratedFromLegacy: true,
+      };
+    }
+
+    return null;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    handleFirestoreError(error, OperationType.GET, prefsPath);
   }
+}
+
+export function subscribeUserSettingsCloud(
+  uid: string,
+  onSettings: (settings: UserSettings) => void,
+  onError: (err: Error) => void,
+  fallbackTheme: 'light' | 'dark' = 'light'
+): () => void {
+  ensureFirebaseInit();
+  if (!db) return () => {};
+  const prefsPath = `users/${uid}/settings/preferences`;
+  return onSnapshot(
+    doc(db, 'users', uid, 'settings', 'preferences'),
+    (snap) => {
+      if (!snap.exists()) return;
+      onSettings(normalizeUserSettings(snap.data() as Partial<UserSettings>, uid, fallbackTheme));
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, prefsPath);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
 }
 
 export async function saveUserSettingsCloud(uid: string, settings: UserSettings): Promise<void> {
   ensureFirebaseInit();
   if (!db) return;
-  const path = `users/${uid}/profile/settings`;
+  const path = `users/${uid}/settings/preferences`;
+  const payload = {
+    ...buildCloudSettingsPayload(uid, settings),
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await setDoc(doc(db, 'users', uid, 'profile', 'settings'), {
-      ownerId: uid,
-      transportMode: settings.transportMode,
-      activeCarId: clampStr(settings.activeCarId, 128) || 'car-prius-2008',
-      cars: settings.cars.slice(0, 10),
-      taxiAvgFare: Math.max(0, Math.min(1000, Number(settings.taxiAvgFare) || 0)),
-      transitFare: Math.max(0, Math.min(100, Number(settings.transitFare) || 0)),
-      parkingRatePerHour: Math.max(0, Math.min(100, Number(settings.parkingRatePerHour) || 0)),
-      setupBufferMinutes: Math.max(0, Math.min(120, Number(settings.setupBufferMinutes) || 0)),
-      googleCalendarSync: Boolean(settings.googleCalendarSync),
-      autoReminders: Boolean(settings.autoReminders),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'users', uid, 'settings', 'preferences'), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -261,6 +289,15 @@ export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: bo
   if (!db) return;
   const path = `users/${uid}/services/${item.id}`;
   const ref = doc(db, 'users', uid, 'services', item.id);
+  let shouldCreate = isNew;
+  if (!shouldCreate) {
+    try {
+      const existingSnap = await getDoc(ref);
+      shouldCreate = !existingSnap.exists();
+    } catch {
+      shouldCreate = false;
+    }
+  }
   const payload = {
     id: item.id,
     ownerId: uid,
@@ -270,12 +307,12 @@ export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: bo
     price: Math.max(0, Math.min(5000, Number(item.price) || 0)),
     sortOrder: Math.max(-1000000, Math.min(1000000, Number(item.sortOrder) || 0)),
     updatedAt: serverTimestamp(),
-    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };
   try {
-    await setDoc(ref, payload, { merge: !isNew });
+    await setDoc(ref, payload, { merge: !shouldCreate });
   } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
@@ -295,6 +332,15 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
   if (!db) return;
   const path = `users/${uid}/clients/${client.id}`;
   const ref = doc(db, 'users', uid, 'clients', client.id);
+  let shouldCreate = isNew;
+  if (!shouldCreate) {
+    try {
+      const existingSnap = await getDoc(ref);
+      shouldCreate = !existingSnap.exists();
+    } catch {
+      shouldCreate = false;
+    }
+  }
   const payload = {
     id: client.id,
     ownerId: uid,
@@ -311,12 +357,12 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     status: client.status,
     lastVisitDate: /^\d{4}-\d{2}-\d{2}$/.test(client.lastVisitDate) ? client.lastVisitDate : '',
     updatedAt: serverTimestamp(),
-    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };
   try {
-    await setDoc(ref, payload, { merge: !isNew });
+    await setDoc(ref, payload, { merge: !shouldCreate });
   } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
@@ -336,6 +382,15 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
   if (!db) return;
   const path = `users/${uid}/appointments/${apt.id}`;
   const ref = doc(db, 'users', uid, 'appointments', apt.id);
+  let shouldCreate = isNew;
+  if (!shouldCreate) {
+    try {
+      const existingSnap = await getDoc(ref);
+      shouldCreate = !existingSnap.exists();
+    } catch {
+      shouldCreate = false;
+    }
+  }
   const serviceIds = (apt.serviceIds.length ? apt.serviceIds : ['srv-custom']).slice(0, 15);
   const serviceNames = (apt.serviceNames.length ? apt.serviceNames : ['სერვისი']).slice(0, 15);
 
@@ -372,12 +427,12 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
     notes: clampStr(apt.notes, 500),
     status: apt.status,
     updatedAt: serverTimestamp(),
-    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };
   try {
-    await setDoc(ref, payload, { merge: !isNew });
+    await setDoc(ref, payload, { merge: !shouldCreate });
   } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 

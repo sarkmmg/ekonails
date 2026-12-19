@@ -1,0 +1,445 @@
+import React from 'react';
+import {
+  Bug,
+  Calendar,
+  Download,
+  History,
+  RefreshCw,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { UpdateCheckResult } from '../types';
+import { ka } from '../locales/ka';
+import {
+  formatGeorgianReleaseDate,
+  hasAnyReleaseNotes,
+  normalizeVersion,
+  ParsedReleaseNotes,
+  ReleaseEntry,
+} from '../utils/changelogParser';
+
+interface ReleaseNotesSectionsProps {
+  parsed: ParsedReleaseNotes;
+}
+
+export const ReleaseNotesSections: React.FC<ReleaseNotesSectionsProps> = ({ parsed }) => {
+  if (!hasAnyReleaseNotes(parsed)) {
+    return (
+      <p className="text-sm text-on-surface-variant leading-relaxed py-2">
+        {ka.changelog.emptyNotes}
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {parsed.added.length > 0 && (
+        <section className="space-y-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-fits-container text-on-fits-container border border-fits/25">
+            <span aria-hidden="true">✨</span>
+            <span>{ka.changelog.catAdded}</span>
+          </div>
+          <ul className="space-y-1.5 pl-1">
+            {parsed.added.map((item, idx) => (
+              <li
+                key={`add-${idx}`}
+                className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-fits mt-2 shrink-0" />
+                <span className="min-w-0 break-words">{item}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {parsed.changed.length > 0 && (
+        <section className="space-y-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-tight-container text-on-tight-container border border-tight/25">
+            <span aria-hidden="true">🔄</span>
+            <span>{ka.changelog.catChanged}</span>
+          </div>
+          <ul className="space-y-1.5 pl-1">
+            {parsed.changed.map((item, idx) => (
+              <li
+                key={`chg-${idx}`}
+                className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-tight mt-2 shrink-0" />
+                <span className="min-w-0 break-words">{item}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {parsed.fixed.length > 0 && (
+        <section className="space-y-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-conflict-container text-on-conflict-container border border-conflict/25">
+            <span aria-hidden="true">🐛</span>
+            <span>{ka.changelog.catFixed}</span>
+          </div>
+          <ul className="space-y-1.5 pl-1">
+            {parsed.fixed.map((item, idx) => (
+              <li
+                key={`fix-${idx}`}
+                className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-conflict mt-2 shrink-0" />
+                <span className="min-w-0 break-words">{item}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {parsed.uncategorized.length > 0 && (
+        <section className="space-y-2">
+          {(parsed.added.length > 0 || parsed.changed.length > 0 || parsed.fixed.length > 0) && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-surface-variant text-on-surface-variant border border-outline">
+              <span>{ka.changelog.catGeneral}</span>
+            </div>
+          )}
+          <ul className="space-y-1.5 pl-1">
+            {parsed.uncategorized.map((item, idx) => (
+              <li
+                key={`gen-${idx}`}
+                className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-primary-deep mt-2 shrink-0" />
+                <span className="min-w-0 break-words">{item}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+};
+
+interface UpdateAvailableModalProps {
+  updateInfo: UpdateCheckResult | null;
+  isOpen: boolean;
+  isUpdatingOta: boolean;
+  onClose: () => void;
+  onUpdateNow: () => void;
+}
+
+export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
+  updateInfo,
+  isOpen,
+  isUpdatingOta,
+  onClose,
+  onUpdateNow,
+}) => {
+  if (!isOpen || !updateInfo || !updateInfo.hasUpdate) return null;
+
+  const formattedDate = formatGeorgianReleaseDate(updateInfo.publishedAt);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="update-available-modal-title"
+    >
+      <div className="w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="px-5 pt-5 pb-4 border-b border-outline flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Download className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 mb-1">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-fits-container text-on-fits-container">
+                  {ka.changelog.badgeNew}
+                </span>
+                {formattedDate && (
+                  <span className="text-[11px] font-medium text-on-surface-variant">
+                    {formattedDate}
+                  </span>
+                )}
+              </div>
+              <h2
+                id="update-available-modal-title"
+                className="text-base sm:text-lg font-bold text-on-surface leading-snug"
+              >
+                {ka.changelog.updateModalTitle(updateInfo.latestVersion)}
+              </h2>
+              <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
+                {ka.changelog.updateModalSubtitle(
+                  updateInfo.currentVersion,
+                  updateInfo.latestVersion
+                )}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={ka.common.close}
+            className="w-9 h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Categorized Release Notes */}
+        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0">
+          <ReleaseNotesSections parsed={updateInfo.parsedNotes} />
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-5 py-4 border-t border-outline bg-surface/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+          <button
+            type="button"
+            disabled={isUpdatingOta}
+            onClick={onClose}
+            className="h-11 px-4 rounded-2xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity"
+          >
+            {ka.changelog.btnLater}
+          </button>
+          <button
+            type="button"
+            disabled={isUpdatingOta}
+            onClick={onUpdateNow}
+            className="h-11 px-5 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-opacity disabled:opacity-60"
+          >
+            {isUpdatingOta ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>{isUpdatingOta ? ka.common.loading : ka.changelog.btnUpdateNow}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface PostUpdateWhatsNewModalProps {
+  release: ReleaseEntry | null;
+  onDismiss: () => void;
+}
+
+export const PostUpdateWhatsNewModal: React.FC<PostUpdateWhatsNewModalProps> = ({
+  release,
+  onDismiss,
+}) => {
+  if (!release) return null;
+
+  const formattedDate = formatGeorgianReleaseDate(release.publishedAt);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="post-update-whats-new-title"
+    >
+      <div className="w-full sm:max-w-lg max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="px-5 pt-5 pb-4 border-b border-outline flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container tabular-nums">
+                  v{release.version}
+                </span>
+                {formattedDate && (
+                  <span className="text-[11px] font-medium text-on-surface-variant">
+                    {formattedDate}
+                  </span>
+                )}
+              </div>
+              <h2
+                id="post-update-whats-new-title"
+                className="text-base sm:text-lg font-bold text-on-surface leading-snug"
+              >
+                {ka.changelog.whatsNewTitle(release.version)}
+              </h2>
+              <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
+                {ka.changelog.whatsNewSubtitle}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={ka.common.close}
+            className="w-9 h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Categorized Notes */}
+        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0">
+          <ReleaseNotesSections parsed={release.parsed} />
+        </div>
+
+        {/* Primary "გასაგებია" Button */}
+        <div className="px-5 py-4 border-t border-outline bg-surface/60">
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="w-full h-11 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity"
+          >
+            {ka.changelog.btnGotIt}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface ChangelogHistoryViewProps {
+  currentVersion: string;
+  releases: ReleaseEntry[];
+  source: 'github' | 'local';
+  loading: boolean;
+  onRefresh: () => void;
+}
+
+export const ChangelogHistoryView: React.FC<ChangelogHistoryViewProps> = ({
+  currentVersion,
+  releases,
+  source,
+  loading,
+  onRefresh,
+}) => {
+  const normalizedCurrent = normalizeVersion(currentVersion);
+
+  return (
+    <div className="space-y-4 max-w-2xl mx-auto">
+      {/* Top Summary Banner */}
+      <div className="rounded-3xl bg-surface-card border border-outline p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+            <History className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-on-surface flex items-center gap-2 flex-wrap">
+              <span>{ka.changelog.historySubtitle}</span>
+            </div>
+            <div className="flex items-center gap-2 mt-1 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container text-on-primary-container tabular-nums">
+                v{normalizedCurrent}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                  source === 'github'
+                    ? 'bg-fits-container text-on-fits-container'
+                    : 'bg-surface-variant text-on-surface-variant'
+                }`}
+              >
+                {source === 'github' ? ka.changelog.sourceGithub : ka.changelog.sourceOffline}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={loading}
+          onClick={onRefresh}
+          className="h-9 px-3.5 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>{ka.changelog.btnRefresh}</span>
+        </button>
+      </div>
+
+      {/* Loading Indicator */}
+      {loading && releases.length === 0 && (
+        <div className="rounded-3xl bg-surface-card border border-outline p-8 text-center text-sm text-on-surface-variant">
+          {ka.changelog.loadingHistory}
+        </div>
+      )}
+
+      {/* Chronological Release Cards */}
+      <div className="space-y-3.5">
+        {releases.map((release) => {
+          const isCurrent = normalizeVersion(release.version) === normalizedCurrent;
+          const dateLabel = formatGeorgianReleaseDate(release.publishedAt);
+          const counts = {
+            added: release.parsed.added.length,
+            changed: release.parsed.changed.length,
+            fixed: release.parsed.fixed.length,
+          };
+
+          return (
+            <article
+              key={`${release.version}-${release.source}`}
+              className="rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-outline/80">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary-deep text-on-primary-deep tabular-nums">
+                      v{release.version}
+                    </span>
+                    {isCurrent && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-fits-container text-on-fits-container">
+                        {ka.changelog.badgeCurrent}
+                      </span>
+                    )}
+                    {dateLabel && (
+                      <span className="inline-flex items-center gap-1 text-xs text-on-surface-variant">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>{dateLabel}</span>
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-[15px] font-bold text-on-surface leading-snug">
+                    {release.name}
+                  </h2>
+                </div>
+
+                {/* Compact Category Counters */}
+                {(counts.added > 0 || counts.changed > 0 || counts.fixed > 0) && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {counts.added > 0 && (
+                      <span
+                        title={ka.changelog.catAdded}
+                        className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-fits-container text-on-fits-container tabular-nums"
+                      >
+                        ✨ {counts.added}
+                      </span>
+                    )}
+                    {counts.changed > 0 && (
+                      <span
+                        title={ka.changelog.catChanged}
+                        className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-tight-container text-on-tight-container tabular-nums"
+                      >
+                        🔄 {counts.changed}
+                      </span>
+                    )}
+                    {counts.fixed > 0 && (
+                      <span
+                        title={ka.changelog.catFixed}
+                        className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-conflict-container text-on-conflict-container tabular-nums inline-flex items-center gap-1"
+                      >
+                        <Bug className="w-3 h-3" />
+                        <span>{counts.fixed}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <ReleaseNotesSections parsed={release.parsed} />
+            </article>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
