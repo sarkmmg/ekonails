@@ -33,13 +33,13 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "clean=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build production web bundle
         env:
@@ -64,7 +64,7 @@ jobs:
 
       - name: Install Capacitor CLI and Android platform
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capgo/capacitor-updater
+          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capgo/capacitor-updater
           if [ ! -d "android" ]; then
             npx cap add android
           fi
