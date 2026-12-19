@@ -2,14 +2,18 @@ name: Build and Release EkoNails Android APK
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g., v1.0.0)'
-        required: true
-        default: 'v1.0.0'
+        description: 'Release version tag (e.g., v1.0.10)'
+        required: false
+        default: ''
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -21,17 +25,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve release version
+      - name: Resolve release version and notes
         id: version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.version }}" ]; then
             TAG="${{ github.event.inputs.version }}"
           else
-            TAG="${GITHUB_REF#refs/tags/}"
+            TAG="v1.0.${{ github.run_number }}"
           fi
           CLEAN_VERSION="${TAG#v}"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "clean=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "notes=${COMMIT_MSG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -121,8 +127,8 @@ jobs:
           name: "EkoNails ${{ steps.version.outputs.tag }}"
           body: |
             ## EkoNails ${{ steps.version.outputs.tag }}
-            - **Android APK:** `EkoNails-${{ steps.version.outputs.tag }}.apk`
-            - **OTA Web Bundle:** `dist.zip` (`@capgo/capacitor-updater`)
+            ### 🔄 ცვლილებები
+            - ${{ steps.version.outputs.notes }}
           files: |
             EkoNails-${{ steps.version.outputs.tag }}.apk
             dist.zip
