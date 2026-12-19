@@ -1,0 +1,296 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateString(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalDateString(val) {
+      return val is string
+        && (val.size() == 0 || (val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$')));
+    }
+
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'transportMode', 'activeCarId', 'cars',
+          'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
+          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'transportMode', 'activeCarId', 'cars',
+          'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
+          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.transportMode in ['car', 'taxi', 'transit']
+        && isValidId(data.activeCarId)
+        && data.cars is list
+        && data.cars.size() >= 1
+        && data.cars.size() <= 10
+        && data.cars[0] is map
+        && data.taxiAvgFare is number && data.taxiAvgFare >= 0 && data.taxiAvgFare <= 1000
+        && data.transitFare is number && data.transitFare >= 0 && data.transitFare <= 100
+        && data.parkingRatePerHour is number && data.parkingRatePerHour >= 0 && data.parkingRatePerHour <= 100
+        && data.setupBufferMinutes is number && data.setupBufferMinutes >= 0 && data.setupBufferMinutes <= 120
+        && data.googleCalendarSync is bool
+        && data.autoReminders is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceItem(data, userId, serviceId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'durationMinutes',
+          'bufferMinutes', 'price', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'durationMinutes',
+          'bufferMinutes', 'price', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.id == serviceId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 600
+        && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 120
+        && data.price is number && data.price >= 0 && data.price <= 5000
+        && data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data, userId, clientId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'phone', 'city', 'district',
+          'street', 'apartment', 'accessNotes', 'nailNotes',
+          'lat', 'lng', 'status', 'lastVisitDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'phone', 'city', 'district',
+          'street', 'apartment', 'accessNotes', 'nailNotes',
+          'lat', 'lng', 'status', 'lastVisitDate', 'createdAt', 'updatedAt'
+        ])
+        && data.id == clientId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() <= 40
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.street is string && data.street.size() <= 160
+        && data.apartment is string && data.apartment.size() <= 80
+        && data.accessNotes is string && data.accessNotes.size() <= 300
+        && data.nailNotes is string && data.nailNotes.size() <= 500
+        && data.lat is number && data.lat >= 40 && data.lat <= 44
+        && data.lng is number && data.lng >= 39 && data.lng <= 47
+        && data.status in ['scheduled', 'waitlist', 'active']
+        && isValidOptionalDateString(data.lastVisitDate)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppointment(data, userId, appointmentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'clientId', 'clientName', 'clientPhone',
+          'city', 'district', 'street', 'apartment', 'accessNotes',
+          'lat', 'lng', 'date', 'startMinutes', 'serviceIds', 'serviceNames',
+          'baseDurationMinutes', 'bufferMinutes', 'useBuffer', 'totalDurationMinutes',
+          'paidParking', 'parkingCost', 'price', 'travelKm', 'travelMinutes',
+          'travelCost', 'travelSource', 'transportMode', 'calendarEventId',
+          'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'clientId', 'clientName', 'clientPhone',
+          'city', 'district', 'street', 'apartment', 'accessNotes',
+          'lat', 'lng', 'date', 'startMinutes', 'serviceIds', 'serviceNames',
+          'baseDurationMinutes', 'bufferMinutes', 'useBuffer', 'totalDurationMinutes',
+          'paidParking', 'parkingCost', 'price', 'travelKm', 'travelMinutes',
+          'travelCost', 'travelSource', 'transportMode', 'calendarEventId',
+          'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == appointmentId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.clientId is string && data.clientId.size() <= 128
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && data.clientPhone is string && data.clientPhone.size() <= 40
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.street is string && data.street.size() <= 160
+        && data.apartment is string && data.apartment.size() <= 80
+        && data.accessNotes is string && data.accessNotes.size() <= 300
+        && data.lat is number && data.lat >= 40 && data.lat <= 44
+        && data.lng is number && data.lng >= 39 && data.lng <= 47
+        && isValidDateString(data.date)
+        && data.startMinutes is number && data.startMinutes >= 0 && data.startMinutes <= 1439
+        && data.serviceIds is list && data.serviceIds.size() >= 1 && data.serviceIds.size() <= 15 && data.serviceIds[0] is string
+        && data.serviceNames is list && data.serviceNames.size() >= 1 && data.serviceNames.size() <= 15 && data.serviceNames[0] is string
+        && data.baseDurationMinutes is number && data.baseDurationMinutes >= 5 && data.baseDurationMinutes <= 720
+        && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 180
+        && data.useBuffer is bool
+        && data.totalDurationMinutes is number && data.totalDurationMinutes >= 5 && data.totalDurationMinutes <= 900
+        && data.paidParking is bool
+        && data.parkingCost is number && data.parkingCost >= 0 && data.parkingCost <= 500
+        && data.price is number && data.price >= 0 && data.price <= 10000
+        && data.travelKm is number && data.travelKm >= 0 && data.travelKm <= 1000
+        && data.travelMinutes is number && data.travelMinutes >= 0 && data.travelMinutes <= 1000
+        && data.travelCost is number && data.travelCost >= 0 && data.travelCost <= 1000
+        && data.travelSource in ['live', 'offline']
+        && data.transportMode in ['car', 'taxi', 'transit']
+        && data.calendarEventId is string && data.calendarEventId.size() <= 200
+        && data.notes is string && data.notes.size() <= 500
+        && data.status in ['scheduled', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Per-user Private Settings
+    match /users/{userId}/profile/{docId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'settings';
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && docId == 'settings'
+        && isValidUserSettings(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && docId == 'settings'
+        && isValidUserSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'transportMode', 'activeCarId', 'cars', 'taxiAvgFare',
+          'transitFare', 'parkingRatePerHour', 'setupBufferMinutes',
+          'googleCalendarSync', 'autoReminders', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Per-user Service Catalog
+    match /users/{userId}/services/{serviceId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(serviceId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(serviceId)
+        && isValidServiceItem(incoming(), userId, serviceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(serviceId)
+        && isValidServiceItem(incoming(), userId, serviceId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'durationMinutes', 'bufferMinutes', 'price', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(serviceId);
+    }
+
+    // Per-user Client Directory (Private PII)
+    match /users/{userId}/clients/{clientId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(clientId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(clientId)
+        && isValidClient(incoming(), userId, clientId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(clientId)
+        && isValidClient(incoming(), userId, clientId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'city', 'district', 'street', 'apartment',
+          'accessNotes', 'nailNotes', 'lat', 'lng', 'status', 'lastVisitDate', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(clientId);
+    }
+
+    // Per-user Appointments Schedule
+    match /users/{userId}/appointments/{appointmentId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appointmentId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming(), userId, appointmentId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming(), userId, appointmentId)
+        && existing().status == 'scheduled'
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Reschedule or edit appointment details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientId', 'clientName', 'clientPhone', 'city', 'district',
+            'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
+            'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
+            'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
+            'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
+            'travelSource', 'transportMode', 'calendarEventId', 'notes', 'updatedAt'
+          ])
+          ||
+          // Action 2: Transition status to completed or cancelled
+          (
+            incoming().status in ['completed', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appointmentId);
+    }
+  }
+}

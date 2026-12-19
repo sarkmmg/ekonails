@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="ka"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EkoNails — სერვისები და ფასები</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'analytics-dark-start': '#2C221E',
+        'analytics-dark-end': '#45332C',
+        'on-analytics-dark': '#FAF8F5',
+        'light-primary': '#C87D6B',
+        'light-on-primary': '#2C221E',
+        'light-primary-deep': '#9E5645',
+        'light-on-primary-deep': '#FFFFFF',
+        'light-primary-container': '#FFEDE9',
+        'light-on-primary-container': '#542014',
+        'light-surface': '#FAF8F5',
+        'light-on-surface': '#2C221E',
+        'light-surface-card': '#FFFFFF',
+        'light-on-surface-card': '#2C221E',
+        'light-surface-variant': '#F3EDE6',
+        'light-on-surface-variant': '#66554F',
+        'light-outline': '#E9E2DA',
+        'light-fits': '#2E6B4B',
+        'light-on-fits': '#FFFFFF',
+        'light-fits-container': '#EAF5EE',
+        'light-on-fits-container': '#1E4A33',
+        'light-tight': '#9E5A14',
+        'light-on-tight': '#FFFFFF',
+        'light-tight-container': '#FDF3E6',
+        'light-on-tight-container': '#6B3C0A',
+        'light-conflict': '#B33636',
+        'light-on-conflict': '#FFFFFF',
+        'light-conflict-container': '#FCECEC',
+        'light-on-conflict-container': '#781D1D',
+        'dark-primary': '#D68A77',
+        'dark-on-primary': '#211410',
+        'dark-primary-deep': '#D68A77',
+        'dark-on-primary-deep': '#211410',
+        'dark-primary-container': '#4A261E',
+        'dark-on-primary-container': '#FFDAD2',
+        'dark-surface': '#161311',
+        'dark-on-surface': '#F5EFEA',
+        'dark-surface-card': '#211C19',
+        'dark-on-surface-card': '#F5EFEA',
+        'dark-surface-variant': '#2B2420',
+        'dark-on-surface-variant': '#C7B8B0',
+        'dark-outline': '#382F2B',
+        'dark-fits': '#76C89B',
+        'dark-on-fits': '#0F2E1E',
+        'dark-fits-container': '#183325',
+        'dark-on-fits-container': '#B9EBD0',
+        'dark-tight': '#F0AE5B',
+        'dark-on-tight': '#2E1A04',
+        'dark-tight-container': '#362411',
+        'dark-on-tight-container': '#FAD5A5',
+        'dark-conflict': '#F08A8A',
+        'dark-on-conflict': '#360D0D',
+        'dark-conflict-container': '#3B1818',
+        'dark-on-conflict-container': '#F9BDBD',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Noto Sans Georgian"', 'sans-serif'],
+        'title': ['"Noto Sans Georgian"', 'sans-serif'],
+        'body': ['"Noto Sans Georgian"', 'sans-serif'],
+        'label': ['"Noto Sans Georgian"', 'sans-serif'],
+        'numeric': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '15px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'numeric-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'numeric-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+  <div class="min-h-[884px] max-w-[390px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Contextual Header + Sticky + დამატება -->
+    <header class="sticky top-0 z-30 bg-light-surface dark:bg-dark-surface border-b border-light-outline dark:border-dark-outline px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm min-w-0">
+        <a href="../settings/SettingsHub.html" aria-label="უკან პარამეტრებში" class="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline text-light-on-surface dark:text-dark-on-surface shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+        </a>
+        <h1 class="font-headline text-headline-md truncate" data-design-text-token="headline-md">სერვისები და ფასები</h1>
+      </div>
+
+      <button type="button" onclick="addServiceCard()" class="inline-flex items-center gap-1 px-gutter-md py-gutter-sm rounded-full bg-light-primary-deep dark:bg-dark-primary-deep text-light-on-primary-deep dark:text-dark-on-primary-deep font-label text-label-md whitespace-nowrap shrink-0">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+        <span data-design-text-token="label-md">+ დამატება</span>
+      </button>
+    </header>
+
+    <!-- Editable Service Cards -->
+    <main id="services-list" class="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
+
+      <!-- Service Card 1 -->
+      <article class="bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <input type="text" value="სმარტ პედიკური" aria-label="სერვისის სახელი" class="flex-1 min-w-0 rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-title text-title-md">
+          <button type="button" aria-label="წაშლა" class="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT bg-light-conflict-container dark:bg-dark-conflict-container text-light-on-conflict-container dark:text-dark-on-conflict-container shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-gutter-xs">
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">დრო (წთ)</span>
+            <input type="text" value="75" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">± ბუფერი</span>
+            <input type="text" value="15" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">ფასი (₾)</span>
+            <input type="text" value="90" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+        </div>
+      </article>
+
+      <!-- Service Card 2 -->
+      <article class="bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <input type="text" value="სამედიცინო პედიკური" aria-label="სერვისის სახელი" class="flex-1 min-w-0 rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-title text-title-md">
+          <button type="button" aria-label="წაშლა" class="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT bg-light-conflict-container dark:bg-dark-conflict-container text-light-on-conflict-container dark:text-dark-on-conflict-container shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-gutter-xs">
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">დრო (წთ)</span>
+            <input type="text" value="90" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">± ბუფერი</span>
+            <input type="text" value="15" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">ფასი (₾)</span>
+            <input type="text" value="135" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+        </div>
+      </article>
+
+      <!-- Service Card 3 -->
+      <article class="bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <input type="text" value="მანიკური + გამაგრება" aria-label="სერვისის სახელი" class="flex-1 min-w-0 rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-title text-title-md">
+          <button type="button" aria-label="წაშლა" class="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT bg-light-conflict-container dark:bg-dark-conflict-container text-light-on-conflict-container dark:text-dark-on-conflict-container shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-gutter-xs">
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">დრო (წთ)</span>
+            <input type="text" value="60" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">± ბუფერი</span>
+            <input type="text" value="10" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">ფასი (₾)</span>
+            <input type="text" value="90" class="w-full rounded-DEFAULT bg-light-surface-variant dark:bg-dark-surface-variant border border-light-outline dark:border-dark-outline px-gutter-sm py-gutter-xs font-numeric text-body-md tabular-nums">
+          </label>
+        </div>
+      </article>
+
+    </main>
+  </div>
+
+  <script>
+    function applySavedTheme() {
+      try {
+        if (localStorage.getItem('ekonails_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    }
+    function addServiceCard() {
+      const list = document.getElementById('services-list');
+      const card = list.firstElementChild.cloneNode(true);
+      card.querySelector('input').value = 'ახალი სერვისი';
+      list.prepend(card);
+    }
+    applySavedTheme();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,1013 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Clock,
+  ArrowRight,
+  ParkingCircle,
+  CalendarArrowUp,
+  UserX,
+  AlertOctagon,
+} from 'lucide-react';
+import {
+  Appointment,
+  CascadeShiftItem,
+  Client,
+  RouteEstimate,
+  ServiceItem,
+  UserSettings,
+} from '../types';
+import { ka } from '../locales/ka';
+import {
+  addDaysToIso,
+  analyzeBidirectionalFit,
+  calculateHourlyParking,
+  calculateTravelCost,
+  computeCascadeShifts,
+  filterCities,
+  filterDistricts,
+  filterStreets,
+  formatDurationKa,
+  minutesToTime,
+  resolveLocationCoords,
+  timeToMinutes,
+} from '../utils/scheduling';
+import { computeRouteWithFallback, fetchPlaceAutocomplete } from '../services/routing';
+import { LocationAutocompleteInput } from './CommonUI';
+
+export interface BookingResolutionPayload {
+  appointment: Appointment;
+  isEdit: boolean;
+  newClient?: Client;
+  cascadeShifts?: CascadeShiftItem[];
+  moveNextToDate?: { appointmentId: string; newDate: string };
+  unscheduleNextId?: string;
+}
+
+interface BookingSheetModalProps {
+  isOpen: boolean;
+  initialDate: string;
+  initialStartMinutes?: number | null;
+  editingAppointment: Appointment | null;
+  prefillClient: Client | null;
+  clients: Client[];
+  services: ServiceItem[];
+  appointments: Appointment[];
+  settings: UserSettings;
+  onClose: () => void;
+  onConfirmSave: (payload: BookingResolutionPayload) => void;
+}
+
+export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
+  isOpen,
+  initialDate,
+  initialStartMinutes,
+  editingAppointment,
+  prefillClient,
+  clients,
+  services,
+  appointments,
+  settings,
+  onClose,
+  onConfirmSave,
+}) => {
+  const sessionTokenRef = useRef(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
+  const [selectedClientId, setSelectedClientId] = useState<string>('');
+  const [clientName, setClientName] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [city, setCity] = useState('თბილისი');
+  const [district, setDistrict] = useState('საბურთალო');
+  const [street, setStreet] = useState('');
+  const [apartment, setApartment] = useState('');
+  const [accessNotes, setAccessNotes] = useState('');
+  const [date, setDate] = useState(initialDate);
+  const [timeStr, setTimeStr] = useState('12:00');
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [useBuffer, setUseBuffer] = useState(false);
+  const [paidParking, setPaidParking] = useState(settings.transportMode === 'car');
+  const [notes, setNotes] = useState('');
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  // Live Google Maps route overrides for A -> New and New -> B
+  const [liveRouteFromPrev, setLiveRouteFromPrev] = useState<RouteEstimate | null>(null);
+  const [liveRouteToNext, setLiveRouteToNext] = useState<RouteEstimate | null>(null);
+
+  // Interactive Resolution Card custom shift inputs
+  const [shiftHours, setShiftHours] = useState(0);
+  const [shiftMins, setShiftMins] = useState(0);
+
+  // Reset form when opening
+  useEffect(() => {
+    if (!isOpen) return;
+    setValidationError(null);
+
+    if (editingAppointment) {
+      setClientMode(editingAppointment.clientId ? 'existing' : 'new');
+      setSelectedClientId(editingAppointment.clientId || '');
+      setClientName(editingAppointment.clientName);
+      setClientPhone(editingAppointment.clientPhone);
+      setCity(editingAppointment.city);
+      setDistrict(editingAppointment.district);
+      setStreet(editingAppointment.street);
+      setApartment(editingAppointment.apartment);
+      setAccessNotes(editingAppointment.accessNotes);
+      setDate(editingAppointment.date);
+      setTimeStr(minutesToTime(editingAppointment.startMinutes));
+      setSelectedServiceIds(
+        editingAppointment.serviceIds.length ? editingAppointment.serviceIds : services[0] ? [services[0].id] : []
+      );
+      setUseBuffer(editingAppointment.useBuffer);
+      setPaidParking(editingAppointment.paidParking);
+      setNotes(editingAppointment.notes);
+    } else if (prefillClient) {
+      setClientMode('existing');
+      setSelectedClientId(prefillClient.id);
+      setClientName(prefillClient.name);
+      setClientPhone(prefillClient.phone);
+      setCity(prefillClient.city);
+      setDistrict(prefillClient.district);
+      setStreet(prefillClient.street);
+      setApartment(prefillClient.apartment);
+      setAccessNotes(prefillClient.accessNotes);
+      setDate(initialDate);
+      setTimeStr(minutesToTime(initialStartMinutes ?? 720));
+      setSelectedServiceIds(services[0] ? [services[0].id] : []);
+      setUseBuffer(false);
+      setPaidParking(settings.transportMode === 'car');
+      setNotes('');
+    } else {
+      const firstClient = clients[0];
+      setClientMode(firstClient ? 'existing' : 'new');
+      setSelectedClientId(firstClient?.id || '');
+      setClientName(firstClient?.name || '');
+      setClientPhone(firstClient?.phone || '');
+      setCity(firstClient?.city || 'თბილისი');
+      setDistrict(firstClient?.district || 'საბურთალო');
+      setStreet(firstClient?.street || '');
+      setApartment(firstClient?.apartment || '');
+      setAccessNotes(firstClient?.accessNotes || '');
+      setDate(initialDate);
+      setTimeStr(minutesToTime(initialStartMinutes ?? 710));
+      setSelectedServiceIds(services[0] ? [services[0].id] : []);
+      setUseBuffer(false);
+      setPaidParking(settings.transportMode === 'car');
+      setNotes('');
+    }
+  }, [isOpen, editingAppointment, prefillClient, initialDate, initialStartMinutes, clients, services, settings.transportMode]);
+
+  const handleSelectExistingClient = (id: string) => {
+    setSelectedClientId(id);
+    const found = clients.find((c) => c.id === id);
+    if (found) {
+      setClientName(found.name);
+      setClientPhone(found.phone);
+      setCity(found.city);
+      setDistrict(found.district);
+      setStreet(found.street);
+      setApartment(found.apartment);
+      setAccessNotes(found.accessNotes);
+    }
+  };
+
+  const toggleService = (serviceId: string) => {
+    setSelectedServiceIds((prev) =>
+      prev.includes(serviceId) ? prev.filter((id) => id !== serviceId) : [...prev, serviceId]
+    );
+  };
+
+  const selectedServices = useMemo(
+    () => services.filter((s) => selectedServiceIds.includes(s.id)),
+    [services, selectedServiceIds]
+  );
+
+  const baseDuration = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + s.durationMinutes, 0) || 60,
+    [selectedServices]
+  );
+
+  const bufferDuration = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + s.bufferMinutes, 0),
+    [selectedServices]
+  );
+
+  const totalDuration = baseDuration + (useBuffer ? bufferDuration : 0);
+
+  const totalPrice = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + s.price, 0),
+    [selectedServices]
+  );
+
+  const parkingCost = useMemo(
+    () =>
+      calculateHourlyParking(
+        totalDuration,
+        settings.parkingRatePerHour,
+        settings.transportMode,
+        paidParking
+      ),
+    [totalDuration, settings.parkingRatePerHour, settings.transportMode, paidParking]
+  );
+
+  const targetCoords = useMemo(
+    () => resolveLocationCoords(city, district, street),
+    [city, district, street]
+  );
+
+  const proposedStartMinutes = useMemo(() => timeToMinutes(timeStr), [timeStr]);
+
+  // Preliminary analysis to identify Prev (A) and Next (B)
+  const baseAnalysis = useMemo(
+    () =>
+      analyzeBidirectionalFit({
+        date,
+        proposedStartMinutes,
+        totalDurationMinutes: totalDuration,
+        targetCoords,
+        dayAppointments: appointments,
+        settings,
+        editingAppointmentId: editingAppointment?.id || null,
+      }),
+    [date, proposedStartMinutes, totalDuration, targetCoords, appointments, settings, editingAppointment]
+  );
+
+  // Fetch live Routes API estimates for Prev -> New and New -> Next (debounced & deduplicated)
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+
+    const timer = window.setTimeout(() => {
+      if (baseAnalysis.prevAppointment) {
+        void computeRouteWithFallback(
+          { lat: baseAnalysis.prevAppointment.lat, lng: baseAnalysis.prevAppointment.lng },
+          targetCoords,
+          settings.transportMode
+        ).then((est) => {
+          if (active) setLiveRouteFromPrev(est);
+        });
+      } else {
+        setLiveRouteFromPrev(null);
+      }
+
+      if (baseAnalysis.nextAppointment) {
+        void computeRouteWithFallback(
+          targetCoords,
+          { lat: baseAnalysis.nextAppointment.lat, lng: baseAnalysis.nextAppointment.lng },
+          settings.transportMode
+        ).then((est) => {
+          if (active) setLiveRouteToNext(est);
+        });
+      } else {
+        setLiveRouteToNext(null);
+      }
+    }, 220);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    isOpen,
+    baseAnalysis.prevAppointment?.id,
+    baseAnalysis.nextAppointment?.id,
+    targetCoords.lat,
+    targetCoords.lng,
+    settings.transportMode,
+  ]);
+
+  // Final bidirectional fit analysis with live route overrides
+  const analysis = useMemo(
+    () =>
+      analyzeBidirectionalFit({
+        date,
+        proposedStartMinutes,
+        totalDurationMinutes: totalDuration,
+        targetCoords,
+        dayAppointments: appointments,
+        settings,
+        editingAppointmentId: editingAppointment?.id || null,
+        routeOverrideFromPrev: liveRouteFromPrev,
+        routeOverrideToNext: liveRouteToNext,
+      }),
+    [
+      date,
+      proposedStartMinutes,
+      totalDuration,
+      targetCoords,
+      appointments,
+      settings,
+      editingAppointment,
+      liveRouteFromPrev,
+      liveRouteToNext,
+    ]
+  );
+
+  // Pre-fill custom shift inputs ONLY when requiredShiftBMinutes > 0
+  useEffect(() => {
+    if (analysis.requiredShiftBMinutes > 0) {
+      setShiftHours(Math.floor(analysis.requiredShiftBMinutes / 60));
+      setShiftMins(analysis.requiredShiftBMinutes % 60);
+    } else {
+      setShiftHours(0);
+      setShiftMins(0);
+    }
+  }, [analysis.requiredShiftBMinutes, analysis.nextAppointment?.id]);
+
+  const customShiftTotal = Math.max(0, shiftHours * 60 + shiftMins);
+
+  // Real-time cascade detection for shifting Next Client (B)
+  const cascadeShifts = useMemo(() => {
+    if (!analysis.nextAppointment || analysis.requiredShiftBMinutes <= 0 || customShiftTotal <= 0) {
+      return [];
+    }
+    return computeCascadeShifts(
+      analysis.nextAppointment,
+      customShiftTotal,
+      appointments,
+      settings,
+      editingAppointment?.id || null
+    );
+  }, [
+    analysis.nextAppointment,
+    analysis.requiredShiftBMinutes,
+    customShiftTotal,
+    appointments,
+    settings,
+    editingAppointment,
+  ]);
+
+  const citySuggestions = useMemo(
+    () =>
+      filterCities(city).map((c) => ({
+        id: c.name,
+        mainText: c.name,
+        secondaryText: c.region,
+        source: 'offline' as const,
+      })),
+    [city]
+  );
+
+  const districtSuggestions = useMemo(
+    () =>
+      filterDistricts(city, district).map((d) => ({
+        id: `${d.city}-${d.name}`,
+        mainText: d.name,
+        secondaryText: d.city,
+        source: 'offline' as const,
+      })),
+    [city, district]
+  );
+
+  const streetSuggestions = useMemo(
+    () =>
+      filterStreets(city, district, street).map((s) => ({
+        id: `${s.city}-${s.district}-${s.name}`,
+        mainText: s.name,
+        secondaryText: `${s.city}, ${s.district}`,
+        source: 'offline' as const,
+      })),
+    [city, district, street]
+  );
+
+  if (!isOpen) return null;
+
+  const buildPayload = (extra?: Partial<BookingResolutionPayload>): BookingResolutionPayload | null => {
+    if (!clientName.trim()) {
+      setValidationError(ka.booking.validationNameRequired);
+      return null;
+    }
+    if (!city.trim()) {
+      setValidationError(ka.booking.validationCityRequired);
+      return null;
+    }
+    if (selectedServices.length === 0) {
+      setValidationError(ka.booking.validationServiceRequired);
+      return null;
+    }
+
+    setValidationError(null);
+    const travel = analysis.travelFromPrev || { distanceKm: 4.0, durationMinutes: 14, source: 'offline' as const };
+    const travelCost = calculateTravelCost(travel.distanceKm, settings.transportMode, settings);
+
+    let newClient: Client | undefined;
+    let resolvedClientId = selectedClientId;
+
+    if (clientMode === 'new' && !editingAppointment) {
+      resolvedClientId = `cli-${Date.now()}`;
+      newClient = {
+        id: resolvedClientId,
+        ownerId: settings.ownerId,
+        name: clientName.trim(),
+        phone: clientPhone.trim(),
+        city: city.trim(),
+        district: district.trim(),
+        street: street.trim(),
+        apartment: apartment.trim(),
+        accessNotes: accessNotes.trim(),
+        nailNotes: notes.trim(),
+        lat: targetCoords.lat,
+        lng: targetCoords.lng,
+        status: 'scheduled',
+        lastVisitDate: '',
+      };
+    }
+
+    const appointment: Appointment = {
+      id: editingAppointment?.id || `apt-${Date.now()}`,
+      ownerId: editingAppointment?.ownerId || settings.ownerId,
+      clientId: resolvedClientId,
+      clientName: clientName.trim(),
+      clientPhone: clientPhone.trim(),
+      city: city.trim(),
+      district: district.trim(),
+      street: street.trim(),
+      apartment: apartment.trim(),
+      accessNotes: accessNotes.trim(),
+      lat: targetCoords.lat,
+      lng: targetCoords.lng,
+      date,
+      startMinutes: proposedStartMinutes,
+      serviceIds: selectedServices.map((s) => s.id),
+      serviceNames: selectedServices.map((s) => s.name),
+      baseDurationMinutes: baseDuration,
+      bufferMinutes: bufferDuration,
+      useBuffer,
+      totalDurationMinutes: totalDuration,
+      paidParking: settings.transportMode === 'car' ? paidParking : false,
+      parkingCost,
+      price: totalPrice,
+      travelKm: travel.distanceKm,
+      travelMinutes: travel.durationMinutes,
+      travelCost,
+      travelSource: travel.source,
+      transportMode: settings.transportMode,
+      calendarEventId: editingAppointment?.calendarEventId || '',
+      notes: notes.trim(),
+      status: editingAppointment?.status || 'scheduled',
+    };
+
+    return {
+      appointment,
+      isEdit: Boolean(editingAppointment),
+      newClient,
+      ...extra,
+    };
+  };
+
+  const handleSaveDirect = (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = buildPayload();
+    if (payload) onConfirmSave(payload);
+  };
+
+  const handleShiftAndSave = () => {
+    const payload = buildPayload({ cascadeShifts });
+    if (payload) onConfirmSave(payload);
+  };
+
+  const handleMoveNextToTomorrow = () => {
+    if (!analysis.nextAppointment) return;
+    const payload = buildPayload({
+      moveNextToDate: {
+        appointmentId: analysis.nextAppointment.id,
+        newDate: addDaysToIso(date, 1),
+      },
+    });
+    if (payload) onConfirmSave(payload);
+  };
+
+  const handleUnscheduleNext = () => {
+    if (!analysis.nextAppointment) return;
+    const payload = buildPayload({
+      unscheduleNextId: analysis.nextAppointment.id,
+    });
+    if (payload) onConfirmSave(payload);
+  };
+
+  const verdictStyle =
+    analysis.verdict === 'fits'
+      ? {
+          box: 'bg-fits-container border-fits/30 text-on-fits-container',
+          icon: CheckCircle2,
+          label: ka.booking.verdictFits,
+        }
+      : analysis.verdict === 'tight'
+        ? {
+            box: 'bg-tight-container border-tight/30 text-on-tight-container',
+            icon: AlertTriangle,
+            label: ka.booking.verdictTight,
+          }
+        : {
+            box: 'bg-conflict-container border-conflict/30 text-on-conflict-container',
+            icon: XCircle,
+            label: ka.booking.verdictConflict,
+          };
+  const VerdictIcon = verdictStyle.icon;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="booking-sheet-title"
+    >
+      <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-surface-card border border-outline shadow-2xl">
+        {/* Sticky Sheet Header */}
+        <div className="sticky top-0 z-20 bg-surface-card/95 backdrop-blur-md border-b border-outline px-5 py-4 flex items-center justify-between">
+          <h2 id="booking-sheet-title" className="text-lg font-bold text-on-surface">
+            {editingAppointment ? ka.booking.editTitle : ka.booking.newTitle}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={ka.common.close}
+            className="w-9 h-9 rounded-xl bg-surface-variant flex items-center justify-center text-on-surface"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveDirect} className="p-5 space-y-5">
+          {validationError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-conflict-container text-on-conflict-container text-xs font-semibold"
+            >
+              {validationError}
+            </div>
+          )}
+
+          {/* Client Selector / New Client Tabs */}
+          <div className="space-y-3">
+            {!editingAppointment && (
+              <div className="p-1 rounded-2xl bg-surface-variant grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setClientMode('existing')}
+                  className={`h-9 rounded-xl text-xs font-bold transition-all ${
+                    clientMode === 'existing'
+                      ? 'bg-surface-card text-on-surface shadow-xs'
+                      : 'text-on-surface-variant'
+                  }`}
+                >
+                  {ka.booking.existingClientTab}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClientMode('new');
+                    setSelectedClientId('');
+                    setClientName('');
+                    setClientPhone('');
+                    setStreet('');
+                    setApartment('');
+                    setAccessNotes('');
+                  }}
+                  className={`h-9 rounded-xl text-xs font-bold transition-all ${
+                    clientMode === 'new'
+                      ? 'bg-surface-card text-on-surface shadow-xs'
+                      : 'text-on-surface-variant'
+                  }`}
+                >
+                  {ka.booking.newClientTab}
+                </button>
+              </div>
+            )}
+
+            {clientMode === 'existing' && !editingAppointment && (
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  {ka.booking.clientSection}
+                </label>
+                <select
+                  value={selectedClientId}
+                  onChange={(e) => handleSelectExistingClient(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+                >
+                  <option value="">{ka.booking.selectClientPlaceholder}</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} — {c.city}
+                      {c.district ? `, ${c.district}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  {ka.booking.clientNameLabel} *
+                </label>
+                <input
+                  type="text"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  placeholder={ka.booking.clientNamePlaceholder}
+                  className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  {ka.booking.phoneLabel}
+                </label>
+                <input
+                  type="tel"
+                  value={clientPhone}
+                  onChange={(e) => setClientPhone(e.target.value)}
+                  placeholder={ka.booking.phonePlaceholder}
+                  className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* All-Georgia Live Location Autocomplete */}
+          <div className="space-y-3">
+            <div className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
+              {ka.booking.addressSection}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <LocationAutocompleteInput
+                label={ka.booking.cityLabel}
+                value={city}
+                placeholder={ka.booking.cityPlaceholder}
+                required
+                localSuggestions={citySuggestions}
+                remoteFetcher={(q) =>
+                  fetchPlaceAutocomplete({
+                    input: q,
+                    type: 'city',
+                    sessionToken: sessionTokenRef.current,
+                  })
+                }
+                onChange={setCity}
+                onSelect={(item) => {
+                  setCity(item.mainText);
+                  if (item.mainText !== 'თბილისი') setDistrict('');
+                }}
+              />
+              <LocationAutocompleteInput
+                label={ka.booking.districtLabel}
+                value={district}
+                placeholder={ka.booking.districtPlaceholder}
+                localSuggestions={districtSuggestions}
+                onChange={setDistrict}
+                onSelect={(item) => setDistrict(item.mainText)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <LocationAutocompleteInput
+                label={ka.booking.streetLabel}
+                value={street}
+                placeholder={ka.booking.streetPlaceholder}
+                localSuggestions={streetSuggestions}
+                remoteFetcher={(q) =>
+                  fetchPlaceAutocomplete({
+                    input: q,
+                    city,
+                    type: 'street',
+                    sessionToken: sessionTokenRef.current,
+                  })
+                }
+                onChange={setStreet}
+                onSelect={(item) => setStreet(item.mainText)}
+              />
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  {ka.booking.apartmentLabel}
+                </label>
+                <input
+                  type="text"
+                  value={apartment}
+                  onChange={(e) => setApartment(e.target.value)}
+                  placeholder={ka.booking.apartmentPlaceholder}
+                  className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                {ka.booking.accessLabel}
+              </label>
+              <input
+                type="text"
+                value={accessNotes}
+                onChange={(e) => setAccessNotes(e.target.value)}
+                placeholder={ka.booking.accessPlaceholder}
+                className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
+          </div>
+
+          {/* Date & Start Time */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="booking-date"
+                className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+              >
+                {ka.booking.dateLabel}
+              </label>
+              <input
+                id="booking-date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="booking-time"
+                className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+              >
+                {ka.booking.startTimeLabel}
+              </label>
+              <input
+                id="booking-time"
+                type="time"
+                value={timeStr}
+                onChange={(e) => setTimeStr(e.target.value)}
+                className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
+          </div>
+
+          {/* Multi-Select Services */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
+                {ka.booking.servicesSection}
+              </span>
+              <span className="text-xs font-bold text-primary-deep tabular-nums">
+                {formatDurationKa(totalDuration)} · {totalPrice} {ka.units.gel}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {services.map((srv) => {
+                const selected = selectedServiceIds.includes(srv.id);
+                return (
+                  <button
+                    key={srv.id}
+                    type="button"
+                    onClick={() => toggleService(srv.id)}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-all text-left ${
+                      selected
+                        ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-xs'
+                        : 'bg-surface-variant text-on-surface border-transparent hover:border-outline'
+                    }`}
+                  >
+                    <span>{srv.name}</span>
+                    <span className={`ml-1.5 tabular-nums ${selected ? 'opacity-85' : 'text-on-surface-variant'}`}>
+                      {srv.durationMinutes}წთ · {srv.price}₾
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Buffer + Hourly Paid Parking Toggles */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-surface-variant cursor-pointer">
+                <span className="text-xs font-semibold text-on-surface">
+                  {ka.booking.useBufferLabel} (+{bufferDuration} {ka.units.min})
+                </span>
+                <input
+                  type="checkbox"
+                  checked={useBuffer}
+                  onChange={(e) => setUseBuffer(e.target.checked)}
+                  className="w-4 h-4 accent-primary-deep rounded"
+                />
+              </label>
+
+              <label
+                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-surface-variant ${
+                  settings.transportMode !== 'car' ? 'opacity-60' : 'cursor-pointer'
+                }`}
+              >
+                <span className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
+                  <ParkingCircle className="w-3.5 h-3.5 text-primary-deep" />
+                  <span>
+                    {ka.booking.paidParkingLabel} ({parkingCost} {ka.units.gel})
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={settings.transportMode !== 'car'}
+                  checked={settings.transportMode === 'car' && paidParking}
+                  onChange={(e) => setPaidParking(e.target.checked)}
+                  className="w-4 h-4 accent-primary-deep rounded"
+                />
+              </label>
+            </div>
+            {settings.transportMode !== 'car' && (
+              <p className="text-[11px] text-on-surface-variant">{ka.booking.parkingFreeHint}</p>
+            )}
+          </div>
+
+          {/* Bidirectional Smart Squeeze-In Feasibility Engine */}
+          <section
+            aria-label={ka.booking.gapEngineTitle}
+            className={`rounded-2xl border p-4 space-y-3 ${verdictStyle.box}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <VerdictIcon className="w-5 h-5 shrink-0" />
+                <span className="text-sm font-bold">{ka.booking.gapEngineTitle}</span>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-surface-card/85 text-on-surface">
+                {verdictStyle.label}
+              </span>
+            </div>
+
+            <p className="text-xs font-semibold leading-relaxed">{analysis.recommendation}</p>
+
+            {/* Step-by-step Georgian Math */}
+            <ul className="space-y-1 text-[11.5px] opacity-90 list-disc pl-4">
+              {analysis.mathSteps.map((step, i) => (
+                <li key={i} className="leading-relaxed">
+                  {step}
+                </li>
+              ))}
+            </ul>
+
+            {/* 1-tap Shift Start when Previous Client (A) conflicts */}
+            {analysis.prevConflict && analysis.suggestedStartMinutes !== null && (
+              <button
+                type="button"
+                onClick={() => setTimeStr(minutesToTime(analysis.suggestedStartMinutes!))}
+                className="w-full h-10 px-4 rounded-xl bg-surface-card text-on-surface border border-outline font-bold text-xs flex items-center justify-center gap-2 hover:bg-surface-variant transition-colors"
+              >
+                <Clock className="w-4 h-4 text-primary-deep" />
+                <span>{ka.booking.shiftStartTo(minutesToTime(analysis.suggestedStartMinutes))}</span>
+              </button>
+            )}
+          </section>
+
+          {/* Interactive Resolution Card — ONLY when requiredShiftBMinutes > 0 (never 0 სთ 0 წთ!) */}
+          {analysis.requiredShiftBMinutes > 0 && analysis.nextAppointment && (
+            <section
+              aria-label={ka.booking.resolutionTitle}
+              className="rounded-2xl bg-surface-variant/80 border border-conflict/35 p-4 space-y-3.5"
+            >
+              <div>
+                <h3 className="text-sm font-bold text-on-surface">
+                  {ka.booking.resolutionTitle}
+                </h3>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  {ka.booking.resolutionSubtitle(
+                    analysis.nextAppointment.clientName,
+                    minutesToTime(analysis.nextAppointment.startMinutes)
+                  )}
+                </p>
+              </div>
+
+              {/* Custom Hours & Minutes Shift Inputs */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="shift-hours"
+                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                  >
+                    {ka.booking.shiftHoursLabel}
+                  </label>
+                  <input
+                    id="shift-hours"
+                    type="number"
+                    min={0}
+                    max={8}
+                    value={shiftHours}
+                    onChange={(e) => setShiftHours(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="shift-mins"
+                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                  >
+                    {ka.booking.shiftMinsLabel}
+                  </label>
+                  <input
+                    id="shift-mins"
+                    type="number"
+                    min={0}
+                    max={55}
+                    step={5}
+                    value={shiftMins}
+                    onChange={(e) => setShiftMins(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* Cascade Warning when shifting B collides with C / D */}
+              {cascadeShifts.length > 1 && (
+                <div className="rounded-xl bg-tight-container border border-tight/30 p-3 space-y-1.5 text-on-tight-container">
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <AlertOctagon className="w-4 h-4 shrink-0" />
+                    <span>{ka.booking.cascadeWarningTitle}</span>
+                  </div>
+                  <p className="text-xs leading-relaxed">
+                    {ka.booking.cascadeWarningText(
+                      cascadeShifts
+                        .slice(1)
+                        .map(
+                          (item) =>
+                            `${item.clientName} (${minutesToTime(item.oldStartMinutes)} → ${minutesToTime(item.newStartMinutes)})`
+                        )
+                        .join(', ')
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {/* Resolution Action Buttons */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={customShiftTotal <= 0}
+                  onClick={handleShiftAndSave}
+                  className="w-full h-11 px-4 rounded-xl bg-primary-deep text-on-primary-deep text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                  <span>
+                    {ka.booking.applyShiftBtn} (+{formatDurationKa(customShiftTotal)})
+                  </span>
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleMoveNextToTomorrow}
+                    className="h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface flex items-center justify-center gap-1.5 hover:bg-surface-variant"
+                  >
+                    <CalendarArrowUp className="w-3.5 h-3.5 text-primary-deep" />
+                    <span>{ka.booking.moveNextDayBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUnscheduleNext}
+                    className="h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface flex items-center justify-center gap-1.5 hover:bg-surface-variant"
+                  >
+                    <UserX className="w-3.5 h-3.5 text-conflict" />
+                    <span>{ka.booking.unscheduleNextBtn}</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Notes */}
+          <div>
+            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+              {ka.booking.notesLabel}
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={ka.booking.notesPlaceholder}
+              className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+          </div>
+
+          {/* Live Summary & Primary Save Button */}
+          <div className="pt-2 border-t border-outline space-y-3">
+            <div className="flex items-center justify-between text-xs text-on-surface-variant tabular-nums">
+              <span>
+                {ka.booking.totalDuration}:{' '}
+                <strong className="text-on-surface">{formatDurationKa(totalDuration)}</strong>
+              </span>
+              <span>
+                {ka.booking.parkingEstimate}:{' '}
+                <strong className="text-on-surface">
+                  {parkingCost} {ka.units.gel}
+                </strong>
+              </span>
+              <span>
+                {ka.booking.totalPrice}:{' '}
+                <strong className="text-primary-deep text-sm">
+                  {totalPrice} {ka.units.gel}
+                </strong>
+              </span>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-12 rounded-2xl bg-primary-deep text-on-primary-deep font-bold text-sm hover:opacity-95 transition-opacity shadow-sm"
+            >
+              {editingAppointment ? ka.booking.updateBooking : ka.booking.saveBooking}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

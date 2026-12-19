@@ -1,0 +1,461 @@
+import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  User,
+  Auth,
+} from 'firebase/auth';
+import {
+  initializeFirestore,
+  getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDoc,
+  getDocFromServer,
+  setDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  limit,
+  onSnapshot,
+  serverTimestamp,
+  Firestore,
+  Unsubscribe,
+} from 'firebase/firestore';
+import firebaseConfigJson from '../../firebase-applet-config.json';
+import { Appointment, Client, ServiceItem, UserSettings } from '../types';
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  oAuthClientId?: string;
+}
+
+const firebaseConfig = firebaseConfigJson as FirebaseAppletConfig;
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
+let db: Firestore | null = null;
+let initialized = false;
+
+// In-memory OAuth access token for Google Calendar (NEVER stored in localStorage/sessionStorage)
+let cachedCalendarAccessToken: string | null = null;
+
+export function isFirebaseConfigured(): boolean {
+  return Boolean(
+    firebaseConfig &&
+      firebaseConfig.apiKey &&
+      firebaseConfig.projectId &&
+      firebaseConfig.projectId !== 'remixed-project-id'
+  );
+}
+
+function ensureFirebaseInit() {
+  if (initialized || !isFirebaseConfigured()) return;
+  initialized = true;
+
+  app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+  auth = getAuth(app);
+
+  const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
+  try {
+    db = initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      databaseId
+    );
+  } catch {
+    db = getFirestore(app, databaseId);
+  }
+
+  void testConnection();
+}
+
+async function testConnection() {
+  if (!db) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const currentUser = auth?.currentUser;
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
+      providerInfo:
+        currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export function getCalendarAccessToken(): string | null {
+  return cachedCalendarAccessToken;
+}
+
+export function subscribeAuth(callback: (user: User | null) => void): Unsubscribe {
+  ensureFirebaseInit();
+  if (!auth) {
+    callback(null);
+    return () => {};
+  }
+  return onAuthStateChanged(auth, (user) => {
+    if (!user) {
+      cachedCalendarAccessToken = null;
+    }
+    callback(user);
+  });
+}
+
+export async function signInWithGoogle(requestCalendarScope = true): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  ensureFirebaseInit();
+  if (!auth) {
+    throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
+  }
+  const provider = new GoogleAuthProvider();
+  if (requestCalendarScope) {
+    provider.addScope('https://www.googleapis.com/auth/calendar.events');
+  }
+  const result = await signInWithPopup(auth, provider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    cachedCalendarAccessToken = credential.accessToken;
+  }
+  return {
+    user: result.user,
+    accessToken: cachedCalendarAccessToken,
+  };
+}
+
+export async function signOutGoogle(): Promise<void> {
+  ensureFirebaseInit();
+  cachedCalendarAccessToken = null;
+  if (auth) {
+    await signOut(auth);
+  }
+}
+
+// Sanitization helpers to guarantee strict adherence to firebase-blueprint.json & firestore.rules
+function clampStr(val: string | undefined, max: number): string {
+  return String(val ?? '').slice(0, max);
+}
+
+function clampCoord(val: number, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || Number.isNaN(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+export async function loadUserSettingsCloud(uid: string): Promise<UserSettings | null> {
+  ensureFirebaseInit();
+  if (!db) return null;
+  const path = `users/${uid}/profile/settings`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'profile', 'settings'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      ownerId: uid,
+      transportMode: data.transportMode,
+      activeCarId: data.activeCarId,
+      cars: data.cars,
+      taxiAvgFare: data.taxiAvgFare,
+      transitFare: data.transitFare,
+      parkingRatePerHour: data.parkingRatePerHour,
+      setupBufferMinutes: data.setupBufferMinutes,
+      googleCalendarSync: Boolean(data.googleCalendarSync),
+      autoReminders: Boolean(data.autoReminders),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserSettingsCloud(uid: string, settings: UserSettings): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/profile/settings`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'profile', 'settings'), {
+      ownerId: uid,
+      transportMode: settings.transportMode,
+      activeCarId: clampStr(settings.activeCarId, 128) || 'car-prius-2008',
+      cars: settings.cars.slice(0, 10),
+      taxiAvgFare: Math.max(0, Math.min(1000, Number(settings.taxiAvgFare) || 0)),
+      transitFare: Math.max(0, Math.min(100, Number(settings.transitFare) || 0)),
+      parkingRatePerHour: Math.max(0, Math.min(100, Number(settings.parkingRatePerHour) || 0)),
+      setupBufferMinutes: Math.max(0, Math.min(120, Number(settings.setupBufferMinutes) || 0)),
+      googleCalendarSync: Boolean(settings.googleCalendarSync),
+      autoReminders: Boolean(settings.autoReminders),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: boolean): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/services/${item.id}`;
+  const ref = doc(db, 'users', uid, 'services', item.id);
+  const payload = {
+    id: item.id,
+    ownerId: uid,
+    name: clampStr(item.name.trim() || 'ახალი სერვისი', 120),
+    durationMinutes: Math.max(5, Math.min(600, Number(item.durationMinutes) || 30)),
+    bufferMinutes: Math.max(0, Math.min(120, Number(item.bufferMinutes) || 0)),
+    price: Math.max(0, Math.min(5000, Number(item.price) || 0)),
+    sortOrder: Math.max(-1000000, Math.min(1000000, Number(item.sortOrder) || 0)),
+    updatedAt: serverTimestamp(),
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+  };
+  try {
+    await setDoc(ref, payload, { merge: !isNew });
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteServiceCloud(uid: string, serviceId: string): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/services/${serviceId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'services', serviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveClientCloud(uid: string, client: Client, isNew: boolean): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/clients/${client.id}`;
+  const ref = doc(db, 'users', uid, 'clients', client.id);
+  const payload = {
+    id: client.id,
+    ownerId: uid,
+    name: clampStr(client.name.trim() || 'კლიენტი', 120),
+    phone: clampStr(client.phone, 40),
+    city: clampStr(client.city.trim() || 'თბილისი', 80),
+    district: clampStr(client.district, 80),
+    street: clampStr(client.street, 160),
+    apartment: clampStr(client.apartment, 80),
+    accessNotes: clampStr(client.accessNotes, 300),
+    nailNotes: clampStr(client.nailNotes, 500),
+    lat: clampCoord(client.lat, 40, 44, 41.7151),
+    lng: clampCoord(client.lng, 39, 47, 44.8271),
+    status: client.status,
+    lastVisitDate: /^\d{4}-\d{2}-\d{2}$/.test(client.lastVisitDate) ? client.lastVisitDate : '',
+    updatedAt: serverTimestamp(),
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+  };
+  try {
+    await setDoc(ref, payload, { merge: !isNew });
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteClientCloud(uid: string, clientId: string): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/clients/${clientId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'clients', clientId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew: boolean): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/appointments/${apt.id}`;
+  const ref = doc(db, 'users', uid, 'appointments', apt.id);
+  const serviceIds = (apt.serviceIds.length ? apt.serviceIds : ['srv-custom']).slice(0, 15);
+  const serviceNames = (apt.serviceNames.length ? apt.serviceNames : ['სერვისი']).slice(0, 15);
+
+  const payload = {
+    id: apt.id,
+    ownerId: uid,
+    clientId: clampStr(apt.clientId, 128),
+    clientName: clampStr(apt.clientName.trim() || 'კლიენტი', 120),
+    clientPhone: clampStr(apt.clientPhone, 40),
+    city: clampStr(apt.city.trim() || 'თბილისი', 80),
+    district: clampStr(apt.district, 80),
+    street: clampStr(apt.street, 160),
+    apartment: clampStr(apt.apartment, 80),
+    accessNotes: clampStr(apt.accessNotes, 300),
+    lat: clampCoord(apt.lat, 40, 44, 41.7151),
+    lng: clampCoord(apt.lng, 39, 47, 44.8271),
+    date: apt.date,
+    startMinutes: Math.max(0, Math.min(1439, Math.round(apt.startMinutes))),
+    serviceIds,
+    serviceNames,
+    baseDurationMinutes: Math.max(5, Math.min(720, Math.round(apt.baseDurationMinutes))),
+    bufferMinutes: Math.max(0, Math.min(180, Math.round(apt.bufferMinutes))),
+    useBuffer: Boolean(apt.useBuffer),
+    totalDurationMinutes: Math.max(5, Math.min(900, Math.round(apt.totalDurationMinutes))),
+    paidParking: Boolean(apt.paidParking),
+    parkingCost: Math.max(0, Math.min(500, Number(apt.parkingCost) || 0)),
+    price: Math.max(0, Math.min(10000, Number(apt.price) || 0)),
+    travelKm: Math.max(0, Math.min(1000, Number(apt.travelKm) || 0)),
+    travelMinutes: Math.max(0, Math.min(1000, Number(apt.travelMinutes) || 0)),
+    travelCost: Math.max(0, Math.min(1000, Number(apt.travelCost) || 0)),
+    travelSource: apt.travelSource,
+    transportMode: apt.transportMode,
+    calendarEventId: clampStr(apt.calendarEventId, 200),
+    notes: clampStr(apt.notes, 500),
+    status: apt.status,
+    updatedAt: serverTimestamp(),
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+  };
+  try {
+    await setDoc(ref, payload, { merge: !isNew });
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAppointmentCloud(uid: string, aptId: string): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `users/${uid}/appointments/${aptId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'appointments', aptId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeUserCollections(
+  uid: string,
+  handlers: {
+    onServices: (items: ServiceItem[]) => void;
+    onClients: (items: Client[]) => void;
+    onAppointments: (items: Appointment[]) => void;
+    onError: (err: Error) => void;
+  }
+): () => void {
+  ensureFirebaseInit();
+  if (!db) return () => {};
+
+  const servicesPath = `users/${uid}/services`;
+  const clientsPath = `users/${uid}/clients`;
+  const aptsPath = `users/${uid}/appointments`;
+
+  const unsubServices = onSnapshot(
+    query(collection(db, servicesPath), where('ownerId', '==', uid), limit(100)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as ServiceItem)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      handlers.onServices(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, servicesPath);
+      } catch (wrapped) {
+        handlers.onError(wrapped as Error);
+      }
+    }
+  );
+
+  const unsubClients = onSnapshot(
+    query(collection(db, clientsPath), where('ownerId', '==', uid), limit(300)),
+    (snap) => {
+      handlers.onClients(snap.docs.map((d) => d.data() as Client));
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, clientsPath);
+      } catch (wrapped) {
+        handlers.onError(wrapped as Error);
+      }
+    }
+  );
+
+  const unsubApts = onSnapshot(
+    query(collection(db, aptsPath), where('ownerId', '==', uid), limit(500)),
+    (snap) => {
+      handlers.onAppointments(snap.docs.map((d) => d.data() as Appointment));
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, aptsPath);
+      } catch (wrapped) {
+        handlers.onError(wrapped as Error);
+      }
+    }
+  );
+
+  return () => {
+    unsubServices();
+    unsubClients();
+    unsubApts();
+  };
+}

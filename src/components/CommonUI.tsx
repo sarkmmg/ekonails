@@ -1,0 +1,325 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Download, MapPin, RefreshCw, X } from 'lucide-react';
+import { ConfirmDialogConfig, UpdateCheckResult } from '../types';
+import { ka } from '../locales/ka';
+import { PlaceSuggestion } from '../services/routing';
+
+export const ConfirmDialog: React.FC<{
+  config: ConfirmDialogConfig | null;
+  onClose: () => void;
+}> = ({ config, onClose }) => {
+  const [busy, setBusy] = useState(false);
+
+  if (!config) return null;
+
+  const handleConfirm = async () => {
+    setBusy(true);
+    try {
+      await config.onConfirm();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-dialog-title"
+    >
+      <div className="w-full max-w-sm rounded-2xl bg-surface-card border border-outline p-5 shadow-xl space-y-4">
+        <div className="flex items-start gap-3">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              config.danger
+                ? 'bg-conflict-container text-conflict'
+                : 'bg-primary-container text-primary-deep'
+            }`}
+          >
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 id="confirm-dialog-title" className="text-base font-bold text-on-surface">
+              {config.title}
+            </h2>
+            <p className="text-sm text-on-surface-variant mt-1 leading-relaxed">
+              {config.message}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="h-10 px-4 rounded-xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity"
+          >
+            {config.cancelLabel || ka.common.cancel}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleConfirm}
+            className={`h-10 px-4 rounded-xl text-sm font-semibold transition-opacity hover:opacity-95 ${
+              config.danger
+                ? 'bg-conflict text-white'
+                : 'bg-primary-deep text-on-primary-deep'
+            }`}
+          >
+            {busy ? ka.common.loading : config.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ToastBanner: React.FC<{
+  message: string | null;
+  tone?: 'success' | 'error' | 'info';
+  onDismiss: () => void;
+}> = ({ message, tone = 'success', onDismiss }) => {
+  if (!message) return null;
+
+  const toneClasses =
+    tone === 'error'
+      ? 'bg-conflict-container text-on-conflict-container border-conflict/30'
+      : tone === 'info'
+        ? 'bg-surface-card text-on-surface border-outline'
+        : 'bg-fits-container text-on-fits-container border-fits/30';
+
+  return (
+    <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 lg:left-auto lg:w-96 z-50 pointer-events-none flex justify-center lg:justify-end">
+      <div
+        role="status"
+        className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl border shadow-lg text-sm font-semibold ${toneClasses}`}
+      >
+        <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <span className="flex-1 min-w-0 leading-snug">{message}</span>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label={ka.common.close}
+          className="p-1 rounded-lg hover:bg-black/5"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const UpdateBanner: React.FC<{
+  updateInfo: UpdateCheckResult | null;
+  onDismiss: () => void;
+  onApplyOta?: () => void;
+}> = ({ updateInfo, onDismiss, onApplyOta }) => {
+  if (!updateInfo || !updateInfo.hasUpdate) return null;
+
+  return (
+    <div className="bg-primary-container border-b border-primary/25 px-4 py-2.5">
+      <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+        <div className="flex items-center gap-2 text-on-primary-container font-semibold">
+          <Download className="w-4 h-4 shrink-0" />
+          <span>{ka.settings.updateAvailableBanner(updateInfo.latestVersion)}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {updateInfo.otaBundleUrl && onApplyOta && (
+            <button
+              type="button"
+              onClick={onApplyOta}
+              className="px-3 py-1 rounded-lg bg-surface-card text-on-surface font-semibold border border-outline flex items-center gap-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{ka.settings.applyOta}</span>
+            </button>
+          )}
+          <a
+            href={updateInfo.apkDownloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1 rounded-lg bg-primary-deep text-on-primary-deep font-semibold"
+          >
+            {ka.settings.downloadApk}
+          </a>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={ka.common.close}
+            className="p-1 rounded-lg text-on-primary-container hover:bg-black/5"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface LocationAutocompleteProps {
+  label: string;
+  value: string;
+  placeholder: string;
+  localSuggestions: PlaceSuggestion[];
+  remoteFetcher?: (query: string) => Promise<PlaceSuggestion[]>;
+  onChange: (value: string) => void;
+  onSelect: (item: PlaceSuggestion) => void;
+  required?: boolean;
+}
+
+export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
+  label,
+  value,
+  placeholder,
+  localSuggestions,
+  remoteFetcher,
+  onChange,
+  onSelect,
+  required,
+}) => {
+  const inputId = useId();
+  const [open, setOpen] = useState(false);
+  const [remoteItems, setRemoteItems] = useState<PlaceSuggestion[]>([]);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open || !remoteFetcher || value.trim().length < 2) {
+      setRemoteItems([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void remoteFetcher(value).then((res) => setRemoteItems(res));
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [value, open, remoteFetcher]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const merged: PlaceSuggestion[] = [];
+  const seen = new Set<string>();
+  for (const item of [...remoteItems, ...localSuggestions]) {
+    const key = item.mainText.trim().toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+
+  return (
+    <div ref={containerRef} className="relative min-w-0">
+      <label htmlFor={inputId} className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+        {label} {required && <span className="text-conflict">*</span>}
+      </label>
+      <div className="relative">
+        <input
+          id={inputId}
+          type="text"
+          value={value}
+          placeholder={placeholder}
+          autoComplete="off"
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setOpen(true);
+          }}
+          className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-on-surface placeholder:text-on-surface-variant/60 text-sm font-medium border border-transparent focus:border-primary focus:bg-surface-card focus:outline-none transition-colors"
+        />
+      </div>
+
+      {open && merged.length > 0 && (
+        <ul
+          role="listbox"
+          className="absolute left-0 right-0 mt-1.5 max-h-52 overflow-y-auto rounded-xl bg-surface-card border border-outline shadow-lg z-40 divide-y divide-outline/60"
+        >
+          {merged.slice(0, 8).map((item) => (
+            <li key={`${item.source}-${item.id}-${item.mainText}`}>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onSelect(item);
+                  setOpen(false);
+                }}
+                className="w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-surface-variant transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-on-surface truncate">
+                      {item.mainText}
+                    </div>
+                    {item.secondaryText && (
+                      <div className="text-[11px] text-on-surface-variant truncate">
+                        {item.secondaryText}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                    item.source === 'live'
+                      ? 'bg-fits-container text-on-fits-container'
+                      : 'bg-surface-variant text-on-surface-variant'
+                  }`}
+                >
+                  {item.source === 'live' ? ka.booking.placesSourceLive : ka.booking.placesSourceOffline}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+export class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error.message || 'მოულოდნელი შეცდომა' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-surface flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl bg-surface-card border border-outline p-6 space-y-3 text-center">
+            <h1 className="text-lg font-bold text-on-surface">დაფიქსირდა შეცდომა</h1>
+            <p className="text-sm text-on-surface-variant break-words">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="h-10 px-5 rounded-xl bg-primary-deep text-on-primary-deep text-sm font-semibold"
+            >
+              თავიდან ჩატვირთვა
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}

@@ -1,0 +1,349 @@
+<!DOCTYPE html><html lang="ka"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EkoNails — ჩაწერა და შუალედის შემოწმება</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'analytics-dark-start': '#2C221E',
+        'analytics-dark-end': '#45332C',
+        'on-analytics-dark': '#FAF8F5',
+        'light-primary': '#C87D6B',
+        'light-on-primary': '#2C221E',
+        'light-primary-deep': '#9E5645',
+        'light-on-primary-deep': '#FFFFFF',
+        'light-primary-container': '#FFEDE9',
+        'light-on-primary-container': '#542014',
+        'light-surface': '#FAF8F5',
+        'light-on-surface': '#2C221E',
+        'light-surface-card': '#FFFFFF',
+        'light-on-surface-card': '#2C221E',
+        'light-surface-variant': '#F3EDE6',
+        'light-on-surface-variant': '#66554F',
+        'light-outline': '#E9E2DA',
+        'light-fits': '#2E6B4B',
+        'light-on-fits': '#FFFFFF',
+        'light-fits-container': '#EAF5EE',
+        'light-on-fits-container': '#1E4A33',
+        'light-tight': '#9E5A14',
+        'light-on-tight': '#FFFFFF',
+        'light-tight-container': '#FDF3E6',
+        'light-on-tight-container': '#6B3C0A',
+        'light-conflict': '#B33636',
+        'light-on-conflict': '#FFFFFF',
+        'light-conflict-container': '#FCECEC',
+        'light-on-conflict-container': '#781D1D',
+        'dark-primary': '#D68A77',
+        'dark-on-primary': '#211410',
+        'dark-primary-deep': '#D68A77',
+        'dark-on-primary-deep': '#211410',
+        'dark-primary-container': '#4A261E',
+        'dark-on-primary-container': '#FFDAD2',
+        'dark-surface': '#161311',
+        'dark-on-surface': '#F5EFEA',
+        'dark-surface-card': '#211C19',
+        'dark-on-surface-card': '#F5EFEA',
+        'dark-surface-variant': '#2B2420',
+        'dark-on-surface-variant': '#C7B8B0',
+        'dark-outline': '#382F2B',
+        'dark-fits': '#76C89B',
+        'dark-on-fits': '#0F2E1E',
+        'dark-fits-container': '#183325',
+        'dark-on-fits-container': '#B9EBD0',
+        'dark-tight': '#F0AE5B',
+        'dark-on-tight': '#2E1A04',
+        'dark-tight-container': '#362411',
+        'dark-on-tight-container': '#FAD5A5',
+        'dark-conflict': '#F08A8A',
+        'dark-on-conflict': '#360D0D',
+        'dark-conflict-container': '#3B1818',
+        'dark-on-conflict-container': '#F9BDBD',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Noto Sans Georgian"', 'sans-serif'],
+        'title': ['"Noto Sans Georgian"', 'sans-serif'],
+        'body': ['"Noto Sans Georgian"', 'sans-serif'],
+        'label': ['"Noto Sans Georgian"', 'sans-serif'],
+        'numeric': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '15px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'numeric-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'numeric-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+  <!-- Dimmed Backdrop Frame -->
+  <div class="min-h-[884px] max-w-[390px] mx-auto flex flex-col justify-end bg-light-on-surface/40 dark:bg-dark-surface/80 pt-8" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Bottom Sheet Modal -->
+    <section aria-label="ვიზიტის დამატება და შუალედის შემოწმება" class="bg-light-surface dark:bg-dark-surface rounded-t-xl border-t border-x border-light-outline dark:border-dark-outline flex flex-col shadow-2xl">
+      <!-- Drag Handle & Header -->
+      <header class="px-page-margin pt-gutter-sm pb-gutter-md border-b border-light-outline dark:border-dark-outline flex flex-col gap-gutter-sm">
+        <div class="w-10 h-1 rounded-full bg-light-outline dark:bg-dark-outline mx-auto"></div>
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h1 class="font-headline text-headline-md" data-design-text-token="headline-md">ახალი ჩაწერა / შუალედი</h1>
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <button type="button" onclick="toggleTheme()" aria-label="თემის შეცვლა" class="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span id="theme-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">dark_mode</span>
+            </button>
+            <a href="../schedule/Schedule.html" aria-label="დახურვა" class="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <!-- Form Body -->
+      <main class="px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
+
+        <!-- Client Selector -->
+        <label class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md" data-design-text-token="label-md">კლიენტი</span>
+          <div class="relative flex items-center">
+            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 pointer-events-none" aria-hidden="true">person_search</span>
+            <input type="text" value="ანა ჯავახიშვილი · +995 599 41 22 80" class="w-full rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline pl-10 pr-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+          </div>
+        </label>
+
+        <!-- Searchable Navigation-Style Location Inputs -->
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <label class="flex flex-col gap-gutter-xs min-w-0">
+            <span class="font-label text-label-md" data-design-text-token="label-md">ქალაქი</span>
+            <div class="relative flex items-center">
+              <span class="material-symbols-outlined text-[16px] text-light-primary-deep dark:text-dark-primary absolute left-2.5 pointer-events-none" aria-hidden="true">location_city</span>
+              <input type="text" value="თბილისი" class="w-full rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline pl-8 pr-gutter-sm py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+            </div>
+          </label>
+
+          <label class="flex flex-col gap-gutter-xs min-w-0">
+            <span class="font-label text-label-md" data-design-text-token="label-md">უბანი</span>
+            <div class="relative flex items-center">
+              <span class="material-symbols-outlined text-[16px] text-light-primary-deep dark:text-dark-primary absolute left-2.5 pointer-events-none" aria-hidden="true">near_me</span>
+              <input type="text" value="ვერა" class="w-full rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline pl-8 pr-gutter-sm py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+            </div>
+          </label>
+        </div>
+
+        <label class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md" data-design-text-token="label-md">ქუჩა / მისამართი</span>
+          <div class="relative flex items-center">
+            <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 pointer-events-none" aria-hidden="true">signpost</span>
+            <input type="text" value="ბარნოვის ქ. 56, სადარბაზო 1" class="w-full rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline pl-9 pr-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+          </div>
+        </label>
+
+        <!-- Date & Time -->
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <label class="flex flex-col gap-gutter-xs min-w-0">
+            <span class="font-label text-label-md" data-design-text-token="label-md">თარიღი</span>
+            <input type="text" value="დღეს · 19 დეკ" class="w-full rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+          </label>
+          <label class="flex flex-col gap-gutter-xs min-w-0">
+            <span class="font-label text-label-md" data-design-text-token="label-md">დაწყების დრო</span>
+            <input id="start-time-input" type="text" value="11:45" class="w-full rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline px-gutter-md py-gutter-sm font-numeric text-numeric-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
+          </label>
+        </div>
+
+        <!-- Hourly Paid Parking Toggle + Buffer Toggle -->
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <label class="flex items-center justify-between gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline cursor-pointer">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">პარკინგი 1 ₾/სთ</span>
+            <input type="checkbox" checked class="rounded text-light-primary-deep dark:text-dark-primary focus:ring-0">
+          </label>
+
+          <label class="flex items-center justify-between gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline cursor-pointer">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">± ბუფერით (15 წთ)</span>
+            <input type="checkbox" checked class="rounded text-light-primary-deep dark:text-dark-primary focus:ring-0">
+          </label>
+        </div>
+
+        <!-- Selectable Service Chips -->
+        <div class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md" data-design-text-token="label-md">სერვისები</span>
+          <div class="flex flex-wrap gap-gutter-xs">
+            <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-light-primary-deep dark:bg-dark-primary-deep text-light-on-primary-deep dark:text-dark-on-primary-deep font-label text-label-sm">
+              <span data-design-text-token="label-sm">სმარტ პედიკური · 75 წთ · 90 ₾</span>
+            </button>
+            <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline font-label text-label-sm">
+              <span data-design-text-token="label-sm">გელ-ლაქი · 25 ₾</span>
+            </button>
+            <button type="button" class="px-gutter-md py-gutter-xs rounded-full bg-light-surface-card dark:bg-dark-surface-card border border-light-outline dark:border-dark-outline font-label text-label-sm">
+              <span data-design-text-token="label-sm">მოხსნა · 15 ₾</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Live Totals Strip -->
+        <div class="grid grid-cols-3 gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-surface-variant dark:bg-dark-surface-variant">
+          <div class="flex flex-col">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">ხანგრძლივობა</span>
+            <span class="font-numeric text-numeric-md tabular-nums" data-design-text-token="numeric-md">90 წთ</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">პარკინგი</span>
+            <span class="font-numeric text-numeric-md tabular-nums" data-design-text-token="numeric-md">2 ₾</span>
+          </div>
+          <div class="flex flex-col items-end">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">ჯამი</span>
+            <span class="font-numeric text-numeric-md tabular-nums text-light-primary-deep dark:text-dark-primary" data-design-text-token="numeric-md">90 ₾</span>
+          </div>
+        </div>
+
+        <!-- Prominent Color-Coded Gap Analysis Card (Conflict State with 1-tap Shift + Collapsible Resolution) -->
+        <div id="gap-card" class="rounded-lg border border-light-conflict dark:border-dark-conflict bg-light-conflict-container dark:bg-dark-conflict-container text-light-on-conflict-container dark:text-dark-on-conflict-container p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">warning</span>
+              <span id="gap-status-label" class="font-title text-title-md" data-design-text-token="title-md">ვერ ეტევა · -15 წთ</span>
+            </div>
+            <!-- Quick State Preview Switcher -->
+            <div class="flex items-center gap-1">
+              <button type="button" onclick="setGapState(&#39;fits&#39;)" class="px-2 py-0.5 rounded-full bg-light-fits-container dark:bg-dark-fits-container text-light-on-fits-container dark:text-dark-on-fits-container font-label text-label-sm">ჩაეტევა</button>
+              <button type="button" onclick="setGapState(&#39;tight&#39;)" class="px-2 py-0.5 rounded-full bg-light-tight-container dark:bg-dark-tight-container text-light-on-tight-container dark:text-dark-on-tight-container font-label text-label-sm">მჭიდროა</button>
+            </div>
+          </div>
+
+          <!-- Step-by-step time math -->
+          <p id="gap-math" class="font-body text-body-md" data-design-text-token="body-md">
+            წინა: 11:30 + გზა 15 წთ = მზად 11:45 · ვიზიტი 90 წთ → 13:15 + გზა 30 წთ = 13:45 (შემდეგი: 13:30)
+          </p>
+
+          <!-- 1-Tap Shift Start Button -->
+          <button type="button" onclick="document.getElementById(&#39;start-time-input&#39;).value=&#39;12:00&#39;" class="w-full py-gutter-sm px-gutter-md rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md flex items-center justify-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">schedule</span>
+            <span data-design-text-token="label-md">დაწყების გადაწევა 12:00-ზე</span>
+          </button>
+
+          <!-- Collapsible Conflict Resolution Card -->
+          <div class="pt-gutter-xs border-t border-light-conflict/30 dark:border-dark-conflict/30 flex flex-col gap-gutter-xs">
+            <button type="button" onclick="toggleResolution()" class="w-full flex items-center justify-between font-label text-label-md">
+              <span data-design-text-token="label-md">შემდეგი ვიზიტის კორექტირება (მარიამი · 13:30)</span>
+              <span id="res-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">expand_less</span>
+            </button>
+
+            <div id="res-body" class="grid grid-cols-3 gap-gutter-xs pt-gutter-xs">
+              <button type="button" class="py-gutter-xs px-gutter-xs rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card text-light-on-surface dark:text-dark-on-surface font-label text-label-sm">
+                <span data-design-text-token="label-sm">+15 წთ გადაწევა</span>
+              </button>
+              <button type="button" class="py-gutter-xs px-gutter-xs rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card text-light-on-surface dark:text-dark-on-surface font-label text-label-sm">
+                <span data-design-text-token="label-sm">ხვალ გადატანა</span>
+              </button>
+              <button type="button" class="py-gutter-xs px-gutter-xs rounded-DEFAULT bg-light-surface-card dark:bg-dark-surface-card text-light-on-surface dark:text-dark-on-surface font-label text-label-sm">
+                <span data-design-text-token="label-sm">რიგში დაბრუნება</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Primary Save CTA -->
+        <a href="../schedule/Schedule.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full py-gutter-md px-gutter-lg rounded-md bg-light-primary-deep dark:bg-dark-primary-deep text-light-on-primary-deep dark:text-dark-on-primary-deep font-label text-label-lg text-center">
+          <span data-design-text-token="label-lg">ვიზიტის შენახვა</span>
+        </a>
+
+      </main>
+    </section>
+  </div>
+
+  <script>
+    function applySavedTheme() {
+      try {
+        if (localStorage.getItem('ekonails_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+          document.getElementById('theme-icon').textContent = 'light_mode';
+        }
+      } catch (e) {}
+    }
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      document.getElementById('theme-icon').textContent = isDark ? 'light_mode' : 'dark_mode';
+      try {
+        localStorage.setItem('ekonails_theme', isDark ? 'dark' : 'light');
+      } catch (e) {}
+    }
+    function toggleResolution() {
+      const body = document.getElementById('res-body');
+      const icon = document.getElementById('res-icon');
+      const isHidden = body.hasAttribute('hidden');
+      if (isHidden) {
+        body.removeAttribute('hidden');
+        icon.textContent = 'expand_less';
+      } else {
+        body.setAttribute('hidden', '');
+        icon.textContent = 'expand_more';
+      }
+    }
+    function setGapState(state) {
+      const card = document.getElementById('gap-card');
+      const label = document.getElementById('gap-status-label');
+      if (state === 'fits') {
+        card.className = 'rounded-lg border border-light-fits dark:border-dark-fits bg-light-fits-container dark:bg-dark-fits-container text-light-on-fits-container dark:text-dark-on-fits-container p-gutter-md flex flex-col gap-gutter-sm';
+        label.textContent = 'ჩაეტევა · +20 წთ მარაგი';
+      } else if (state === 'tight') {
+        card.className = 'rounded-lg border border-light-tight dark:border-dark-tight bg-light-tight-container dark:bg-dark-tight-container text-light-on-tight-container dark:text-dark-on-tight-container p-gutter-md flex flex-col gap-gutter-sm';
+        label.textContent = 'მჭიდროა · +5 წთ მარაგი';
+      }
+    }
+    applySavedTheme();
+  </script>
+
+
+</body></html>

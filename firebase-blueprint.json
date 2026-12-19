@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Transport, vehicle fleet, parking rate, setup buffer, and integration settings for an EkoNails specialist.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transportMode": { "type": "string", "enum": ["car", "taxi", "transit"] },
+        "activeCarId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cars": { "type": "array", "description": "Up to 10 user vehicle profiles" },
+        "taxiAvgFare": { "type": "number" },
+        "transitFare": { "type": "number" },
+        "parkingRatePerHour": { "type": "number" },
+        "setupBufferMinutes": { "type": "number" },
+        "googleCalendarSync": { "type": "boolean" },
+        "autoReminders": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "transportMode",
+        "activeCarId",
+        "cars",
+        "taxiAvgFare",
+        "transitFare",
+        "parkingRatePerHour",
+        "setupBufferMinutes",
+        "googleCalendarSync",
+        "autoReminders",
+        "updatedAt"
+      ]
+    },
+    "ServiceItem": {
+      "title": "ServiceItem",
+      "description": "Nail or pedicure service offering with base duration, optional buffer, and GEL price.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "durationMinutes": { "type": "number" },
+        "bufferMinutes": { "type": "number" },
+        "price": { "type": "number" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "durationMinutes",
+        "bufferMinutes",
+        "price",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Client profile with full Georgia address, building access instructions, and nail preferences.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "street": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "apartment": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "accessNotes": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "nailNotes": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "status": { "type": "string", "enum": ["scheduled", "waitlist", "active"] },
+        "lastVisitDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "phone",
+        "city",
+        "district",
+        "street",
+        "apartment",
+        "accessNotes",
+        "nailNotes",
+        "lat",
+        "lng",
+        "status",
+        "lastVisitDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled mobile nail/pedicure visit with services, duration, hourly parking, travel estimate, and optional Google Calendar event ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientPhone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "street": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "apartment": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "accessNotes": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "startMinutes": { "type": "number" },
+        "serviceIds": { "type": "array" },
+        "serviceNames": { "type": "array" },
+        "baseDurationMinutes": { "type": "number" },
+        "bufferMinutes": { "type": "number" },
+        "useBuffer": { "type": "boolean" },
+        "totalDurationMinutes": { "type": "number" },
+        "paidParking": { "type": "boolean" },
+        "parkingCost": { "type": "number" },
+        "price": { "type": "number" },
+        "travelKm": { "type": "number" },
+        "travelMinutes": { "type": "number" },
+        "travelCost": { "type": "number" },
+        "travelSource": { "type": "string", "enum": ["live", "offline"] },
+        "transportMode": { "type": "string", "enum": ["car", "taxi", "transit"] },
+        "calendarEventId": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "clientId",
+        "clientName",
+        "clientPhone",
+        "city",
+        "district",
+        "street",
+        "apartment",
+        "accessNotes",
+        "lat",
+        "lng",
+        "date",
+        "startMinutes",
+        "serviceIds",
+        "serviceNames",
+        "baseDurationMinutes",
+        "bufferMinutes",
+        "useBuffer",
+        "totalDurationMinutes",
+        "paidParking",
+        "parkingCost",
+        "price",
+        "travelKm",
+        "travelMinutes",
+        "travelCost",
+        "travelSource",
+        "transportMode",
+        "calendarEventId",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user private transport, parking, and integration settings document (docId = 'settings')."
+    },
+    "/users/{userId}/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceItem" },
+      "description": "Per-user catalog of nail and pedicure services."
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Per-user private client directory containing addresses, phone numbers, and nail care notes."
+    },
+    "/users/{userId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Per-user scheduled mobile visits with timing, pricing, parking, and travel metrics."
+    }
+  }
+}
