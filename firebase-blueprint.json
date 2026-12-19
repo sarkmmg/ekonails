@@ -16,6 +16,13 @@
         "setupBufferMinutes": { "type": "number" },
         "googleCalendarSync": { "type": "boolean" },
         "autoReminders": { "type": "boolean" },
+        "recurringMinDays": { "type": "number" },
+        "recurringMaxDays": { "type": "number" },
+        "workStartTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "workEndTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "backupFrequency": { "type": "string", "enum": ["1w", "2w", "1m", "2m", "6m", "1y"] },
+        "lastBackupAt": { "type": "string", "maxLength": 40 },
+        "gpsTrackingEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -30,6 +37,13 @@
         "setupBufferMinutes",
         "googleCalendarSync",
         "autoReminders",
+        "recurringMinDays",
+        "recurringMaxDays",
+        "workStartTime",
+        "workEndTime",
+        "backupFrequency",
+        "lastBackupAt",
+        "gpsTrackingEnabled",
         "updatedAt"
       ]
     },
@@ -79,6 +93,10 @@
         "lng": { "type": "number" },
         "status": { "type": "string", "enum": ["scheduled", "waitlist", "active"] },
         "lastVisitDate": { "type": "string", "maxLength": 20 },
+        "recurringMode": { "type": "string", "enum": ["global", "custom"] },
+        "customIntervalDays": { "type": "number" },
+        "hasRegularServices": { "type": "boolean" },
+        "regularServiceIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

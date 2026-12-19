@@ -1,0 +1,221 @@
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import {
+  GpsCoordinates,
+  GpsPermissionStatus,
+  GpsPermissionsState,
+} from '../types';
+
+function mapCapacitorPermission(raw?: string): GpsPermissionStatus {
+  if (raw === 'granted') return 'granted';
+  if (raw === 'denied') return 'denied';
+  return 'prompt';
+}
+
+export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
+  if (Capacitor.isNativePlatform()) {
+    let location: GpsPermissionStatus = 'prompt';
+    let notifications: GpsPermissionStatus = 'prompt';
+    try {
+      const geo = await Geolocation.checkPermissions();
+      location = mapCapacitorPermission(geo.location);
+    } catch {
+      location = 'prompt';
+    }
+    try {
+      const notif = await LocalNotifications.checkPermissions();
+      notifications = mapCapacitorPermission(notif.display);
+    } catch {
+      notifications = 'prompt';
+    }
+    return { location, notifications };
+  }
+
+  // Web browser fallback
+  let location: GpsPermissionStatus =
+    typeof navigator !== 'undefined' && 'geolocation' in navigator ? 'prompt' : 'unsupported';
+  if (
+    location !== 'unsupported' &&
+    typeof navigator !== 'undefined' &&
+    'permissions' in navigator &&
+    typeof navigator.permissions?.query === 'function'
+  ) {
+    try {
+      const status = await navigator.permissions.query({
+        name: 'geolocation' as PermissionName,
+      });
+      location = mapCapacitorPermission(status.state);
+    } catch {
+      // keep 'prompt'
+    }
+  }
+
+  let notifications: GpsPermissionStatus = 'unsupported';
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    if (Notification.permission === 'granted') notifications = 'granted';
+    else if (Notification.permission === 'denied') notifications = 'denied';
+    else notifications = 'prompt';
+  }
+
+  return { location, notifications };
+}
+
+export async function requestGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
+  if (Capacitor.isNativePlatform()) {
+    let location: GpsPermissionStatus = 'denied';
+    let notifications: GpsPermissionStatus = 'denied';
+    try {
+      const geo = await Geolocation.requestPermissions();
+      location = mapCapacitorPermission(geo.location);
+    } catch {
+      location = 'denied';
+    }
+    try {
+      const notif = await LocalNotifications.requestPermissions();
+      notifications = mapCapacitorPermission(notif.display);
+    } catch {
+      notifications = 'denied';
+    }
+    return { location, notifications };
+  }
+
+  // Web browser fallback
+  let location: GpsPermissionStatus = 'unsupported';
+  if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+    location = await new Promise<GpsPermissionStatus>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        () => resolve('granted'),
+        (err) => resolve(err.code === err.PERMISSION_DENIED ? 'denied' : 'prompt'),
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+      );
+    });
+  }
+
+  let notifications: GpsPermissionStatus = 'unsupported';
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    try {
+      const res = await Notification.requestPermission();
+      notifications =
+        res === 'granted' ? 'granted' : res === 'denied' ? 'denied' : 'prompt';
+    } catch {
+      notifications = 'prompt';
+    }
+  }
+
+  return { location, notifications };
+}
+
+export async function startGpsWatch(
+  onPosition: (coords: GpsCoordinates) => void,
+  onError?: (message: string) => void
+): Promise<() => void> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const watchId = await Geolocation.watchPosition(
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 15000,
+        },
+        (pos, err) => {
+          if (err) {
+            onError?.(err.message || 'GPS სიგნალის შეცდომა');
+            return;
+          }
+          if (pos?.coords) {
+            onPosition({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracyMeters: pos.coords.accuracy,
+              timestampMs: pos.timestamp || Date.now(),
+            });
+          }
+        }
+      );
+
+      return () => {
+        Geolocation.clearWatch({ id: watchId }).catch(() => {
+          // Ignore clear errors
+        });
+      };
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'GPS მონიტორინგი ვერ ჩაირთო');
+      return () => {};
+    }
+  }
+
+  // Web browser fallback
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    onError?.('ბრაუზერს GPS ლოკაციის მხარდაჭერა არ აქვს');
+    return () => {};
+  }
+
+  const watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      onPosition({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracyMeters: pos.coords.accuracy,
+        timestampMs: pos.timestamp || Date.now(),
+      });
+    },
+    (err) => {
+      if (err.code === err.PERMISSION_DENIED) {
+        onError?.('ლოკაციაზე წვდომა აკრძალულია');
+      }
+    },
+    {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 20000,
+    }
+  );
+
+  return () => {
+    navigator.geolocation.clearWatch(watchId);
+  };
+}
+
+let notificationSeq = 4100;
+
+export async function sendLocalNotification(params: {
+  title: string;
+  body: string;
+}): Promise<void> {
+  const { title, body } = params;
+  const id = ++notificationSeq;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const perms = await LocalNotifications.checkPermissions();
+      if (perms.display !== 'granted') return;
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id,
+            title,
+            body,
+            schedule: { at: new Date(Date.now() + 250) },
+          },
+        ],
+      });
+    } catch {
+      // Ignore native notification failures cleanly
+    }
+    return;
+  }
+
+  // Web Notification fallback
+  if (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  ) {
+    try {
+      new Notification(title, { body });
+    } catch {
+      // Ignore Web Notification failures inside restricted frames
+    }
+  }
+}

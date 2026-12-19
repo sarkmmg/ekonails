@@ -63,6 +63,7 @@ export const ka = {
     whatsapp: 'WhatsApp',
     sms: 'SMS',
     navigate: 'რუკა',
+    openMapPreview: 'გახსნა რუკაზე',
     edit: 'რედაქტირება',
     delete: 'წაშლა',
     complete: 'დასრულება',
@@ -103,11 +104,27 @@ export const ka = {
     noLastVisit: 'ახალი კლიენტი',
     accessLabel: 'შესასვლელი',
     nailNotesLabel: 'შენიშვნა',
+    notesPlaceholder: 'სასურველი ფერი, ფორმა, ალერგია ან სხვა შენიშვნა...',
+    statusLabel: 'სტატუსი',
+    statusWaitlistHint: 'უთარიღოდ',
+    statusScheduledHint: 'თარიღით განრიგში',
+    scheduleOptionalTitle: 'ვიზიტის თარიღი და დრო',
     clientsCount: (n: number) => `${n} კლიენტი`,
     emptySearch: 'ამ ფილტრით კლიენტი ვერ მოიძებნა',
     saveClient: 'კლიენტის შენახვა',
     deleteClientTitle: 'კლიენტის წაშლა',
     deleteClientMsg: (name: string) => `ნამდვილად გსურს კლიენტის (${name}) წაშლა სიიდან?`,
+    recurringSectionTitle: 'სისტემატური ვიზიტის ინტერვალი',
+    recurringGlobalLabel: (min: number, max: number) => `საერთო პარამეტრი (${min}–${max} დღე)`,
+    recurringCustomLabel: 'ინდივიდუალური',
+    recurringCustomDaysLabel: 'ინდივიდუალური ინტერვალი (დღე)',
+    regularServicesCheckbox: 'სისტემატურად იკეთებს ერთსა და იმავეს',
+    regularServicesHint: 'ყოველ ახალ ჩაწერაზე ეს სერვისები ავტომატურად შეივსება (შეცვლა ყოველთვის შეიძლება)',
+    renewalWindowBadge: (min: number, max: number) =>
+      min === max ? `ყოველ ${min} დღეში` : `${min}–${max} დღე`,
+    dueWindowTag: 'განახლების ფანჯარა',
+    completedToWaitlistToast: (name: string, intervalLabel: string) =>
+      `${name} დასრულდა და გადავიდა რიგში (განახლება: ${intervalLabel})`,
   },
 
   booking: {
@@ -167,6 +184,18 @@ export const ka = {
     validationServiceRequired: 'აირჩიე მინიმუმ ერთი სერვისი',
     placesSourceLive: 'Google Places',
     placesSourceOffline: 'ლოკალური ბაზა',
+    autoFilledRegularBadge: 'ავტო-შევსებულია',
+    smartSuggestionsTitle: 'ჭკვიანი შეთავაზება უბნის მიხედვით',
+    smartSuggestionsSubtitle: 'უახლოესი თავისუფალი ფანჯრები იმავე ან მეზობელ უბანში (სამუშაო საათებში)',
+    smartSameDistrict: 'იმავე უბანში',
+    smartNeighborDistrict: 'მეზობელ უბანში',
+    smartAfterAnchor: (name: string) => `${name}-ს შემდეგ`,
+    smartBeforeAnchor: (name: string) => `${name}-ს წინ`,
+    offHoursWarning: (start: string, end: string) =>
+      `ეს არასამუშაო საათია (${start}–${end}). ხომ არ გადაწევდი სხვა დროს?`,
+    offHoursTitle: 'არასამუშაო საათი',
+    offHoursChooseAnother: 'სხვა დროის არჩევა',
+    offHoursBookAnyway: 'მაინც ჩაწერა',
   },
 
   importer: {
@@ -235,6 +264,42 @@ export const ka = {
     resetSampleData: 'სატესტო მონაცემების აღდგენა',
     resetConfirmTitle: 'მონაცემების აღდგენა',
     resetConfirmMsg: 'გსურს საწყისი ქართული სატესტო მონაცემების აღდგენა?',
+    recurringCardTitle: 'სისტემატური ვიზიტის ინტერვალი',
+    recurringCardHint: 'დასრულებული ვიზიტის შემდეგ კლიენტი ავტომატურად გადავა რიგში ამ დღეების ფანჯრით',
+    recurringMinDaysLabel: 'მინ. დღე',
+    recurringMaxDaysLabel: 'მაქს. დღე',
+    workingHoursCardTitle: 'სამუშაო საათები',
+    workingHoursHint: 'ჭკვიანი შეთავაზებები და არასამუშაო დროის გაფრთხილება ამ საათებს ეყრდნობა',
+    workStartLabel: 'დაწყების დრო',
+    workEndLabel: 'დასრულების დრო',
+    backupCardTitle: 'რეზერვი (Google Drive)',
+    backupCardHint: 'ინახავს პარამეტრებს, თემას, სერვისებს, კლიენტებს, ვიზიტებს და სტატისტიკას JSON ფაილში',
+    backupFrequencyLabel: 'ავტო-რეზერვის სიხშირე',
+    backupFreq: {
+      '1w': '1 კვირა',
+      '2w': '2 კვირა',
+      '1m': '1 თვე',
+      '2m': '2 თვე',
+      '6m': '6 თვე',
+      '1y': '1 წელი',
+    },
+    backupLastLabel: 'ბოლო რეზერვი',
+    backupNever: 'ჯერ არ შენახულა',
+    backupSaveNowBtn: 'ახლავე შენახვა',
+    backupRestoreBtn: 'აღდგენა',
+    backupSaving: 'ინახება...',
+    backupRestoring: 'იტვირთება...',
+    backupLocalTitle: 'ლოკალური JSON ფაილი (ოფლაინ)',
+    backupDownloadJsonBtn: 'JSON გადმოწერა',
+    backupUploadJsonBtn: 'JSON ატვირთვა',
+    backupSavedDriveToast: 'სარეზერვო ასლი წარმატებით შეინახა Google Drive-ზე',
+    backupDownloadedLocalToast: 'სარეზერვო JSON ფაილი გადმოწერილია',
+    backupDriveAuthNeeded: 'Google Drive-ზე შესანახად შედი Google ანგარიშით',
+    backupDriveNotFound: 'Google Drive-ზე EkoNails-ის სარეზერვო ფაილი ვერ მოიძებნა',
+    backupRestoreConfirmTitle: 'სარეზერვო ასლის აღდგენა',
+    backupRestoreConfirmMsg: (dateStr: string, clientsCount: number, aptsCount: number, servicesCount: number) =>
+      `ნამდვილად გსურს არსებული მონაცემების ჩანაცვლება სარეზერვო ასლით (${dateStr})? აღდგება ${clientsCount} კლიენტი, ${aptsCount} ვიზიტი, ${servicesCount} სერვისი და ყველა პარამეტრი.`,
+    backupRestoredToast: 'მონაცემები წარმატებით აღდგა სარეზერვო ასლიდან',
   },
 
   changelog: {
@@ -291,7 +356,7 @@ export const ka = {
     nameLabel: 'სერვისის დასახელება',
     namePlaceholder: 'მაგ: გელ-ლაქი + მოხსნა',
     durationLabel: 'დრო (წთ)',
-    bufferLabel: '± ბუფერი (წთ)',
+    bufferLabel: '± ბუფ. (წთ)',
     priceLabel: 'ფასი (₾)',
     deleteServiceAria: (name: string) => `წაშლა: ${name}`,
     savedToast: 'სერვისების კატალოგი განახლდა',
@@ -333,6 +398,80 @@ export const ka = {
     updatedClientToast: 'არსებული კლიენტის მონაცემები განახლდა',
     addressEmpty: 'მისამართი მითითებული არ არის',
     destinationWaitlist: 'რიგში / უბნების ბაზაში',
+  },
+
+  assistant: {
+    title: 'ეკოს AI ასისტენტი',
+    subtitle: 'განრიგი, თავისუფალი დრო, შემოსავალი და სწრაფი რჩევები',
+    launcherAria: 'ეკოს AI ასისტენტის გახსნა',
+    placeholder: 'ჰკითხე განრიგზე, უბნებზე ან უკარნახე ხმით...',
+    listeningPlaceholder: 'გისმენ ქართულად... ისაუბრე მიკროფონში',
+    sendAria: 'გაგზავნა',
+    voiceStartAria: 'ხმოვანი შეყვანის ჩართვა (ქართული)',
+    voiceStopAria: 'ხმოვანი შეყვანის გაჩერება',
+    clearChat: 'გასუფთავება',
+    thinking: 'ასისტენტი ფიქრობს...',
+    welcomeGreeting:
+      'გამარჯობა, ეკო! ✨ ვხედავ შენს განრიგს, კლიენტებს, ფასებსა და სტატისტიკას. მკითხე ტექსტით ან 🎙️ ხმით — მაგალითად, სად ჩავსვა ახალი ვიზიტი ან რამდენია დღევანდელი წმინდა მოგება.',
+    starterPrompts: [
+      'საბურთალოზე ხვალ როდის მაქვს თავისუფალი 1 საათი?',
+      'ამ კვირაში რამდენი მაქვს წმინდა მოგება?',
+      'დღეს რომელი ვიზიტები მაქვს დარჩენილი?',
+      'შემდეგ კლიენტთან 15 წუთით ვაგვიანებ, რა ვქნა?',
+    ],
+    actionShiftedToast: (name: string, mins: number) =>
+      `${name}-ს ვიზიტი გადაიწია +${mins} წუთით`,
+    actionCompletedToast: (name: string) => `${name}-ს ვიზიტი დასრულდა ✓`,
+    actionNoPhoneToast: 'ამ კლიენტს ტელეფონის ნომერი მითითებული არ აქვს',
+  },
+
+  gps: {
+    settingsCardTitle: 'ჭკვიანი GPS კონტროლი',
+    settingsCardHint:
+      'ავტომატურად დააფიქსირებს კლიენტთან მისვლას, წასვლისას დაასრულებს ვიზიტს და გაგაფრთხილებს თუ შემდეგთან გაგვიანდება',
+    toggleLabel: 'GPS მონიტორინგის ჩართვა',
+    locationPermLabel: 'ლოკაცია (GPS)',
+    notificationsPermLabel: 'შეტყობინებები',
+    permGranted: 'დაშვებულია',
+    permDenied: 'აკრძალულია',
+    permPrompt: 'დასადასტურებელია',
+    permUnsupported: 'მიუწვდომელია',
+    requestPermsBtn: 'უფლებების მოთხოვნა',
+    onboardingTitle: 'ჭკვიანი GPS ასისტენტი',
+    onboardingSubtitle:
+      'EkoNails-ს შეუძლია ავტომატურად დაეხმაროს შენს სამუშაო დღეს გადაადგილებისას:',
+    onboardingBenefit1Title: 'ვიზიტის ავტომატური დასრულება',
+    onboardingBenefit1Desc:
+      'კლიენტთან მისვლისა და წასვლის შემდეგ ვიზიტი ავტომატურად დაარქივდება — შეცდომისას ერთი დაჭერით დააბრუნებ უკან.',
+    onboardingBenefit2Title: 'დაგვიანების ჭკვიანი გაფრთხილება',
+    onboardingBenefit2Desc:
+      'თუ შემდეგ კლიენტთან წასასვლელად დრო იწურება და ჯერ წინა მისამართზე ხარ, მიიღებ შეტყობინებას გადაწევის და WhatsApp-ის ღილაკებით.',
+    onboardingAllowBtn: 'დაშვება და ჩართვა',
+    onboardingLaterBtn: 'მოგვიანებით',
+    enabledToast: 'ჭკვიანი GPS კონტროლი ჩაირთო',
+    disabledToast: 'ჭკვიანი GPS კონტროლი გამოირთო',
+    permissionDeniedToast:
+      'ლოკაციაზე წვდომა აკრძალულია — გთხოვთ დაუშვათ ტელეფონის/ბრაუზერის პარამეტრებში',
+    checkInBanner: (name: string, district: string) =>
+      `ადგილზე ხარ: ${name} (${district})`,
+    autoCompletedBanner: (district: string) =>
+      `${district} — ვიზიტი ავტომატურად დასრულდა ✓`,
+    autoCompletedNotifTitle: 'ვიზიტი ავტომატურად დასრულდა',
+    undoBtn: 'დაბრუნება',
+    undoneToast: 'ვიზიტი დაბრუნდა აქტიურ განრიგში',
+    delayWarningBanner: (name: string, district: string) =>
+      `⚠️ შემდეგ კლიენტთან (${name}, ${district}) გაგვიანდება! თუ მალე არ გახვალ, დაგაგვიანდება.`,
+    delayNotifTitle: 'დაგვიანების გაფრთხილება',
+    delayMeta: (minutesLeft: number, travelMins: number) =>
+      minutesLeft > 0
+        ? `დაწყებამდე ${minutesLeft} წთ • გზა ~${travelMins} წთ`
+        : `ვიზიტის დრო უკვე დადგა • გზა ~${travelMins} წთ`,
+    delayShift15Btn: 'გადაწევა +15 წთ',
+    delayShift30Btn: '+30 წთ',
+    delayWhatsappBtn: 'WhatsApp-ით გაფრთხილება',
+    delayCancelBtn: 'ვიზიტის გაუქმება',
+    delayWhatsappMessage: (name: string, district: string) =>
+      `გამარჯობა ${name}, ბოდიში, გზაში ოდნავ შევფერხდი (${district}-ის მიმართულებით) და დაახლოებით 15-20 წუთით დამაგვიანდება. 🙏`,
   },
 
   common: {

@@ -3,6 +3,7 @@ import { Sparkles, ClipboardPaste, Trash2, Check, Calendar, Building2, Loader2 }
 import { ParsedNoteItem, ServiceItem } from '../types';
 import { ka } from '../locales/ka';
 import { getLocalIsoDate } from '../data/sampleData';
+import { NumericInput } from './CommonUI';
 
 interface AiImporterViewProps {
   services: ServiceItem[];
@@ -291,14 +292,17 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
                   onChange={(e) => updateItem(item.id, { time: e.target.value })}
                   className="h-9 px-2.5 rounded-xl bg-surface-variant text-xs text-on-surface tabular-nums"
                 />
-                <input
-                  type="number"
-                  value={item.price ?? ''}
-                  onChange={(e) =>
-                    updateItem(item.id, { price: e.target.value ? Number(e.target.value) : null })
-                  }
+                <NumericInput
+                  min={0}
+                  max={5000}
+                  fallback={0}
+                  allowEmpty
+                  value={item.price}
+                  onChange={() => {}}
+                  onChangeNullable={(val) => updateItem(item.id, { price: val })}
                   placeholder="ფასი ₾"
-                  className="h-9 px-2.5 rounded-xl bg-surface-variant text-xs text-on-surface tabular-nums"
+                  ariaLabel="ფასი ₾"
+                  className="h-9 px-2.5 rounded-xl bg-surface-variant text-xs text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </div>
 

@@ -1,10 +1,12 @@
-import { CarProfile, ThemeMode, TransportMode, UserSettings } from '../types';
+import { BackupFrequency, CarProfile, ThemeMode, TransportMode, UserSettings } from '../types';
 import { createDefaultSettings } from '../data/sampleData';
 
 export const THEME_STORAGE_KEY = 'ekonails_theme';
 export const SETTINGS_STORAGE_KEY = 'ekonails_settings_v1';
 
 const VALID_MODES: readonly TransportMode[] = ['car', 'taxi', 'transit'];
+const VALID_BACKUP_FREQUENCIES: readonly BackupFrequency[] = ['1w', '2w', '1m', '2m', '6m', '1y'];
+const TIME_HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
   const num = typeof val === 'number' ? val : Number(val);
@@ -16,6 +18,18 @@ function sanitizeCarId(val: unknown, fallback: string): string {
   const raw = String(val ?? '').trim();
   if (/^[a-zA-Z0-9_-]{1,128}$/.test(raw)) return raw;
   return fallback;
+}
+
+function sanitizeTimeHHMM(val: unknown, fallback: string): string {
+  const raw = String(val ?? '').trim();
+  return TIME_HHMM_REGEX.test(raw) ? raw : fallback;
+}
+
+function sanitizeIsoTimestamp(val: unknown): string {
+  const raw = String(val ?? '').trim();
+  if (!raw || raw.length > 40) return '';
+  const ts = Date.parse(raw);
+  return Number.isFinite(ts) ? raw : '';
 }
 
 export function sanitizeCarsList(rawCars: unknown, fallbackCars: CarProfile[]): CarProfile[] {
@@ -67,6 +81,25 @@ export function normalizeUserSettings(
     ? (raw.transportMode as TransportMode)
     : defaults.transportMode;
 
+  const recurringMinDays = Math.round(
+    clampNumber(raw.recurringMinDays, 1, 180, defaults.recurringMinDays)
+  );
+  const rawMax = Math.round(
+    clampNumber(raw.recurringMaxDays, 1, 180, defaults.recurringMaxDays)
+  );
+  const recurringMaxDays = Math.max(recurringMinDays, rawMax);
+
+  const workStartTime = sanitizeTimeHHMM(raw.workStartTime, defaults.workStartTime);
+  const workEndTime = sanitizeTimeHHMM(raw.workEndTime, defaults.workEndTime);
+
+  const backupFrequency = VALID_BACKUP_FREQUENCIES.includes(
+    raw.backupFrequency as BackupFrequency
+  )
+    ? (raw.backupFrequency as BackupFrequency)
+    : defaults.backupFrequency;
+
+  const lastBackupAt = sanitizeIsoTimestamp(raw.lastBackupAt);
+
   return {
     ownerId: sanitizeCarId(ownerId || raw.ownerId, 'local-user'),
     theme: normalizeTheme(raw.theme, fallbackTheme),
@@ -82,6 +115,13 @@ export function normalizeUserSettings(
     googleCalendarSync: Boolean(raw.googleCalendarSync),
     autoReminders:
       typeof raw.autoReminders === 'boolean' ? raw.autoReminders : defaults.autoReminders,
+    recurringMinDays,
+    recurringMaxDays,
+    workStartTime,
+    workEndTime,
+    backupFrequency,
+    lastBackupAt,
+    gpsTrackingEnabled: Boolean(raw.gpsTrackingEnabled),
   };
 }
 
@@ -97,6 +137,13 @@ export interface CloudSettingsDocPayload {
   setupBufferMinutes: number;
   googleCalendarSync: boolean;
   autoReminders: boolean;
+  recurringMinDays: number;
+  recurringMaxDays: number;
+  workStartTime: string;
+  workEndTime: string;
+  backupFrequency: BackupFrequency;
+  lastBackupAt: string;
+  gpsTrackingEnabled: boolean;
 }
 
 export function buildCloudSettingsPayload(
@@ -116,6 +163,13 @@ export function buildCloudSettingsPayload(
     setupBufferMinutes: normalized.setupBufferMinutes,
     googleCalendarSync: normalized.googleCalendarSync,
     autoReminders: normalized.autoReminders,
+    recurringMinDays: normalized.recurringMinDays,
+    recurringMaxDays: normalized.recurringMaxDays,
+    workStartTime: normalized.workStartTime,
+    workEndTime: normalized.workEndTime,
+    backupFrequency: normalized.backupFrequency,
+    lastBackupAt: normalized.lastBackupAt,
+    gpsTrackingEnabled: normalized.gpsTrackingEnabled,
   };
 }
 

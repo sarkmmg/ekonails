@@ -44,17 +44,27 @@ service cloud.firestore {
         && (val.size() == 0 || (val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$')));
     }
 
+    function isValidTimeString(val) {
+      return val is string
+        && val.size() == 5
+        && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
     // Entity Validation Blueprints (Anti-Update-Gap)
     function isValidUserSettings(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars',
           'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
-          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders', 'updatedAt'
+          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders',
+          'recurringMinDays', 'recurringMaxDays', 'workStartTime', 'workEndTime',
+          'backupFrequency', 'lastBackupAt', 'gpsTrackingEnabled', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars',
           'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
-          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders', 'updatedAt'
+          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders',
+          'recurringMinDays', 'recurringMaxDays', 'workStartTime', 'workEndTime',
+          'backupFrequency', 'lastBackupAt', 'gpsTrackingEnabled', 'updatedAt'
         ])
         && data.ownerId == userId
         && isValidId(data.ownerId)
@@ -71,6 +81,13 @@ service cloud.firestore {
         && data.setupBufferMinutes is number && data.setupBufferMinutes >= 0 && data.setupBufferMinutes <= 120
         && data.googleCalendarSync is bool
         && data.autoReminders is bool
+        && data.recurringMinDays is number && data.recurringMinDays >= 1 && data.recurringMinDays <= 365
+        && data.recurringMaxDays is number && data.recurringMaxDays >= data.recurringMinDays && data.recurringMaxDays <= 365
+        && isValidTimeString(data.workStartTime)
+        && isValidTimeString(data.workEndTime)
+        && data.backupFrequency in ['1w', '2w', '1m', '2m', '6m', '1y']
+        && data.lastBackupAt is string && data.lastBackupAt.size() <= 40
+        && data.gpsTrackingEnabled is bool
         && data.updatedAt is timestamp;
     }
 
@@ -105,7 +122,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'phone', 'city', 'district',
           'street', 'apartment', 'accessNotes', 'nailNotes',
-          'lat', 'lng', 'status', 'lastVisitDate', 'createdAt', 'updatedAt'
+          'lat', 'lng', 'status', 'lastVisitDate',
+          'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
+          'createdAt', 'updatedAt'
         ])
         && data.id == clientId
         && isValidId(data.id)
@@ -123,6 +142,10 @@ service cloud.firestore {
         && data.lng is number && data.lng >= 39 && data.lng <= 47
         && data.status in ['scheduled', 'waitlist', 'active']
         && isValidOptionalDateString(data.lastVisitDate)
+        && (!('recurringMode' in data) || data.recurringMode in ['global', 'custom'])
+        && (!('customIntervalDays' in data) || (data.customIntervalDays is number && data.customIntervalDays >= 0 && data.customIntervalDays <= 365))
+        && (!('hasRegularServices' in data) || data.hasRegularServices is bool)
+        && (!('regularServiceIds' in data) || (data.regularServiceIds is list && data.regularServiceIds.size() <= 15))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -201,7 +224,9 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'theme', 'transportMode', 'activeCarId', 'cars', 'taxiAvgFare',
           'transitFare', 'parkingRatePerHour', 'setupBufferMinutes',
-          'googleCalendarSync', 'autoReminders', 'updatedAt'
+          'googleCalendarSync', 'autoReminders', 'recurringMinDays',
+          'recurringMaxDays', 'workStartTime', 'workEndTime',
+          'backupFrequency', 'lastBackupAt', 'gpsTrackingEnabled', 'updatedAt'
         ]);
       allow delete: if false;
     }
@@ -256,7 +281,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'phone', 'city', 'district', 'street', 'apartment',
-          'accessNotes', 'nailNotes', 'lat', 'lng', 'status', 'lastVisitDate', 'updatedAt'
+          'accessNotes', 'nailNotes', 'lat', 'lng', 'status', 'lastVisitDate',
+          'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
+          'updatedAt'
         ]);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(clientId);
     }
@@ -275,25 +302,35 @@ service cloud.firestore {
         && isValidId(userId)
         && isValidId(appointmentId)
         && isValidAppointment(incoming(), userId, appointmentId)
-        && existing().status == 'scheduled'
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Reschedule or edit appointment details
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'clientId', 'clientName', 'clientPhone', 'city', 'district',
-            'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
-            'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
-            'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
-            'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
-            'travelSource', 'transportMode', 'calendarEventId', 'notes', 'updatedAt'
-          ])
-          ||
-          // Action 2: Transition status to completed or cancelled
+          // Action 1: Reschedule or edit scheduled appointment details
           (
-            incoming().status in ['completed', 'cancelled']
+            existing().status == 'scheduled'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientId', 'clientName', 'clientPhone', 'city', 'district',
+              'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
+              'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
+              'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
+              'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
+              'travelSource', 'transportMode', 'calendarEventId', 'notes', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Transition scheduled status to completed or cancelled
+          (
+            existing().status == 'scheduled'
+            && incoming().status in ['completed', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 3: Undo GPS auto-completion back to scheduled
+          (
+            existing().status == 'completed'
+            && incoming().status == 'scheduled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );

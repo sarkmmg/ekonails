@@ -321,6 +321,134 @@ app.post('/api/parse-notes', async (req, res) => {
   }
 });
 
+/**
+ * Server-side Gemini AI Assistant for EkoNails ("ეკოს AI ასისტენტი").
+ * Receives real live app schedule/clients/services/analytics snapshot and returns
+ * a concise Georgian answer plus structured actionable chips.
+ */
+app.post('/api/assistant/chat', async (req, res) => {
+  const { message, history, context } = req.body as {
+    message?: string;
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    context?: Record<string, unknown>;
+  };
+
+  const trimmed = (message || '').trim();
+  if (!trimmed) {
+    return res.status(400).json({ error: 'გთხოვთ დაწეროთ ან უკარნახოთ შეკითხვა.' });
+  }
+
+  let ai: GoogleGenAI;
+  try {
+    ai = getGeminiClient();
+  } catch {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე.',
+    });
+  }
+
+  const safeHistory = Array.isArray(history)
+    ? history
+        .slice(-8)
+        .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
+        .map((h) => `${h.role === 'user' ? 'ეკო' : 'ასისტენტი'}: ${h.text.slice(0, 600)}`)
+        .join('\n')
+    : '';
+
+  const contextJson = JSON.stringify(context ?? {}).slice(0, 22000);
+
+  const systemInstruction = `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
+ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
+გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, კლიენტები ან ციფრები.
+ყურადღება მიაქციე დროს, უბნებს (საბურთალო, ვაკე, ვერა, რუსთავი და ა.შ.), სერვისების ფასებს, სამუშაო საათებს, ტრანსპორტისა და პარკინგის ხარჯებს და წმინდა მოგებას.
+
+მოქმედების ღილაკები (actions) დაამატე მხოლოდ მაშინ, როცა ისინი პირდაპირ გამოადგება მომხმარებელს (მაქსიმუმ 3 ღილაკი):
+- "shift_appointment": თუ ეკო აგვიანებს ან ითხოვს ვიზიტის გადაწევას (მიუთითე ზუსტი appointmentId კონტექსტიდან და shiftMinutes მაგ. 15 ან 30)
+- "open_whatsapp": თუ საჭიროა კლიენტთან დაკავშირება / შეტყობინების გაგზავნა (მიუთითე clientPhone ან clientName კონტექსტიდან და whatsappText ქართულად)
+- "complete_appointment": თუ მომხმარებელი ამბობს რომ ვიზიტი დასრულდა (მიუთითე appointmentId)
+- "cancel_appointment": თუ მომხმარებელი ითხოვს ვიზიტის გაუქმებას (მიუთითე appointmentId)
+- "open_booking": თუ იპოვე თავისუფალი დრო ახალი ჩაწერისთვის (შეგიძლია მიუთითო date YYYY-MM-DD და startTime HH:MM)
+- "open_schedule": განრიგის კონკრეტულ დღეზე გადასვლისთვის (მიუთითე date YYYY-MM-DD)
+- "open_districts": უბნებისა და რიგში მყოფი კლიენტების სანახავად
+
+აპლიკაციის მიმდინარე რეალური მონაცემები (JSON):
+${contextJson}`;
+
+  const promptInput = safeHistory
+    ? `წინა მიმოწერა:\n${safeHistory}\n\nახალი შეკითხვა (ეკო): ${trimmed}`
+    : trimmed;
+
+  try {
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: promptInput,
+      system_instruction: systemInstruction,
+      store: false,
+      generation_config: {
+        thinking_level: 'low',
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            reply: {
+              type: 'string',
+              description: 'მკაფიო, ლაკონური პასუხი ქართულ ენაზე',
+            },
+            actions: {
+              type: 'array',
+              description: '0-დან 3-მდე სწრაფი მოქმედების ღილაკი',
+              items: {
+                type: 'object',
+                properties: {
+                  type: {
+                    type: 'string',
+                    description:
+                      'shift_appointment | open_whatsapp | complete_appointment | cancel_appointment | open_booking | open_schedule | open_districts',
+                  },
+                  label: {
+                    type: 'string',
+                    description: 'მოკლე ქართული წარწერა ღილაკზე (მაგ. გადაწევა +15 წთ)',
+                  },
+                  appointmentId: { type: 'string' },
+                  clientName: { type: 'string' },
+                  clientPhone: { type: 'string' },
+                  shiftMinutes: { type: 'number' },
+                  date: { type: 'string' },
+                  startTime: { type: 'string' },
+                  whatsappText: { type: 'string' },
+                },
+                required: ['type', 'label'],
+              },
+            },
+          },
+          required: ['reply', 'actions'],
+        },
+      },
+    });
+
+    const raw = (interaction.output_text || '{}').trim();
+    const parsed = JSON.parse(raw) as { reply?: string; actions?: unknown[] };
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'ბოდიში, პასუხის ფორმირება ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.';
+
+    return res.json({
+      reply,
+      actions: Array.isArray(parsed.actions) ? parsed.actions.slice(0, 3) : [],
+    });
+  } catch (err: unknown) {
+    console.error('Gemini assistant chat error:', err);
+    const msg = err instanceof Error ? err.message : 'უცნობი შეცდომა';
+    return res.status(502).json({
+      error: `AI ასისტენტის შეცდომა: ${msg}`,
+    });
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

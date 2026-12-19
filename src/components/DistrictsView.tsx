@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -13,44 +13,75 @@ import {
   Sparkles,
   MapPin,
   X,
+  Repeat,
 } from 'lucide-react';
-import { Client, ClientStatus } from '../types';
+import { Client, ClientRecurringMode, ServiceItem, UserSettings } from '../types';
 import { ka } from '../locales/ka';
 import {
-  daysBetweenIso,
   filterCities,
   filterDistricts,
   filterStreets,
   resolveLocationCoords,
 } from '../utils/scheduling';
+import { getClientRenewalStatus } from '../utils/smartScheduling';
 import {
   buildGoogleMapsNavUrl,
   buildTelUrl,
   fetchPlaceAutocomplete,
 } from '../services/routing';
 import { getLocalIsoDate } from '../data/sampleData';
-import { LocationAutocompleteInput } from './CommonUI';
+import { LocationAutocompleteInput, NumericInput } from './CommonUI';
 
 type FilterChip = 'all' | 'scheduled' | 'waitlist' | 'regions' | 'overdue';
 
+export interface ClientScheduleSlot {
+  date: string;
+  time: string;
+}
+
 interface DistrictsViewProps {
   clients: Client[];
-  onSaveClient: (client: Client, isNew: boolean, onSaved?: () => void) => void;
+  services: ServiceItem[];
+  settings: UserSettings;
+  onSaveClient: (
+    client: Client,
+    isNew: boolean,
+    onSaved?: () => void,
+    scheduleSlot?: ClientScheduleSlot
+  ) => void;
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
+  closeModalRef?: React.MutableRefObject<(() => boolean) | null>;
 }
 
 export const DistrictsView: React.FC<DistrictsViewProps> = ({
   clients,
+  services,
+  settings,
   onSaveClient,
   onDeleteClient,
   onBookClient,
+  closeModalRef,
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterChip>('all');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!closeModalRef) return;
+    closeModalRef.current = () => {
+      if (isClientModalOpen) {
+        setIsClientModalOpen(false);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      if (closeModalRef) closeModalRef.current = null;
+    };
+  }, [closeModalRef, isClientModalOpen]);
 
   const todayIso = getLocalIsoDate(0);
 
@@ -61,8 +92,8 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
       if (filter === 'waitlist' && c.status !== 'waitlist') return false;
       if (filter === 'regions' && c.city === 'თბილისი') return false;
       if (filter === 'overdue') {
-        if (!c.lastVisitDate) return false;
-        if (daysBetweenIso(c.lastVisitDate, todayIso) < 21) return false;
+        const renewal = getClientRenewalStatus(c, settings, todayIso);
+        if (!renewal.isDueNow && !renewal.isOverdue) return false;
       }
       if (!q) return true;
       return (
@@ -73,7 +104,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
         c.phone.toLowerCase().includes(q)
       );
     });
-  }, [clients, search, filter, todayIso]);
+  }, [clients, search, filter, todayIso, settings]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, { key: string; label: string; isRegion: boolean; items: Client[] }>();
@@ -201,10 +232,14 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
                 {!isCollapsed && (
                   <div className="divide-y divide-outline/70 border-t border-outline/70">
                     {group.items.map((client) => {
-                      const daysAgo = client.lastVisitDate
-                        ? daysBetweenIso(client.lastVisitDate, todayIso)
-                        : null;
-                      const isOverdue = daysAgo !== null && daysAgo >= 21;
+                      const renewal = getClientRenewalStatus(client, settings, todayIso);
+                      const daysAgo = renewal.daysSinceLastVisit;
+                      const regularServiceNames =
+                        client.hasRegularServices && client.regularServiceIds?.length
+                          ? services
+                              .filter((s) => client.regularServiceIds?.includes(s.id))
+                              .map((s) => s.name)
+                          : [];
                       const fullAddress = [
                         client.city,
                         client.district,
@@ -237,9 +272,14 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
                                       ? ka.districts.statusWaitlist
                                       : ka.districts.statusActive}
                                 </span>
-                                {isOverdue && (
+                                {renewal.isOverdue && (
                                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container text-on-primary-container">
                                     {ka.districts.overdueTag} ({daysAgo} {ka.units.daysAgo})
+                                  </span>
+                                )}
+                                {!renewal.isOverdue && renewal.isDueNow && (
+                                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-tight-container text-on-tight-container">
+                                    {ka.districts.dueWindowTag} ({daysAgo} {ka.units.daysAgo})
                                   </span>
                                 )}
                               </div>
@@ -270,6 +310,15 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
                             </div>
                           </div>
 
+                          {regularServiceNames.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-primary-container/60 text-on-primary-container text-[11px] font-semibold">
+                                <Repeat className="w-3 h-3 shrink-0" />
+                                <span>{regularServiceNames.join(' · ')}</span>
+                              </span>
+                            </div>
+                          )}
+
                           {(client.accessNotes || client.nailNotes) && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
                               {client.accessNotes && (
@@ -288,11 +337,18 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
                           )}
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <span className="text-[11px] font-medium text-on-surface-variant tabular-nums">
-                              {daysAgo !== null
-                                ? `${ka.districts.lastVisit}: ${daysAgo} ${ka.units.daysAgo}`
-                                : ka.districts.noLastVisit}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-on-surface-variant tabular-nums">
+                              <span>
+                                {daysAgo !== null
+                                  ? `${ka.districts.lastVisit}: ${daysAgo} ${ka.units.daysAgo}`
+                                  : ka.districts.noLastVisit}
+                              </span>
+                              <span className="opacity-45">·</span>
+                              <span className="inline-flex items-center gap-1 text-primary-deep font-semibold">
+                                <Repeat className="w-3 h-3" />
+                                {ka.districts.renewalWindowBadge(renewal.minDays, renewal.maxDays)}
+                              </span>
+                            </div>
 
                             <div className="flex items-center gap-2">
                               <a
@@ -304,7 +360,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
                                 <span>{ka.schedule.call}</span>
                               </a>
                               <a
-                                href={buildGoogleMapsNavUrl(fullAddress, client.lat, client.lng)}
+                                href={buildGoogleMapsNavUrl(client.city, client.district, client.street)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 aria-label={`${ka.schedule.navigate}: ${client.name}`}
@@ -337,9 +393,11 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
       {isClientModalOpen && (
         <ClientEditorModal
           initialClient={editingClient}
+          services={services}
+          settings={settings}
           onClose={() => setIsClientModalOpen(false)}
-          onSave={(c, isNew) => {
-            onSaveClient(c, isNew, () => setIsClientModalOpen(false));
+          onSave={(c, isNew, scheduleSlot) => {
+            onSaveClient(c, isNew, () => setIsClientModalOpen(false), scheduleSlot);
           }}
         />
       )}
@@ -349,12 +407,16 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
 
 interface ClientEditorModalProps {
   initialClient: Client | null;
+  services: ServiceItem[];
+  settings: UserSettings;
   onClose: () => void;
-  onSave: (client: Client, isNew: boolean) => void;
+  onSave: (client: Client, isNew: boolean, scheduleSlot?: ClientScheduleSlot) => void;
 }
 
 const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
   initialClient,
+  services,
+  settings,
   onClose,
   onSave,
 }) => {
@@ -367,8 +429,32 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
   const [apartment, setApartment] = useState(initialClient?.apartment || '');
   const [accessNotes, setAccessNotes] = useState(initialClient?.accessNotes || '');
   const [nailNotes, setNailNotes] = useState(initialClient?.nailNotes || '');
-  const [status, setStatus] = useState<ClientStatus>(initialClient?.status || 'active');
+  const [status, setStatus] = useState<'waitlist' | 'scheduled'>(
+    initialClient?.status === 'scheduled' ? 'scheduled' : 'waitlist'
+  );
+  const [recurringMode, setRecurringMode] = useState<ClientRecurringMode>(
+    initialClient?.recurringMode === 'custom' ? 'custom' : 'global'
+  );
+  const [customIntervalDays, setCustomIntervalDays] = useState<number>(
+    initialClient?.customIntervalDays && initialClient.customIntervalDays > 0
+      ? initialClient.customIntervalDays
+      : settings.recurringMinDays || 20
+  );
+  const [hasRegularServices, setHasRegularServices] = useState<boolean>(
+    Boolean(initialClient?.hasRegularServices)
+  );
+  const [regularServiceIds, setRegularServiceIds] = useState<string[]>(
+    initialClient?.regularServiceIds || []
+  );
+  const [scheduleDate, setScheduleDate] = useState(() => getLocalIsoDate(0));
+  const [scheduleTime, setScheduleTime] = useState('12:00');
   const [error, setError] = useState<string | null>(null);
+
+  const toggleRegularService = (serviceId: string) => {
+    setRegularServiceIds((prev) =>
+      prev.includes(serviceId) ? prev.filter((id) => id !== serviceId) : [...prev, serviceId]
+    );
+  };
 
   const citySuggestions = useMemo(
     () =>
@@ -429,8 +515,19 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
       lng: coords.lng,
       status,
       lastVisitDate: initialClient?.lastVisitDate || '',
+      recurringMode,
+      customIntervalDays:
+        recurringMode === 'custom' ? Math.max(1, Math.min(365, Math.round(customIntervalDays))) : 0,
+      hasRegularServices,
+      regularServiceIds: hasRegularServices ? regularServiceIds : [],
     };
-    onSave(client, !initialClient);
+    const shouldCreateSlot =
+      status === 'scheduled' && (!initialClient || initialClient.status !== 'scheduled') && Boolean(scheduleDate && scheduleTime);
+    onSave(
+      client,
+      !initialClient,
+      shouldCreateSlot ? { date: scheduleDate, time: scheduleTime } : undefined
+    );
   };
 
   return (
@@ -570,30 +667,203 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
             rows={2}
             value={nailNotes}
             onChange={(e) => setNailNotes(e.target.value)}
-            placeholder="ფერი, ფორმა, კუტიკულის თავისებურება..."
-            className="w-full p-3 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+            placeholder={ka.districts.notesPlaceholder}
+            className="w-full p-3 rounded-xl bg-surface-variant text-sm text-on-surface placeholder:text-on-surface-variant/65 focus:outline-none focus:ring-2 focus:ring-primary/40"
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          {(['active', 'waitlist', 'scheduled'] as ClientStatus[]).map((st) => (
+        <div className="space-y-2.5">
+          <span className="block text-xs font-semibold text-on-surface-variant">
+            {ka.districts.statusLabel}
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                {
+                  id: 'waitlist' as const,
+                  label: ka.districts.statusWaitlist,
+                  hint: ka.districts.statusWaitlistHint,
+                },
+                {
+                  id: 'scheduled' as const,
+                  label: ka.districts.statusScheduled,
+                  hint: ka.districts.statusScheduledHint,
+                },
+              ]
+            ).map((opt) => {
+              const active = status === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setStatus(opt.id)}
+                  className={`py-2.5 px-3 rounded-xl border transition-colors text-left flex flex-col gap-0.5 ${
+                    active
+                      ? 'bg-primary-container text-on-primary-container border-primary'
+                      : 'bg-surface-variant text-on-surface-variant border-transparent hover:border-outline'
+                  }`}
+                >
+                  <span className="text-xs font-bold leading-tight">{opt.label}</span>
+                  <span className="text-[10.5px] opacity-80 leading-tight">{opt.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {status === 'scheduled' && (!initialClient || initialClient.status !== 'scheduled') && (
+            <div className="rounded-xl bg-surface-variant/75 border border-outline/70 p-3 space-y-2">
+              <div className="text-[11px] font-semibold text-on-surface-variant">
+                {ka.districts.scheduleOptionalTitle}
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="client-schedule-date"
+                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                  >
+                    {ka.booking.dateLabel}
+                  </label>
+                  <input
+                    id="client-schedule-date"
+                    type="date"
+                    value={scheduleDate}
+                    onChange={(e) => setScheduleDate(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="client-schedule-time"
+                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                  >
+                    {ka.booking.startTimeLabel}
+                  </label>
+                  <input
+                    id="client-schedule-time"
+                    type="time"
+                    value={scheduleTime}
+                    onChange={(e) => setScheduleTime(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Recurring Visit Interval & Regular Services Section */}
+        <div className="rounded-2xl bg-surface-variant/65 border border-outline/70 p-3.5 space-y-3">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-primary-deep">
+            <Repeat className="w-3.5 h-3.5 shrink-0" />
+            <span>{ka.districts.recurringSectionTitle}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
             <button
-              key={st}
               type="button"
-              onClick={() => setStatus(st)}
-              className={`flex-1 h-9 rounded-xl text-xs font-semibold border transition-colors ${
-                status === st
-                  ? 'bg-primary-container text-on-primary-container border-primary'
-                  : 'bg-surface-variant text-on-surface-variant border-transparent'
+              onClick={() => setRecurringMode('global')}
+              className={`py-2 px-2.5 rounded-xl border text-left transition-colors ${
+                recurringMode === 'global'
+                  ? 'bg-primary-container text-on-primary-container border-primary font-bold'
+                  : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant font-semibold'
               }`}
             >
-              {st === 'scheduled'
-                ? ka.districts.statusScheduled
-                : st === 'waitlist'
-                  ? ka.districts.statusWaitlist
-                  : ka.districts.statusActive}
+              <span className="block text-[11.5px] leading-snug">
+                {ka.districts.recurringGlobalLabel(
+                  settings.recurringMinDays,
+                  settings.recurringMaxDays
+                )}
+              </span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setRecurringMode('custom')}
+              className={`py-2 px-2.5 rounded-xl border text-left transition-colors ${
+                recurringMode === 'custom'
+                  ? 'bg-primary-container text-on-primary-container border-primary font-bold'
+                  : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant font-semibold'
+              }`}
+            >
+              <span className="block text-[11.5px] leading-snug">
+                {ka.districts.recurringCustomLabel}
+              </span>
+            </button>
+          </div>
+
+          {recurringMode === 'custom' && (
+            <div>
+              <label
+                htmlFor="client-custom-interval"
+                className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+              >
+                {ka.districts.recurringCustomDaysLabel}
+              </label>
+              <NumericInput
+                id="client-custom-interval"
+                min={1}
+                max={365}
+                fallback={settings.recurringMinDays || 20}
+                value={customIntervalDays}
+                onChange={setCustomIntervalDays}
+                className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
+          )}
+
+          {/* Regular Services Checkbox + Multi-Select */}
+          <div className="pt-2 border-t border-outline/60 space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasRegularServices}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setHasRegularServices(checked);
+                  if (checked && regularServiceIds.length === 0 && services[0]) {
+                    setRegularServiceIds([services[0].id]);
+                  }
+                }}
+                className="w-4 h-4 mt-0.5 accent-primary-deep rounded shrink-0"
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-on-surface">
+                  {ka.districts.regularServicesCheckbox}
+                </span>
+                <span className="block text-[11px] text-on-surface-variant leading-snug mt-0.5">
+                  {ka.districts.regularServicesHint}
+                </span>
+              </span>
+            </label>
+
+            {hasRegularServices && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {services.map((srv) => {
+                  const selected = regularServiceIds.includes(srv.id);
+                  return (
+                    <button
+                      key={srv.id}
+                      type="button"
+                      onClick={() => toggleRegularService(srv.id)}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11.5px] font-semibold border transition-all text-left ${
+                        selected
+                          ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-xs'
+                          : 'bg-surface-card text-on-surface border-outline hover:bg-surface-variant'
+                      }`}
+                    >
+                      <span>{srv.name}</span>
+                      <span
+                        className={`ml-1 tabular-nums ${
+                          selected ? 'opacity-85' : 'text-on-surface-variant'
+                        }`}
+                      >
+                        {srv.price}₾
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         <button

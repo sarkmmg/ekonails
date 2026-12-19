@@ -8,8 +8,6 @@ import {
   Settings,
   Moon,
   Sun,
-  Cloud,
-  CloudOff,
   ArrowLeft,
 } from 'lucide-react';
 import { TabId, ThemeMode } from '../types';
@@ -39,9 +37,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   isOnline,
   onSyncClick,
 }) => {
+  const syncLabel = !isOnline
+    ? ka.app.syncOffline
+    : isCloudSignedIn
+      ? ka.settings.googleConnected
+      : ka.app.syncLocal;
+
+  const syncDotClass = !isOnline
+    ? 'bg-tight'
+    : isCloudSignedIn
+      ? 'bg-fits'
+      : 'bg-primary/65';
+
   return (
     <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-outline">
-      <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
+      <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
         {isSettingsOpen ? (
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
@@ -57,44 +67,20 @@ export const TopBar: React.FC<TopBarProps> = ({
             </h1>
           </div>
         ) : (
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <EkoLogo className="w-9 h-9 sm:w-10 sm:h-10" />
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <span className="text-[17px] sm:text-[19px] font-bold tracking-tight text-on-surface leading-none shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <EkoLogo className="w-9 h-9 sm:w-10 sm:h-10 shrink-0" />
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[20px] sm:text-[22px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
                 {ka.app.brand}
               </span>
-              <span className="px-1.5 sm:px-2 py-0.5 rounded-full text-[11px] sm:text-[12px] font-semibold bg-primary-container text-on-primary-container shrink-0">
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container/90 text-on-primary-container border border-primary/20 shrink-0">
                 {ka.app.subtitle}
               </span>
             </div>
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {!isSettingsOpen && (
-            <button
-              type="button"
-              onClick={onSyncClick}
-              aria-label={isCloudSignedIn ? ka.settings.googleConnected : ka.settings.googleDisconnected}
-              className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-full text-[11px] sm:text-[12px] font-semibold flex items-center gap-1 sm:gap-1.5 border transition-colors whitespace-nowrap ${
-                !isOnline
-                  ? 'bg-tight-container text-on-tight-container border-tight/20'
-                  : isCloudSignedIn
-                    ? 'bg-fits-container text-on-fits-container border-fits/20'
-                    : 'bg-surface-variant text-on-surface-variant border-outline hover:bg-outline/40'
-              }`}
-            >
-              {isOnline ? <Cloud className="w-3.5 h-3.5 shrink-0" /> : <CloudOff className="w-3.5 h-3.5 shrink-0" />}
-              <span>
-                {!isOnline
-                  ? ka.app.syncOffline
-                  : isCloudSignedIn
-                    ? ka.app.syncCloud
-                    : ka.app.syncLocal}
-              </span>
-            </button>
-          )}
-
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onToggleTheme}
@@ -107,11 +93,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           {!isSettingsOpen && (
             <button
               type="button"
-              onClick={onOpenSettings}
-              aria-label={ka.nav.settings}
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors"
+              onClick={onSyncClick || onOpenSettings}
+              aria-label={`${ka.nav.settings} (${syncLabel})`}
+              title={`${ka.nav.settings} • ${syncLabel}`}
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors"
             >
               <Settings className="w-[18px] h-[18px]" />
+              <span
+                aria-hidden="true"
+                className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ring-2 ring-surface-card ${syncDotClass}`}
+              />
             </button>
           )}
         </div>
@@ -207,7 +198,7 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
       aria-label="ქვედა ნავიგაცია"
       className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="max-w-md mx-auto h-[68px] px-1 grid grid-cols-[1fr_1fr_56px_1.05fr_1.24fr] items-center">
+      <div className="max-w-md mx-auto h-[68px] px-1.5 grid grid-cols-[1fr_1fr_56px_1fr_1.15fr] gap-0.5 items-center">
         {leftItems.map((item) => {
           const Icon = item.icon;
           const active = !isSettingsOpen && activeTab === item.id;
@@ -216,12 +207,12 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 px-0.5 rounded-xl transition-colors ${
+              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-colors ${
                 active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10.5px] leading-tight font-semibold tracking-[-0.015em] whitespace-nowrap">
+              <span className="text-[10px] leading-tight font-semibold tracking-[-0.01em] truncate max-w-full">
                 {item.label}
               </span>
             </button>
@@ -249,12 +240,12 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 px-0.5 rounded-xl transition-colors ${
+              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-colors ${
                 active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10.5px] leading-tight font-semibold tracking-[-0.015em] whitespace-nowrap">
+              <span className="text-[10px] leading-tight font-semibold tracking-[-0.01em] truncate max-w-full">
                 {item.label}
               </span>
             </button>

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { CarProfile, TransportMode, UserSettings } from '../types';
 import { ka } from '../locales/ka';
+import { NumericInput } from './CommonUI';
 
 interface TransportSettingsViewProps {
   settings: UserSettings;
@@ -158,7 +159,7 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
 
           {/* 2x2 Car Metrics Card matching Stitch screenshot */}
           <div className="rounded-3xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-            <div className="grid grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-2 gap-3.5 items-end">
               <div>
                 <label
                   htmlFor="car-consumption"
@@ -166,16 +167,14 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
                 >
                   {ka.transport.consumptionLabel}
                 </label>
-                <input
+                <NumericInput
                   id="car-consumption"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="40"
+                  allowDecimal
+                  min={0}
+                  max={40}
+                  fallback={5.2}
                   value={activeCar.consumptionPer100Km}
-                  onChange={(e) =>
-                    updateActiveCar({ consumptionPer100Km: Number(e.target.value) || 0 })
-                  }
+                  onChange={(val) => updateActiveCar({ consumptionPer100Km: val })}
                   className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </div>
@@ -187,16 +186,14 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
                 >
                   {ka.transport.fuelPriceLabel}
                 </label>
-                <input
+                <NumericInput
                   id="car-fuel-price"
-                  type="number"
-                  step="0.05"
-                  min="0"
-                  max="20"
+                  allowDecimal
+                  min={0}
+                  max={20}
+                  fallback={3.15}
                   value={activeCar.fuelPricePerLiter}
-                  onChange={(e) =>
-                    updateActiveCar({ fuelPricePerLiter: Number(e.target.value) || 0 })
-                  }
+                  onChange={(val) => updateActiveCar({ fuelPricePerLiter: val })}
                   className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </div>
@@ -208,17 +205,17 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
                 >
                   {ka.transport.parkingRateLabel}
                 </label>
-                <input
+                <NumericInput
                   id="parking-rate"
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="50"
+                  allowDecimal
+                  min={0}
+                  max={50}
+                  fallback={1}
                   value={draft.parkingRatePerHour}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setDraft((prev) => ({
                       ...prev,
-                      parkingRatePerHour: Number(e.target.value) || 0,
+                      parkingRatePerHour: val,
                     }))
                   }
                   className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
@@ -232,16 +229,16 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
                 >
                   {ka.transport.setupBufferLabel}
                 </label>
-                <input
+                <NumericInput
                   id="setup-buffer"
-                  type="number"
-                  min="0"
-                  max="60"
+                  min={0}
+                  max={60}
+                  fallback={0}
                   value={draft.setupBufferMinutes}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setDraft((prev) => ({
                       ...prev,
-                      setupBufferMinutes: Number(e.target.value) || 0,
+                      setupBufferMinutes: val,
                     }))
                   }
                   className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
@@ -267,7 +264,7 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
 
       {draft.transportMode === 'taxi' && (
         <div className="rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
             <div>
               <label
                 htmlFor="taxi-fare"
@@ -275,17 +272,15 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
               >
                 {ka.transport.taxiAvgFareLabel}
               </label>
-              <input
+              <NumericInput
                 id="taxi-fare"
-                type="number"
-                step="0.5"
-                min="0"
-                max="500"
+                allowDecimal
+                min={0}
+                max={500}
+                fallback={10}
                 value={draft.taxiAvgFare}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, taxiAvgFare: Number(e.target.value) || 0 }))
-                }
-                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums"
+                onChange={(val) => setDraft((prev) => ({ ...prev, taxiAvgFare: val }))}
+                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
             </div>
             <div>
@@ -295,19 +290,19 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
               >
                 {ka.transport.setupBufferLabel}
               </label>
-              <input
+              <NumericInput
                 id="taxi-setup-buffer"
-                type="number"
-                min="0"
-                max="60"
+                min={0}
+                max={60}
+                fallback={0}
                 value={draft.setupBufferMinutes}
-                onChange={(e) =>
+                onChange={(val) =>
                   setDraft((prev) => ({
                     ...prev,
-                    setupBufferMinutes: Number(e.target.value) || 0,
+                    setupBufferMinutes: val,
                   }))
                 }
-                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums"
+                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
             </div>
           </div>
@@ -319,7 +314,7 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
 
       {draft.transportMode === 'transit' && (
         <div className="rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
             <div>
               <label
                 htmlFor="transit-fare"
@@ -327,17 +322,15 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
               >
                 {ka.transport.transitFareLabel}
               </label>
-              <input
+              <NumericInput
                 id="transit-fare"
-                type="number"
-                step="0.5"
-                min="0"
-                max="50"
+                allowDecimal
+                min={0}
+                max={50}
+                fallback={1}
                 value={draft.transitFare}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, transitFare: Number(e.target.value) || 0 }))
-                }
-                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums"
+                onChange={(val) => setDraft((prev) => ({ ...prev, transitFare: val }))}
+                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
             </div>
             <div>
@@ -347,19 +340,19 @@ export const TransportSettingsView: React.FC<TransportSettingsViewProps> = ({
               >
                 {ka.transport.setupBufferLabel}
               </label>
-              <input
+              <NumericInput
                 id="transit-setup-buffer"
-                type="number"
-                min="0"
-                max="60"
+                min={0}
+                max={60}
+                fallback={0}
                 value={draft.setupBufferMinutes}
-                onChange={(e) =>
+                onChange={(val) =>
                   setDraft((prev) => ({
                     ...prev,
-                    setupBufferMinutes: Number(e.target.value) || 0,
+                    setupBufferMinutes: val,
                   }))
                 }
-                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums"
+                className="w-full h-12 px-3.5 rounded-2xl bg-surface-variant text-base font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
             </div>
           </div>

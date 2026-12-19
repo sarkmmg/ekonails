@@ -3,6 +3,11 @@ import { AlertTriangle, CheckCircle2, Download, MapPin, RefreshCw, X } from 'luc
 import { ConfirmDialogConfig, UpdateCheckResult } from '../types';
 import { ka } from '../locales/ka';
 import { PlaceSuggestion } from '../services/routing';
+import {
+  commitNumericValue,
+  parseLiveNumericDraft,
+  sanitizeNumericDraft,
+} from '../utils/uiHelpers';
 
 export const ConfirmDialog: React.FC<{
   config: ConfirmDialogConfig | null;
@@ -291,6 +296,110 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
         </ul>
       )}
     </div>
+  );
+};
+
+export interface NumericInputProps {
+  id?: string;
+  value: number | null;
+  onChange: (value: number) => void;
+  onChangeNullable?: (value: number | null) => void;
+  min?: number;
+  max?: number;
+  fallback?: number;
+  allowDecimal?: boolean;
+  allowEmpty?: boolean;
+  placeholder?: string;
+  ariaLabel?: string;
+  className?: string;
+}
+
+export const NumericInput: React.FC<NumericInputProps> = ({
+  id,
+  value,
+  onChange,
+  onChangeNullable,
+  min = 0,
+  max = 100000,
+  fallback = 0,
+  allowDecimal = false,
+  allowEmpty = false,
+  placeholder,
+  ariaLabel,
+  className = '',
+}) => {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState<string>(() => (value === null ? '' : String(value)));
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(value === null ? '' : String(value));
+    }
+  }, [value, focused]);
+
+  const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
+    setFocused(true);
+    setDraft(value === null ? '' : String(value));
+    const el = e.currentTarget;
+    window.requestAnimationFrame(() => {
+      try {
+        el.select();
+      } catch {
+        // Ignore selection errors on unsupported inputs
+      }
+    });
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const cleaned = sanitizeNumericDraft(e.target.value, allowDecimal);
+    setDraft(cleaned);
+
+    if (cleaned === '') {
+      if (allowEmpty && onChangeNullable) {
+        onChangeNullable(null);
+      }
+      return;
+    }
+
+    const parsed = parseLiveNumericDraft(cleaned, allowDecimal);
+    if (parsed !== null && !cleaned.endsWith('.')) {
+      const clampedLive = Math.min(max, parsed);
+      onChange(clampedLive);
+      onChangeNullable?.(clampedLive);
+    }
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    if (allowEmpty && draft.trim() === '') {
+      setDraft('');
+      onChangeNullable?.(null);
+      return;
+    }
+    const committed = commitNumericValue(draft, {
+      min,
+      max,
+      fallback,
+      allowDecimal,
+    });
+    setDraft(String(committed));
+    onChange(committed);
+    onChangeNullable?.(committed);
+  };
+
+  return (
+    <input
+      id={id}
+      type="text"
+      inputMode={allowDecimal ? 'decimal' : 'numeric'}
+      value={focused ? draft : value === null ? '' : String(value)}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      onFocus={handleFocus}
+      onChange={handleChange}
+      onBlur={handleBlur}
+      className={className}
+    />
   );
 };
 

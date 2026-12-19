@@ -1,5 +1,9 @@
 import { RouteEstimate, TransportMode } from '../types';
 import { estimateOfflineRoute } from '../utils/scheduling';
+import {
+  buildExactGoogleMapsSearchUrl,
+  buildGoogleMapsMiniEmbedUrl,
+} from '../utils/uiHelpers';
 
 export interface PlaceSuggestion {
   id: string;
@@ -107,10 +111,15 @@ export async function computeRouteWithFallback(
   return fallback;
 }
 
-export function buildGoogleMapsNavUrl(address: string, lat?: number, lng?: number): string {
-  const query = address.trim() || (lat && lng ? `${lat},${lng}` : 'Tbilisi, Georgia');
-  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}`;
+export function buildGoogleMapsNavUrl(
+  city?: string,
+  district?: string,
+  street?: string
+): string {
+  return buildExactGoogleMapsSearchUrl(city, district, street);
 }
+
+export { buildGoogleMapsMiniEmbedUrl };
 
 export function sanitizePhoneForLink(phone: string): string {
   const cleaned = phone.replace(/[^\d+]/g, '');

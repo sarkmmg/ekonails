@@ -8,6 +8,8 @@ export type ClientStatus = 'scheduled' | 'waitlist' | 'active';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
 export type TravelSource = 'live' | 'offline';
 export type AnalyticsPeriod = 'week' | 'month' | 'year';
+export type BackupFrequency = '1w' | '2w' | '1m' | '2m' | '6m' | '1y';
+export type ClientRecurringMode = 'global' | 'custom';
 
 export interface CarProfile {
   id: string;
@@ -28,6 +30,13 @@ export interface UserSettings {
   setupBufferMinutes: number; // წთ (default 10 წთ)
   googleCalendarSync: boolean;
   autoReminders: boolean;
+  recurringMinDays: number; // default 20
+  recurringMaxDays: number; // default 25
+  workStartTime: string; // HH:MM default '09:00'
+  workEndTime: string; // HH:MM default '21:00'
+  backupFrequency: BackupFrequency; // default '1m'
+  lastBackupAt: string; // ISO string or ''
+  gpsTrackingEnabled: boolean; // default false
   updatedAt?: string;
 }
 
@@ -58,6 +67,10 @@ export interface Client {
   lng: number;
   status: ClientStatus;
   lastVisitDate: string; // YYYY-MM-DD or ''
+  recurringMode?: ClientRecurringMode; // 'global' | 'custom'
+  customIntervalDays?: number | null; // e.g. 20, 22, 25
+  hasRegularServices?: boolean;
+  regularServiceIds?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -133,6 +146,21 @@ export interface GapAnalysisResult {
   recommendation: string;
 }
 
+export interface SmartTimeSuggestion {
+  id: string;
+  date: string; // YYYY-MM-DD
+  startMinutes: number;
+  endMinutes: number;
+  placement: 'before' | 'after';
+  proximity: 'same_district' | 'neighbor_district';
+  anchorClientName: string;
+  anchorDistrict: string;
+  anchorCity: string;
+  anchorStartMinutes: number;
+  travelMinutes: number;
+  travelKm: number;
+}
+
 export interface ParsedNoteItem {
   id: string;
   clientName: string;
@@ -173,3 +201,142 @@ export interface ConfirmDialogConfig {
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
 }
+
+export type AssistantActionType =
+  | 'shift_appointment'
+  | 'open_whatsapp'
+  | 'complete_appointment'
+  | 'cancel_appointment'
+  | 'open_booking'
+  | 'open_schedule'
+  | 'open_districts';
+
+export interface AssistantAction {
+  type: AssistantActionType;
+  label: string;
+  appointmentId?: string;
+  clientName?: string;
+  clientPhone?: string;
+  shiftMinutes?: number;
+  date?: string;
+  startTime?: string;
+  whatsappText?: string;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  actions?: AssistantAction[];
+  createdAt: string;
+}
+
+export interface AssistantAppointmentSummary {
+  id: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  clientName: string;
+  clientPhone: string;
+  city: string;
+  district: string;
+  street: string;
+  services: string[];
+  price: number;
+  travelMinutes: number;
+  travelCost: number;
+  parkingCost: number;
+  status: AppointmentStatus;
+}
+
+export interface AssistantPeriodTotals {
+  visitsCount: number;
+  grossGel: number;
+  expensesGel: number;
+  netProfitGel: number;
+}
+
+export interface AssistantContextSnapshot {
+  todayIso: string;
+  currentTime: string;
+  workingHours: { start: string; end: string };
+  transport: {
+    mode: TransportMode;
+    activeCarName: string;
+    consumptionPer100Km: number;
+    fuelPricePerLiter: number;
+    taxiAvgFare: number;
+    transitFare: number;
+    parkingRatePerHour: number;
+    setupBufferMinutes: number;
+  };
+  recurringIntervalDays: { min: number; max: number };
+  todayAppointments: AssistantAppointmentSummary[];
+  upcomingAppointments: AssistantAppointmentSummary[];
+  services: Array<{
+    id: string;
+    name: string;
+    durationMinutes: number;
+    bufferMinutes: number;
+    price: number;
+  }>;
+  clients: Array<{
+    id: string;
+    name: string;
+    phone: string;
+    city: string;
+    district: string;
+    status: ClientStatus;
+    lastVisitDate: string;
+    nailNotes: string;
+  }>;
+  analytics: {
+    today: AssistantPeriodTotals;
+    last7Days: AssistantPeriodTotals;
+    last30Days: AssistantPeriodTotals;
+  };
+}
+
+export interface GpsCoordinates {
+  lat: number;
+  lng: number;
+  accuracyMeters?: number;
+  timestampMs: number;
+}
+
+export type GpsPermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export interface GpsPermissionsState {
+  location: GpsPermissionStatus;
+  notifications: GpsPermissionStatus;
+}
+
+export interface GpsCheckInState {
+  appointmentId: string;
+  clientName: string;
+  district: string;
+  arrivedAtMs: number;
+  distanceMeters: number;
+}
+
+export interface GpsDelayAlert {
+  appointmentId: string;
+  clientName: string;
+  clientPhone: string;
+  district: string;
+  startMinutes: number;
+  minutesUntilStart: number;
+  estimatedTravelMinutes: number;
+}
+
+export interface GpsAutoCompletedNotice {
+  appointmentId: string;
+  clientId: string;
+  clientName: string;
+  district: string;
+  previousClientStatus: ClientStatus;
+  previousClientLastVisitDate: string;
+  completedAtMs: number;
+}
+

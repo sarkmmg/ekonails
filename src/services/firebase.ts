@@ -75,8 +75,8 @@ let auth: Auth | null = null;
 let db: Firestore | null = null;
 let initialized = false;
 
-// In-memory OAuth access token for Google Calendar (NEVER stored in localStorage/sessionStorage)
-let cachedCalendarAccessToken: string | null = null;
+// In-memory OAuth access token for Google Calendar & Drive (NEVER stored in localStorage/sessionStorage)
+let cachedGoogleAccessToken: string | null = null;
 
 export function isFirebaseConfigured(): boolean {
   return Boolean(
@@ -150,8 +150,12 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function getGoogleAccessToken(): string | null {
+  return cachedGoogleAccessToken;
+}
+
 export function getCalendarAccessToken(): string | null {
-  return cachedCalendarAccessToken;
+  return cachedGoogleAccessToken;
 }
 
 export function subscribeAuth(callback: (user: User | null) => void): Unsubscribe {
@@ -162,13 +166,16 @@ export function subscribeAuth(callback: (user: User | null) => void): Unsubscrib
   }
   return onAuthStateChanged(auth, (user) => {
     if (!user) {
-      cachedCalendarAccessToken = null;
+      cachedGoogleAccessToken = null;
     }
     callback(user);
   });
 }
 
-export async function signInWithGoogle(requestCalendarScope = true): Promise<{
+export async function signInWithGoogle(
+  requestCalendarScope = true,
+  requestDriveScope = true
+): Promise<{
   user: User;
   accessToken: string | null;
 }> {
@@ -180,20 +187,23 @@ export async function signInWithGoogle(requestCalendarScope = true): Promise<{
   if (requestCalendarScope) {
     provider.addScope('https://www.googleapis.com/auth/calendar.events');
   }
+  if (requestDriveScope) {
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
+  }
   const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (credential?.accessToken) {
-    cachedCalendarAccessToken = credential.accessToken;
+    cachedGoogleAccessToken = credential.accessToken;
   }
   return {
     user: result.user,
-    accessToken: cachedCalendarAccessToken,
+    accessToken: cachedGoogleAccessToken,
   };
 }
 
 export async function signOutGoogle(): Promise<void> {
   ensureFirebaseInit();
-  cachedCalendarAccessToken = null;
+  cachedGoogleAccessToken = null;
   if (auth) {
     await signOut(auth);
   }
@@ -341,6 +351,16 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
       shouldCreate = false;
     }
   }
+  const recurringMode = client.recurringMode === 'custom' ? 'custom' : 'global';
+  const customIntervalDays =
+    typeof client.customIntervalDays === 'number' && Number.isFinite(client.customIntervalDays)
+      ? Math.max(0, Math.min(365, Math.round(client.customIntervalDays)))
+      : 0;
+  const hasRegularServices = Boolean(client.hasRegularServices);
+  const regularServiceIds = Array.isArray(client.regularServiceIds)
+    ? client.regularServiceIds.filter((s) => typeof s === 'string' && s.length > 0).slice(0, 15)
+    : [];
+
   const payload = {
     id: client.id,
     ownerId: uid,
@@ -356,6 +376,10 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     lng: clampCoord(client.lng, 39, 47, 44.8271),
     status: client.status,
     lastVisitDate: /^\d{4}-\d{2}-\d{2}$/.test(client.lastVisitDate) ? client.lastVisitDate : '',
+    recurringMode,
+    customIntervalDays,
+    hasRegularServices,
+    regularServiceIds,
     updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };

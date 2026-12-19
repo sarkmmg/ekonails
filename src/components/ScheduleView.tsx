@@ -27,6 +27,7 @@ import {
   minutesToTime,
 } from '../utils/scheduling';
 import {
+  buildGoogleMapsMiniEmbedUrl,
   buildGoogleMapsNavUrl,
   buildSmsUrl,
   buildTelUrl,
@@ -241,7 +242,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             const fullAddress = [apt.city, apt.district, apt.street, apt.apartment]
               .filter(Boolean)
               .join(', ');
-            const mapsUrl = buildGoogleMapsNavUrl(fullAddress, apt.lat, apt.lng);
+            const mapsUrl = buildGoogleMapsNavUrl(apt.city, apt.district, apt.street);
+            const miniMapEmbedUrl = buildGoogleMapsMiniEmbedUrl(apt.city, apt.district, apt.street);
             const isTransit = settings.transportMode === 'transit';
             const isMsgOpen = messageMenuAptId === apt.id;
 
@@ -369,6 +371,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       <div className="flex items-start gap-1.5 text-xs text-on-surface-variant bg-surface-variant/60 px-2.5 py-1.5 rounded-xl">
                         <KeyRound className="w-3.5 h-3.5 text-primary-deep shrink-0 mt-0.5" />
                         <span className="min-w-0 break-words">{apt.accessNotes}</span>
+                      </div>
+                    )}
+
+                    {/* Compact Clickable Google Maps Mini-Map Preview */}
+                    {miniMapEmbedUrl && (
+                      <div className="relative h-[112px] rounded-2xl overflow-hidden border border-outline/80 bg-surface-variant/70 group">
+                        <iframe
+                          title={`${ka.schedule.navigate}: ${apt.clientName}`}
+                          src={miniMapEmbedUrl}
+                          loading="lazy"
+                          referrerPolicy="no-referrer-when-downgrade"
+                          tabIndex={-1}
+                          className="w-full h-full border-0 pointer-events-none select-none"
+                        />
+                        <a
+                          href={mapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${ka.schedule.openMapPreview}: ${[apt.city, apt.district, apt.street].filter(Boolean).join(', ')}`}
+                          className="absolute inset-0 z-10 flex items-end justify-end p-2 bg-gradient-to-t from-black/30 via-transparent to-transparent transition-colors group-hover:from-black/40"
+                        >
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-card/95 text-on-surface border border-outline/80 shadow-sm text-[11px] font-semibold">
+                            <Navigation className="w-3 h-3 text-primary-deep shrink-0" />
+                            <span>{ka.schedule.openMapPreview}</span>
+                          </span>
+                        </a>
                       </div>
                     )}
                   </div>

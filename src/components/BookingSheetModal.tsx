@@ -10,6 +10,8 @@ import {
   CalendarArrowUp,
   UserX,
   AlertOctagon,
+  Sparkles,
+  MapPin,
 } from 'lucide-react';
 import {
   Appointment,
@@ -34,8 +36,13 @@ import {
   resolveLocationCoords,
   timeToMinutes,
 } from '../utils/scheduling';
+import {
+  checkWorkingHoursViolation,
+  findDistrictSmartSuggestions,
+} from '../utils/smartScheduling';
+import { getLocalIsoDate } from '../data/sampleData';
 import { computeRouteWithFallback, fetchPlaceAutocomplete } from '../services/routing';
-import { LocationAutocompleteInput } from './CommonUI';
+import { LocationAutocompleteInput, NumericInput } from './CommonUI';
 
 export interface BookingResolutionPayload {
   appointment: Appointment;
@@ -74,6 +81,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   onConfirmSave,
 }) => {
   const sessionTokenRef = useRef(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const timeInputRef = useRef<HTMLInputElement>(null);
 
   const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
   const [selectedClientId, setSelectedClientId] = useState<string>('');
@@ -87,10 +95,13 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const [date, setDate] = useState(initialDate);
   const [timeStr, setTimeStr] = useState('12:00');
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [autoFilledServices, setAutoFilledServices] = useState(false);
   const [useBuffer, setUseBuffer] = useState(false);
   const [paidParking, setPaidParking] = useState(settings.transportMode === 'car');
   const [notes, setNotes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [pendingOffHoursPayload, setPendingOffHoursPayload] =
+    useState<BookingResolutionPayload | null>(null);
 
   // Live Google Maps route overrides for A -> New and New -> B
   const [liveRouteFromPrev, setLiveRouteFromPrev] = useState<RouteEstimate | null>(null);
@@ -100,10 +111,17 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const [shiftHours, setShiftHours] = useState(0);
   const [shiftMins, setShiftMins] = useState(0);
 
+  const resolveRegularServiceIds = (client: Client | undefined | null): string[] | null => {
+    if (!client?.hasRegularServices || !client.regularServiceIds?.length) return null;
+    const valid = client.regularServiceIds.filter((id) => services.some((s) => s.id === id));
+    return valid.length > 0 ? valid : null;
+  };
+
   // Reset form when opening
   useEffect(() => {
     if (!isOpen) return;
     setValidationError(null);
+    setPendingOffHoursPayload(null);
 
     if (editingAppointment) {
       setClientMode(editingAppointment.clientId ? 'existing' : 'new');
@@ -120,6 +138,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setSelectedServiceIds(
         editingAppointment.serviceIds.length ? editingAppointment.serviceIds : services[0] ? [services[0].id] : []
       );
+      setAutoFilledServices(false);
       setUseBuffer(editingAppointment.useBuffer);
       setPaidParking(editingAppointment.paidParking);
       setNotes(editingAppointment.notes);
@@ -135,7 +154,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setAccessNotes(prefillClient.accessNotes);
       setDate(initialDate);
       setTimeStr(minutesToTime(initialStartMinutes ?? 720));
-      setSelectedServiceIds(services[0] ? [services[0].id] : []);
+      const regIds = resolveRegularServiceIds(prefillClient);
+      setSelectedServiceIds(regIds || (services[0] ? [services[0].id] : []));
+      setAutoFilledServices(Boolean(regIds));
       setUseBuffer(false);
       setPaidParking(settings.transportMode === 'car');
       setNotes('');
@@ -152,7 +173,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setAccessNotes(firstClient?.accessNotes || '');
       setDate(initialDate);
       setTimeStr(minutesToTime(initialStartMinutes ?? 710));
-      setSelectedServiceIds(services[0] ? [services[0].id] : []);
+      const regIds = resolveRegularServiceIds(firstClient);
+      setSelectedServiceIds(regIds || (services[0] ? [services[0].id] : []));
+      setAutoFilledServices(Boolean(regIds));
       setUseBuffer(false);
       setPaidParking(settings.transportMode === 'car');
       setNotes('');
@@ -170,10 +193,18 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setStreet(found.street);
       setApartment(found.apartment);
       setAccessNotes(found.accessNotes);
+      const regIds = resolveRegularServiceIds(found);
+      if (regIds) {
+        setSelectedServiceIds(regIds);
+        setAutoFilledServices(true);
+      } else {
+        setAutoFilledServices(false);
+      }
     }
   };
 
   const toggleService = (serviceId: string) => {
+    setAutoFilledServices(false);
     setSelectedServiceIds((prev) =>
       prev.includes(serviceId) ? prev.filter((id) => id !== serviceId) : [...prev, serviceId]
     );
@@ -218,6 +249,41 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   );
 
   const proposedStartMinutes = useMemo(() => timeToMinutes(timeStr), [timeStr]);
+
+  // Working hours validation
+  const workingHoursCheck = useMemo(
+    () => checkWorkingHoursViolation(proposedStartMinutes, totalDuration, settings),
+    [proposedStartMinutes, totalDuration, settings]
+  );
+
+  // District-aware smart time suggestions (strictly within working hours)
+  const todayIso = getLocalIsoDate(0);
+  const tomorrowIso = getLocalIsoDate(1);
+  const dayAfterIso = getLocalIsoDate(2);
+  const smartSuggestions = useMemo(
+    () =>
+      findDistrictSmartSuggestions({
+        city,
+        district,
+        targetCoords,
+        totalDurationMinutes: totalDuration,
+        appointments,
+        settings,
+        baseDateIso: todayIso,
+        editingAppointmentId: editingAppointment?.id || null,
+        horizonDays: 10,
+        maxResults: 3,
+      }),
+    [city, district, targetCoords, totalDuration, appointments, settings, todayIso, editingAppointment?.id]
+  );
+
+  const formatSuggestionDate = (iso: string): string => {
+    if (iso === todayIso) return ka.days.today;
+    if (iso === tomorrowIso) return ka.days.tomorrow;
+    if (iso === dayAfterIso) return ka.days.dayAfterTomorrow;
+    const [, m, d] = iso.split('-').map(Number);
+    return `${d} ${ka.days.monthsShort[(m || 1) - 1] || ''}`;
+  };
 
   // Preliminary analysis to identify Prev (A) and Next (B)
   const baseAnalysis = useMemo(
@@ -457,34 +523,51 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     };
   };
 
+  const submitOrWarnOffHours = (payload: BookingResolutionPayload | null) => {
+    if (!payload) return;
+    if (workingHoursCheck.isOutside) {
+      setPendingOffHoursPayload(payload);
+      return;
+    }
+    onConfirmSave(payload);
+  };
+
   const handleSaveDirect = (e: React.FormEvent) => {
     e.preventDefault();
-    const payload = buildPayload();
-    if (payload) onConfirmSave(payload);
+    submitOrWarnOffHours(buildPayload());
   };
 
   const handleShiftAndSave = () => {
-    const payload = buildPayload({ cascadeShifts });
-    if (payload) onConfirmSave(payload);
+    submitOrWarnOffHours(buildPayload({ cascadeShifts }));
   };
 
   const handleMoveNextToTomorrow = () => {
     if (!analysis.nextAppointment) return;
-    const payload = buildPayload({
-      moveNextToDate: {
-        appointmentId: analysis.nextAppointment.id,
-        newDate: addDaysToIso(date, 1),
-      },
-    });
-    if (payload) onConfirmSave(payload);
+    submitOrWarnOffHours(
+      buildPayload({
+        moveNextToDate: {
+          appointmentId: analysis.nextAppointment.id,
+          newDate: addDaysToIso(date, 1),
+        },
+      })
+    );
   };
 
   const handleUnscheduleNext = () => {
     if (!analysis.nextAppointment) return;
-    const payload = buildPayload({
-      unscheduleNextId: analysis.nextAppointment.id,
-    });
-    if (payload) onConfirmSave(payload);
+    submitOrWarnOffHours(
+      buildPayload({
+        unscheduleNextId: analysis.nextAppointment.id,
+      })
+    );
+  };
+
+  const handleFocusTimePicker = () => {
+    setPendingOffHoursPayload(null);
+    window.setTimeout(() => {
+      timeInputRef.current?.focus();
+      timeInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
   };
 
   const verdictStyle =
@@ -706,47 +789,160 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
             </div>
           </div>
 
+          {/* District-Aware Smart Time Suggestions */}
+          {smartSuggestions.length > 0 && (
+            <section
+              aria-label={ka.booking.smartSuggestionsTitle}
+              className="rounded-2xl bg-primary-container/45 border border-primary/30 p-3.5 space-y-2.5"
+            >
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-primary-deep">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{ka.booking.smartSuggestionsTitle}</span>
+                </div>
+                <p className="text-[11px] text-on-surface-variant leading-snug">
+                  {ka.booking.smartSuggestionsSubtitle}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                {smartSuggestions.map((sug) => {
+                  const isActive =
+                    date === sug.date && proposedStartMinutes === sug.startMinutes;
+                  return (
+                    <button
+                      key={sug.id}
+                      type="button"
+                      onClick={() => {
+                        setDate(sug.date);
+                        setTimeStr(minutesToTime(sug.startMinutes));
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 ${
+                        isActive
+                          ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-xs'
+                          : 'bg-surface-card text-on-surface border-outline hover:border-primary/60 hover:bg-surface-variant/60'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold tabular-nums">
+                            {formatSuggestionDate(sug.date)} · {minutesToTime(sug.startMinutes)}–
+                            {minutesToTime(sug.endMinutes)}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-white/20 text-on-primary-deep'
+                                : sug.proximity === 'same_district'
+                                  ? 'bg-fits-container text-on-fits-container'
+                                  : 'bg-tight-container text-on-tight-container'
+                            }`}
+                          >
+                            {sug.proximity === 'same_district'
+                              ? ka.booking.smartSameDistrict
+                              : ka.booking.smartNeighborDistrict}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-[11px] flex items-center gap-1 truncate ${
+                            isActive ? 'opacity-90' : 'text-on-surface-variant'
+                          }`}
+                        >
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {sug.anchorDistrict} ·{' '}
+                            {sug.placement === 'after'
+                              ? ka.booking.smartAfterAnchor(sug.anchorClientName)
+                              : ka.booking.smartBeforeAnchor(sug.anchorClientName)}{' '}
+                            (~{sug.travelMinutes} {ka.units.min})
+                          </span>
+                        </div>
+                      </div>
+                      <Clock className="w-4 h-4 shrink-0 opacity-80" />
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Date & Start Time */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="booking-date"
-                className="block text-xs font-semibold text-on-surface-variant mb-1.5"
-              >
-                {ka.booking.dateLabel}
-              </label>
-              <input
-                id="booking-date"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="booking-date"
+                  className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+                >
+                  {ka.booking.dateLabel}
+                </label>
+                <input
+                  id="booking-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="booking-time"
+                  className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+                >
+                  {ka.booking.startTimeLabel}
+                </label>
+                <input
+                  ref={timeInputRef}
+                  id="booking-time"
+                  type="time"
+                  value={timeStr}
+                  onChange={(e) => setTimeStr(e.target.value)}
+                  className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
             </div>
-            <div>
-              <label
-                htmlFor="booking-time"
-                className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+
+            {/* Inline Off-Hours Warning */}
+            {workingHoursCheck.isOutside && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-tight-container border border-tight/40 p-3.5 text-on-tight-container space-y-2"
               >
-                {ka.booking.startTimeLabel}
-              </label>
-              <input
-                id="booking-time"
-                type="time"
-                value={timeStr}
-                onChange={(e) => setTimeStr(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
-            </div>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p className="text-xs font-semibold leading-relaxed">
+                    {ka.booking.offHoursWarning(
+                      workingHoursCheck.workStartLabel,
+                      workingHoursCheck.workEndLabel
+                    )}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 pl-6">
+                  <button
+                    type="button"
+                    onClick={handleFocusTimePicker}
+                    className="h-8 px-3 rounded-xl bg-surface-card text-on-surface border border-outline text-[11.5px] font-bold hover:bg-surface-variant transition-colors"
+                  >
+                    {ka.booking.offHoursChooseAnother}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Multi-Select Services */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
-                {ka.booking.servicesSection}
-              </span>
-              <span className="text-xs font-bold text-primary-deep tabular-nums">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
+                  {ka.booking.servicesSection}
+                </span>
+                {autoFilledServices && (
+                  <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container text-[10px] font-bold">
+                    {ka.booking.autoFilledRegularBadge}
+                  </span>
+                )}
+              </div>
+              <span className="text-xs font-bold text-primary-deep tabular-nums shrink-0">
                 {formatDurationKa(totalDuration)} · {totalPrice} {ka.units.gel}
               </span>
             </div>
@@ -870,7 +1066,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
               </div>
 
               {/* Custom Hours & Minutes Shift Inputs */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 items-end">
                 <div>
                   <label
                     htmlFor="shift-hours"
@@ -878,14 +1074,14 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                   >
                     {ka.booking.shiftHoursLabel}
                   </label>
-                  <input
+                  <NumericInput
                     id="shift-hours"
-                    type="number"
                     min={0}
                     max={8}
+                    fallback={0}
                     value={shiftHours}
-                    onChange={(e) => setShiftHours(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums"
+                    onChange={setShiftHours}
+                    className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                   />
                 </div>
                 <div>
@@ -895,15 +1091,14 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                   >
                     {ka.booking.shiftMinsLabel}
                   </label>
-                  <input
+                  <NumericInput
                     id="shift-mins"
-                    type="number"
                     min={0}
                     max={55}
-                    step={5}
+                    fallback={0}
                     value={shiftMins}
-                    onChange={(e) => setShiftMins(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums"
+                    onChange={setShiftMins}
+                    className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                   />
                 </div>
               </div>
@@ -1008,6 +1203,53 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Off-Hours Confirmation Dialog */}
+      {pendingOffHoursPayload && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="off-hours-dialog-title"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-2.5 text-tight">
+              <div className="w-10 h-10 rounded-2xl bg-tight-container text-on-tight-container flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <h3 id="off-hours-dialog-title" className="text-base font-bold text-on-surface">
+                {ka.booking.offHoursTitle}
+              </h3>
+            </div>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              {ka.booking.offHoursWarning(
+                workingHoursCheck.workStartLabel,
+                workingHoursCheck.workEndLabel
+              )}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleFocusTimePicker}
+                className="h-11 px-3 rounded-2xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-bold transition-colors"
+              >
+                {ka.booking.offHoursChooseAnother}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const confirmedPayload = pendingOffHoursPayload;
+                  setPendingOffHoursPayload(null);
+                  onConfirmSave(confirmedPayload);
+                }}
+                className="h-11 px-3 rounded-2xl bg-primary-deep text-on-primary-deep text-xs font-bold hover:opacity-95 transition-opacity"
+              >
+                {ka.booking.offHoursBookAnyway}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

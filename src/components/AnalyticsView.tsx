@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Banknote, Fuel, ParkingCircle } from 'lucide-react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -17,6 +18,7 @@ import {
   calculateTravelCost,
   daysBetweenIso,
 } from '../utils/scheduling';
+import { getNextSwipePeriod } from '../utils/uiHelpers';
 import { getLocalIsoDate } from '../data/sampleData';
 
 interface AnalyticsViewProps {
@@ -26,7 +28,28 @@ interface AnalyticsViewProps {
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, settings }) => {
   const [period, setPeriod] = useState<AnalyticsPeriod>('week');
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const todayIso = getLocalIsoDate(0);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const touch = e.changedTouches[0];
+    if (!start || !touch) return;
+
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    const nextPeriod = getNextSwipePeriod(period, deltaX, deltaY);
+    if (nextPeriod) {
+      setPeriod(nextPeriod);
+    }
+  };
 
   const periodAppointments = useMemo(() => {
     const horizonDays = period === 'week' ? 7 : period === 'month' ? 30 : 365;
@@ -190,7 +213,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
   ];
 
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4 touch-pan-y"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       {/* Period Segmented Tabs */}
       <div
         role="tablist"
@@ -219,9 +246,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
       </div>
 
       {/* Dark Boutique Gradient Net Profit Hero Card */}
-      <section className="eko-profit-hero rounded-3xl p-5 text-[#FAF8F5] shadow-md space-y-4">
+      <section className="eko-profit-hero rounded-3xl p-4 sm:p-5 text-[#FAF8F5] shadow-md space-y-4">
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <div className="text-xs font-medium text-[#FAF8F5]/75">
               {ka.analytics.netProfitTitle}
             </div>
@@ -229,29 +256,44 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
               {metrics.netProfit.toLocaleString('ka-GE')} {ka.units.gel}
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-[#EAF5EE] text-[#1E4A33] text-xs font-bold tabular-nums">
+          <span className="px-2.5 py-1 rounded-full bg-[#EAF5EE] text-[#1E4A33] text-xs font-bold tabular-nums shrink-0">
             {metrics.visits} {ka.schedule.kpiVisits}
           </span>
         </div>
 
-        <div className="h-px bg-white/15" />
-
-        <div className="grid grid-cols-3 gap-3">
-          <div>
-            <div className="text-[11px] text-[#FAF8F5]/70">{ka.analytics.grossRevenue}</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums mt-0.5">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="min-w-0 rounded-2xl bg-white/[0.08] border border-white/10 p-2.5 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0 text-[#FAF8F5]/75">
+              <Banknote className="w-3.5 h-3.5 text-[#E8B4A6] shrink-0" />
+              <span className="text-[10.5px] font-medium leading-tight truncate">
+                {ka.analytics.grossRevenue}
+              </span>
+            </div>
+            <div className="text-sm sm:text-base font-bold tabular-nums leading-none truncate">
               {metrics.grossRevenue.toLocaleString('ka-GE')} {ka.units.gel}
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-[#FAF8F5]/70">{ka.analytics.travelExpenses}</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums mt-0.5">
+
+          <div className="min-w-0 rounded-2xl bg-white/[0.08] border border-white/10 p-2.5 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0 text-[#FAF8F5]/75">
+              <Fuel className="w-3.5 h-3.5 text-[#F2C79B] shrink-0" />
+              <span className="text-[10.5px] font-medium leading-tight truncate">
+                {ka.analytics.travelExpenses}
+              </span>
+            </div>
+            <div className="text-sm sm:text-base font-bold tabular-nums leading-none truncate">
               {metrics.travelCost} {ka.units.gel}
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-[#FAF8F5]/70">{ka.analytics.parkingExpenses}</div>
-            <div className="text-base sm:text-lg font-bold tabular-nums mt-0.5">
+
+          <div className="min-w-0 rounded-2xl bg-white/[0.08] border border-white/10 p-2.5 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0 text-[#FAF8F5]/75">
+              <ParkingCircle className="w-3.5 h-3.5 text-[#B9D8F5] shrink-0" />
+              <span className="text-[10.5px] font-medium leading-tight truncate">
+                {ka.analytics.parkingExpenses}
+              </span>
+            </div>
+            <div className="text-sm sm:text-base font-bold tabular-nums leading-none truncate">
               {metrics.parkingCost} {ka.units.gel}
             </div>
           </div>

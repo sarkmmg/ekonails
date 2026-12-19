@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { ServiceItem } from '../types';
 import { ka } from '../locales/ka';
+import { NumericInput } from './CommonUI';
 
 interface ServicesSettingsViewProps {
   services: ServiceItem[];
@@ -92,61 +93,61 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+            <div className="grid grid-cols-3 gap-2 sm:gap-2.5 items-end">
+              <div className="min-w-0">
+                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1 whitespace-nowrap truncate">
                   {ka.services.durationLabel}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={5}
                   max={600}
-                  step={5}
+                  fallback={5}
                   value={srv.durationMinutes}
-                  onChange={(e) =>
+                  ariaLabel={`${srv.name || ka.services.nameLabel} — ${ka.services.durationLabel}`}
+                  onChange={(val) =>
                     onUpdateService({
                       ...srv,
-                      durationMinutes: Math.max(5, Number(e.target.value) || 5),
+                      durationMinutes: val,
                     })
                   }
                   className="w-full h-10 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+              <div className="min-w-0">
+                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1 whitespace-nowrap truncate">
                   {ka.services.bufferLabel}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={120}
-                  step={5}
+                  fallback={0}
                   value={srv.bufferMinutes}
-                  onChange={(e) =>
+                  ariaLabel={`${srv.name || ka.services.nameLabel} — ${ka.services.bufferLabel}`}
+                  onChange={(val) =>
                     onUpdateService({
                       ...srv,
-                      bufferMinutes: Math.max(0, Number(e.target.value) || 0),
+                      bufferMinutes: val,
                     })
                   }
                   className="w-full h-10 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+              <div className="min-w-0">
+                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1 whitespace-nowrap truncate">
                   {ka.services.priceLabel}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={5000}
-                  step={5}
+                  fallback={0}
                   value={srv.price}
-                  onChange={(e) =>
+                  ariaLabel={`${srv.name || ka.services.nameLabel} — ${ka.services.priceLabel}`}
+                  onChange={(val) =>
                     onUpdateService({
                       ...srv,
-                      price: Math.max(0, Number(e.target.value) || 0),
+                      price: val,
                     })
                   }
                   className="w-full h-10 px-3 rounded-xl bg-surface-variant text-sm font-bold text-primary-deep tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"

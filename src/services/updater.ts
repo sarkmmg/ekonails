@@ -5,6 +5,7 @@ import {
   parseReleaseNotes,
   ReleaseEntry,
 } from '../utils/changelogParser';
+import { evaluatePostUpdatePrompt } from '../utils/uiHelpers';
 
 export const CURRENT_APP_VERSION = normalizeVersion(
   (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0'
@@ -175,7 +176,11 @@ export function getReleaseForVersion(
 export function shouldShowPostUpdateModal(currentVersion = CURRENT_APP_VERSION): boolean {
   try {
     const lastSeen = localStorage.getItem(LAST_SEEN_VERSION_KEY);
-    return normalizeVersion(lastSeen || '') !== normalizeVersion(currentVersion);
+    const decision = evaluatePostUpdatePrompt(lastSeen, currentVersion);
+    if (decision.shouldPersistSilently) {
+      localStorage.setItem(LAST_SEEN_VERSION_KEY, decision.normalizedCurrent);
+    }
+    return decision.shouldShow;
   } catch {
     return false;
   }

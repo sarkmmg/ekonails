@@ -81,18 +81,31 @@ test('buildCloudSettingsPayload emits exact Firestore UserSettings keys includin
   assert.deepEqual(keys, [
     'activeCarId',
     'autoReminders',
+    'backupFrequency',
     'cars',
     'googleCalendarSync',
+    'gpsTrackingEnabled',
+    'lastBackupAt',
     'ownerId',
     'parkingRatePerHour',
+    'recurringMaxDays',
+    'recurringMinDays',
     'setupBufferMinutes',
     'taxiAvgFare',
     'theme',
     'transitFare',
     'transportMode',
+    'workEndTime',
+    'workStartTime',
   ]);
   assert.equal(payload.ownerId, 'user-777');
   assert.equal(payload.theme, 'dark');
+  assert.equal(payload.recurringMinDays, 20);
+  assert.equal(payload.recurringMaxDays, 25);
+  assert.equal(payload.workStartTime, '09:00');
+  assert.equal(payload.workEndTime, '21:00');
+  assert.equal(payload.backupFrequency, '1m');
+  assert.equal(payload.gpsTrackingEnabled, false);
 });
 
 test('sanitizeCarsList caps vehicles at 10 and deduplicates IDs', () => {

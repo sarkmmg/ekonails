@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   Car,
   ChevronRight,
@@ -10,11 +10,28 @@ import {
   MapPin,
   RotateCcw,
   History,
+  Repeat,
+  Clock,
+  HardDrive,
+  CloudUpload,
+  CloudDownload,
+  FileDown,
+  FileUp,
+  Navigation,
+  Bell,
 } from 'lucide-react';
-import { SettingsSubPage, UserSettings } from '../types';
+import {
+  BackupFrequency,
+  GpsPermissionsState,
+  GpsPermissionStatus,
+  SettingsSubPage,
+  UserSettings,
+} from '../types';
 import { ka } from '../locales/ka';
 import { getActiveCar } from '../utils/scheduling';
+import { formatBackupDateKa } from '../utils/backupUtils';
 import { CURRENT_APP_VERSION } from '../services/updater';
+import { NumericInput } from './CommonUI';
 
 interface SettingsHubViewProps {
   settings: UserSettings;
@@ -23,13 +40,45 @@ interface SettingsHubViewProps {
   isSigningIn: boolean;
   mapsConfigured: boolean;
   checkingUpdate: boolean;
+  backupBusy: 'idle' | 'saving' | 'restoring';
+  gpsPermissions: GpsPermissionsState;
   onNavigateSubPage: (page: SettingsSubPage) => void;
   onSignInGoogle: () => void;
   onSignOutGoogle: () => void;
   onToggleCalendarSync: (nextVal: boolean) => void;
   onToggleAutoReminders: (nextVal: boolean) => void;
+  onToggleGpsTracking: (nextVal: boolean) => void;
+  onRequestGpsPermissions: () => void;
+  onUpdateRecurringInterval: (minDays: number, maxDays: number) => void;
+  onUpdateWorkingHours: (workStartTime: string, workEndTime: string) => void;
+  onChangeBackupFrequency: (frequency: BackupFrequency) => void;
+  onBackupNowDrive: () => void;
+  onRestoreDrive: () => void;
+  onDownloadLocalBackup: () => void;
+  onUploadLocalBackupFile: (file: File) => void;
   onCheckUpdate: () => void;
   onResetSampleData: () => void;
+}
+
+const BACKUP_FREQ_OPTIONS: BackupFrequency[] = ['1w', '2w', '1m', '2m', '6m', '1y'];
+
+function formatPermLabel(status: GpsPermissionStatus): string {
+  switch (status) {
+    case 'granted':
+      return ka.gps.permGranted;
+    case 'denied':
+      return ka.gps.permDenied;
+    case 'unsupported':
+      return ka.gps.permUnsupported;
+    default:
+      return ka.gps.permPrompt;
+  }
+}
+
+function getPermBadgeClass(status: GpsPermissionStatus): string {
+  if (status === 'granted') return 'bg-fits-container text-on-fits-container';
+  if (status === 'denied') return 'bg-conflict-container text-on-conflict-container';
+  return 'bg-surface-variant text-on-surface-variant';
 }
 
 export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
@@ -39,14 +88,27 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   isSigningIn,
   mapsConfigured,
   checkingUpdate,
+  backupBusy,
+  gpsPermissions,
   onNavigateSubPage,
   onSignInGoogle,
   onSignOutGoogle,
   onToggleCalendarSync,
   onToggleAutoReminders,
+  onToggleGpsTracking,
+  onRequestGpsPermissions,
+  onUpdateRecurringInterval,
+  onUpdateWorkingHours,
+  onChangeBackupFrequency,
+  onBackupNowDrive,
+  onRestoreDrive,
+  onDownloadLocalBackup,
+  onUploadLocalBackupFile,
   onCheckUpdate,
   onResetSampleData,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const activeCar = getActiveCar(settings);
   const transportSummary =
     settings.transportMode === 'car'
@@ -54,6 +116,16 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       : settings.transportMode === 'taxi'
         ? `${ka.transport.modeTaxi} · ${settings.taxiAvgFare} ${ka.units.gel}`
         : `${ka.transport.modeTransit} · ${settings.transitFare} ${ka.units.gel}`;
+
+  const lastBackupFormatted = formatBackupDateKa(settings.lastBackupAt);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onUploadLocalBackupFile(file);
+    }
+    e.target.value = '';
+  };
 
   return (
     <div className="space-y-4 max-w-2xl mx-auto">
@@ -100,6 +172,289 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         </div>
         <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
       </button>
+
+      {/* Recurring Client Visit Interval Card */}
+      <section className="rounded-3xl bg-surface-card border border-outline p-5 space-y-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <div className="flex items-center gap-2 text-primary-deep font-bold text-sm">
+          <Repeat className="w-4 h-4 shrink-0" />
+          <span>{ka.settings.recurringCardTitle}</span>
+        </div>
+        <p className="text-xs text-on-surface-variant leading-relaxed">
+          {ka.settings.recurringCardHint}
+        </p>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="settings-recurring-min"
+              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+            >
+              {ka.settings.recurringMinDaysLabel}
+            </label>
+            <NumericInput
+              id="settings-recurring-min"
+              min={1}
+              max={365}
+              fallback={20}
+              value={settings.recurringMinDays}
+              onChange={(val) => {
+                const nextMin = Math.max(1, Math.min(365, Math.round(val)));
+                const nextMax = Math.max(nextMin, settings.recurringMaxDays);
+                onUpdateRecurringInterval(nextMin, nextMax);
+              }}
+              className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="settings-recurring-max"
+              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+            >
+              {ka.settings.recurringMaxDaysLabel}
+            </label>
+            <NumericInput
+              id="settings-recurring-max"
+              min={1}
+              max={365}
+              fallback={25}
+              value={settings.recurringMaxDays}
+              onChange={(val) => {
+                const nextMax = Math.max(1, Math.min(365, Math.round(val)));
+                const nextMin = Math.min(settings.recurringMinDays, nextMax);
+                onUpdateRecurringInterval(nextMin, nextMax);
+              }}
+              className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Working Hours Card */}
+      <section className="rounded-3xl bg-surface-card border border-outline p-5 space-y-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <div className="flex items-center gap-2 text-primary-deep font-bold text-sm">
+          <Clock className="w-4 h-4 shrink-0" />
+          <span>{ka.settings.workingHoursCardTitle}</span>
+        </div>
+        <p className="text-xs text-on-surface-variant leading-relaxed">
+          {ka.settings.workingHoursHint}
+        </p>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="settings-work-start"
+              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+            >
+              {ka.settings.workStartLabel}
+            </label>
+            <input
+              id="settings-work-start"
+              type="time"
+              value={settings.workStartTime}
+              onChange={(e) => {
+                if (e.target.value) {
+                  onUpdateWorkingHours(e.target.value, settings.workEndTime);
+                }
+              }}
+              className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="settings-work-end"
+              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+            >
+              {ka.settings.workEndLabel}
+            </label>
+            <input
+              id="settings-work-end"
+              type="time"
+              value={settings.workEndTime}
+              onChange={(e) => {
+                if (e.target.value) {
+                  onUpdateWorkingHours(settings.workStartTime, e.target.value);
+                }
+              }}
+              className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Smart GPS Location Control Card */}
+      <section className="rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 text-primary-deep font-bold text-sm">
+              <Navigation className="w-4 h-4 shrink-0" />
+              <span>{ka.gps.settingsCardTitle}</span>
+            </div>
+            <p className="text-xs text-on-surface-variant leading-relaxed">
+              {ka.gps.settingsCardHint}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.gpsTrackingEnabled}
+            aria-label={ka.gps.toggleLabel}
+            onClick={() => onToggleGpsTracking(!settings.gpsTrackingEnabled)}
+            className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors shrink-0 mt-0.5 cursor-pointer ${
+              settings.gpsTrackingEnabled
+                ? 'bg-primary-deep text-on-primary-deep'
+                : 'bg-surface-variant text-transparent border border-outline'
+            }`}
+          >
+            <Check className="w-4 h-4 stroke-[2.6]" />
+          </button>
+        </div>
+
+        <div className="space-y-2 pt-1 border-t border-outline/70">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-1.5 font-medium text-on-surface">
+              <MapPin className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+              <span>{ka.gps.locationPermLabel}</span>
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getPermBadgeClass(
+                gpsPermissions.location
+              )}`}
+            >
+              {formatPermLabel(gpsPermissions.location)}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-1.5 font-medium text-on-surface">
+              <Bell className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+              <span>{ka.gps.notificationsPermLabel}</span>
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getPermBadgeClass(
+                gpsPermissions.notifications
+              )}`}
+            >
+              {formatPermLabel(gpsPermissions.notifications)}
+            </span>
+          </div>
+
+          {(gpsPermissions.location !== 'granted' ||
+            gpsPermissions.notifications !== 'granted') && (
+            <button
+              type="button"
+              onClick={onRequestGpsPermissions}
+              className="w-full h-10 mt-1 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline/60 cursor-pointer"
+            >
+              <Navigation className="w-3.5 h-3.5 text-primary-deep" />
+              <span>{ka.gps.requestPermsBtn}</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Google Drive & Offline JSON Backup Card */}
+      <section className="rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-primary-deep font-bold text-sm">
+            <HardDrive className="w-4 h-4 shrink-0" />
+            <span>{ka.settings.backupCardTitle}</span>
+          </div>
+          <div className="text-[11.5px] font-semibold text-on-surface-variant tabular-nums">
+            {ka.settings.backupLastLabel}: {lastBackupFormatted || ka.settings.backupNever}
+          </div>
+        </div>
+
+        <p className="text-xs text-on-surface-variant leading-relaxed">
+          {ka.settings.backupCardHint}
+        </p>
+
+        {/* Auto-backup Frequency Selector */}
+        <div className="space-y-2">
+          <div className="text-[11px] font-semibold text-on-surface-variant">
+            {ka.settings.backupFrequencyLabel}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {BACKUP_FREQ_OPTIONS.map((freq) => {
+              const active = settings.backupFrequency === freq;
+              return (
+                <button
+                  key={freq}
+                  type="button"
+                  onClick={() => onChangeBackupFrequency(freq)}
+                  className={`h-9 rounded-xl text-xs font-semibold border transition-colors ${
+                    active
+                      ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-xs'
+                      : 'bg-surface-variant text-on-surface-variant border-transparent hover:border-outline'
+                  }`}
+                >
+                  {ka.settings.backupFreq[freq]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Google Drive Primary Backup & Restore Actions */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            disabled={backupBusy !== 'idle'}
+            onClick={onBackupNowDrive}
+            className="h-11 px-3 rounded-2xl bg-primary-deep text-on-primary-deep text-xs font-bold flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity disabled:opacity-60"
+          >
+            <CloudUpload className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {backupBusy === 'saving' ? ka.settings.backupSaving : ka.settings.backupSaveNowBtn}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={backupBusy !== 'idle'}
+            onClick={onRestoreDrive}
+            className="h-11 px-3 rounded-2xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border border-outline/60 disabled:opacity-60"
+          >
+            <CloudDownload className="w-4 h-4 text-primary-deep shrink-0" />
+            <span className="truncate">
+              {backupBusy === 'restoring'
+                ? ka.settings.backupRestoring
+                : ka.settings.backupRestoreBtn}
+            </span>
+          </button>
+        </div>
+
+        {/* Local / Offline JSON Backup Row */}
+        <div className="pt-3 border-t border-outline/70 space-y-2">
+          <div className="text-[11px] font-semibold text-on-surface-variant">
+            {ka.settings.backupLocalTitle}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onDownloadLocalBackup}
+              className="h-10 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline"
+            >
+              <FileDown className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+              <span className="truncate">{ka.settings.backupDownloadJsonBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-10 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline"
+            >
+              <FileUp className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+              <span className="truncate">{ka.settings.backupUploadJsonBtn}</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label={ka.settings.backupUploadJsonBtn}
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </div>
+        </div>
+      </section>
 
       {/* Integrations & Auto-Update Card */}
       <section className="rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">

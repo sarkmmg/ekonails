@@ -28,6 +28,13 @@ export function createDefaultSettings(ownerId = 'local-user'): UserSettings {
     setupBufferMinutes: 10,
     googleCalendarSync: false,
     autoReminders: true,
+    recurringMinDays: 20,
+    recurringMaxDays: 25,
+    workStartTime: '09:00',
+    workEndTime: '21:00',
+    backupFrequency: '1m',
+    lastBackupAt: '',
+    gpsTrackingEnabled: false,
   };
 }
 

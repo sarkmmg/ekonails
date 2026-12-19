@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
+import { App as CapApp } from '@capacitor/app';
 import {
   Appointment,
+  AssistantAction,
+  AssistantMessage,
+  BackupFrequency,
   Client,
   ConfirmDialogConfig,
+  GpsAutoCompletedNotice,
+  GpsCheckInState,
+  GpsCoordinates,
+  GpsDelayAlert,
+  GpsPermissionsState,
   ParsedNoteItem,
   ServiceItem,
   SettingsSubPage,
@@ -25,6 +34,7 @@ import {
   deleteClientCloud,
   deleteServiceCloud,
   getCalendarAccessToken,
+  getGoogleAccessToken,
   loadUserSettingsCloud,
   saveAppointmentCloud,
   saveClientCloud,
@@ -41,6 +51,28 @@ import {
   deleteCalendarEvent,
   updateCalendarEvent,
 } from './services/calendar';
+import {
+  downloadBackupJsonLocally,
+  downloadLatestBackupFromGoogleDrive,
+  readLocalBackupJsonFile,
+  uploadBackupToGoogleDrive,
+} from './services/driveBackup';
+import { sendAssistantMessage } from './services/assistant';
+import {
+  checkGpsAndNotificationPermissions,
+  requestGpsAndNotificationPermissions,
+  sendLocalNotification,
+  startGpsWatch,
+} from './services/gpsService';
+import { buildAssistantContextSnapshot } from './utils/assistantContext';
+import { evaluateGpsTrackingState } from './utils/gpsTracking';
+import {
+  buildFullBackupPayload,
+  EkoNailsBackupPayload,
+  formatBackupDateKa,
+  isAutoBackupDue,
+} from './utils/backupUtils';
+import { getClientEffectiveInterval } from './utils/smartScheduling';
 import { checkMapsApiStatus } from './services/routing';
 import {
   applyOtaBundle,
@@ -75,7 +107,7 @@ import {
 } from './utils/phoneMatch';
 import { DesktopSidebar, MobileBottomNav, TopBar } from './components/HeaderAndNav';
 import { ScheduleView } from './components/ScheduleView';
-import { DistrictsView } from './components/DistrictsView';
+import { ClientScheduleSlot, DistrictsView } from './components/DistrictsView';
 import { BookingResolutionPayload, BookingSheetModal } from './components/BookingSheetModal';
 import { AiImporterView } from './components/AiImporterView';
 import { AnalyticsView } from './components/AnalyticsView';
@@ -92,6 +124,9 @@ import {
   DuplicateResolutionChoice,
   IncomingDuplicatePreview,
 } from './components/DuplicatePhoneModal';
+import { AiAssistantDrawer } from './components/AiAssistantDrawer';
+import { GpsOnboardingModal } from './components/GpsOnboardingModal';
+import { GpsSmartBanner } from './components/GpsSmartBanner';
 import { AppErrorBoundary, ConfirmDialog, ToastBanner, UpdateBanner } from './components/CommonUI';
 
 const LS_KEYS = {
@@ -100,6 +135,7 @@ const LS_KEYS = {
   services: 'ekonails_services_v1',
   clients: 'ekonails_clients_v1',
   appointments: 'ekonails_appointments_v1',
+  gpsOnboardingSeen: 'ekonails_gps_onboarding_seen_v1',
 } as const;
 
 type PendingDuplicateState =
@@ -115,6 +151,7 @@ type PendingDuplicateState =
       client: Client;
       isNew: boolean;
       onSaved?: () => void;
+      scheduleSlot?: ClientScheduleSlot;
       existingClient: Client;
       existingScheduledAppointments: Appointment[];
       preview: IncomingDuplicatePreview;
@@ -176,12 +213,15 @@ function EkoNailsWorkspace() {
   const appointmentsRef = useRef(appointments);
   appointmentsRef.current = appointments;
   const serviceSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const closeDistrictsModalRef = useRef<(() => boolean) | null>(null);
 
   // Cloud Auth & Network status
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
   const [mapsConfigured, setMapsConfigured] = useState(false);
+  const [backupBusy, setBackupBusy] = useState<'idle' | 'saving' | 'restoring'>('idle');
+  const autoBackupAttemptedRef = useRef(false);
 
   // Booking sheet modal state
   const [isBookingOpen, setIsBookingOpen] = useState(false);
@@ -213,6 +253,36 @@ function EkoNailsWorkspace() {
       ? getReleaseForVersion(CURRENT_APP_VERSION)
       : null
   );
+
+  // Built-in AI Assistant state
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
+  const [assistantLoading, setAssistantLoading] = useState(false);
+  const [assistantError, setAssistantError] = useState<string | null>(null);
+
+  // Smart GPS Location Control state
+  const [gpsPermissions, setGpsPermissions] = useState<GpsPermissionsState>({
+    location: 'prompt',
+    notifications: 'prompt',
+  });
+  const [isGpsOnboardingOpen, setIsGpsOnboardingOpen] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem(LS_KEYS.gpsOnboardingSeen);
+    } catch {
+      return false;
+    }
+  });
+  const [activeCheckIn, setActiveCheckIn] = useState<GpsCheckInState | null>(null);
+  const [autoCompletedNotice, setAutoCompletedNotice] =
+    useState<GpsAutoCompletedNotice | null>(null);
+  const [delayAlert, setDelayAlert] = useState<GpsDelayAlert | null>(null);
+
+  const activeCheckInRef = useRef<GpsCheckInState | null>(null);
+  activeCheckInRef.current = activeCheckIn;
+  const lastGpsCoordsRef = useRef<GpsCoordinates | null>(null);
+  const dismissedDelayIdsRef = useRef<Set<string>>(new Set());
+  const notifiedDelayIdsRef = useRef<Set<string>>(new Set());
+  const autoCompletedIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((message: string, tone: 'success' | 'error' | 'info' = 'success') => {
     setToast({ message, tone });
@@ -282,6 +352,113 @@ function EkoNailsWorkspace() {
       cancelled = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Android Hardware Back Button / Swipe-Back Gesture Handler (@capacitor/app)
+  const backStateRef = useRef({
+    confirmDialog,
+    pendingDuplicate,
+    isAssistantOpen,
+    isGpsOnboardingOpen,
+    isUpdateModalOpen,
+    whatsNewRelease,
+    isBookingOpen,
+    isSettingsOpen,
+    settingsSubPage,
+    activeTab,
+  });
+  backStateRef.current = {
+    confirmDialog,
+    pendingDuplicate,
+    isAssistantOpen,
+    isGpsOnboardingOpen,
+    isUpdateModalOpen,
+    whatsNewRelease,
+    isBookingOpen,
+    isSettingsOpen,
+    settingsSubPage,
+    activeTab,
+  };
+
+  useEffect(() => {
+    let removeListener: (() => void) | null = null;
+    let disposed = false;
+
+    try {
+      void CapApp.addListener('backButton', () => {
+        const state = backStateRef.current;
+
+        if (state.confirmDialog) {
+          setConfirmDialog(null);
+          return;
+        }
+        if (state.pendingDuplicate) {
+          setPendingDuplicate(null);
+          return;
+        }
+        if (state.isAssistantOpen) {
+          setIsAssistantOpen(false);
+          return;
+        }
+        if (state.isGpsOnboardingOpen) {
+          try {
+            localStorage.setItem(LS_KEYS.gpsOnboardingSeen, '1');
+          } catch {
+            // ignore
+          }
+          setIsGpsOnboardingOpen(false);
+          return;
+        }
+        if (state.isUpdateModalOpen) {
+          setIsUpdateModalOpen(false);
+          return;
+        }
+        if (state.whatsNewRelease) {
+          markVersionAsSeen(CURRENT_APP_VERSION);
+          setWhatsNewRelease(null);
+          return;
+        }
+        if (state.isBookingOpen) {
+          setIsBookingOpen(false);
+          setEditingAppointment(null);
+          setPrefillClient(null);
+          setGapStartMinutes(null);
+          return;
+        }
+        if (closeDistrictsModalRef.current?.()) {
+          return;
+        }
+        if (state.isSettingsOpen) {
+          if (state.settingsSubPage !== 'hub') {
+            setSettingsSubPage('hub');
+          } else {
+            setIsSettingsOpen(false);
+          }
+          return;
+        }
+        if (state.activeTab !== 'schedule') {
+          setActiveTab('schedule');
+          return;
+        }
+
+        void CapApp.exitApp();
+      }).then((handle) => {
+        if (disposed) {
+          void handle.remove();
+        } else {
+          removeListener = () => {
+            void handle.remove();
+          };
+        }
+      });
+    } catch {
+      // Safe no-op on plain web browsers without native Capacitor bridge
+    }
+
+    return () => {
+      disposed = true;
+      removeListener?.();
     };
   }, []);
 
@@ -439,6 +616,205 @@ function EkoNailsWorkspace() {
     });
   };
 
+  const handleUpdateRecurringInterval = (minDays: number, maxDays: number) => {
+    persistSettingsChange({
+      ...settingsRef.current,
+      recurringMinDays: minDays,
+      recurringMaxDays: maxDays,
+    });
+  };
+
+  const handleUpdateWorkingHours = (workStartTime: string, workEndTime: string) => {
+    persistSettingsChange({
+      ...settingsRef.current,
+      workStartTime,
+      workEndTime,
+    });
+  };
+
+  const handleChangeBackupFrequency = (frequency: BackupFrequency) => {
+    persistSettingsChange({
+      ...settingsRef.current,
+      backupFrequency: frequency,
+    });
+  };
+
+  const applyRestoredBackupPayload = useCallback(
+    (backup: EkoNailsBackupPayload) => {
+      const uid = firebaseUser?.uid;
+      const ownerId = uid || backup.settings.ownerId || 'local-user';
+      const restoredSettings = normalizeUserSettings(
+        { ...backup.settings, ownerId },
+        ownerId,
+        backup.settings.theme
+      );
+      const restoredServices = backup.services.map((s) => ({ ...s, ownerId }));
+      const restoredClients = backup.clients.map((c) => ({ ...c, ownerId }));
+      const restoredAppointments = backup.appointments.map((a) => ({ ...a, ownerId }));
+
+      persistSettingsChange(restoredSettings);
+      setServices(restoredServices);
+      setClients(restoredClients);
+      setAppointments(restoredAppointments);
+
+      if (uid) {
+        restoredServices.forEach((srv) => {
+          void saveServiceCloud(uid, srv, false).catch(console.error);
+        });
+        restoredClients.forEach((cli) => {
+          void saveClientCloud(uid, cli, false).catch(console.error);
+        });
+        restoredAppointments.forEach((apt) => {
+          void saveAppointmentCloud(uid, apt, false).catch(console.error);
+        });
+      }
+
+      showToast(ka.settings.backupRestoredToast);
+    },
+    [firebaseUser, persistSettingsChange, showToast]
+  );
+
+  const promptRestoreConfirmation = useCallback(
+    (backup: EkoNailsBackupPayload) => {
+      const dateStr = formatBackupDateKa(backup.exportedAt) || backup.exportedAt.slice(0, 10);
+      setConfirmDialog({
+        title: ka.settings.backupRestoreConfirmTitle,
+        message: ka.settings.backupRestoreConfirmMsg(
+          dateStr,
+          backup.clients.length,
+          backup.appointments.length,
+          backup.services.length
+        ),
+        confirmLabel: ka.settings.backupRestoreBtn,
+        danger: true,
+        onConfirm: () => applyRestoredBackupPayload(backup),
+      });
+    },
+    [applyRestoredBackupPayload]
+  );
+
+  const ensureDriveAccessToken = async (): Promise<string | null> => {
+    const cached = getGoogleAccessToken();
+    if (cached) return cached;
+    try {
+      const { accessToken } = await signInWithGoogle(true, true);
+      return accessToken;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleBackupNowDrive = async () => {
+    setBackupBusy('saving');
+    try {
+      const token = await ensureDriveAccessToken();
+      if (!token) {
+        showToast(ka.settings.backupDriveAuthNeeded, 'error');
+        return;
+      }
+      const payload = buildFullBackupPayload({
+        settings: settingsRef.current,
+        services: servicesRef.current,
+        clients: clientsRef.current,
+        appointments: appointmentsRef.current,
+      });
+      const result = await uploadBackupToGoogleDrive(token, payload);
+      persistSettingsChange({
+        ...settingsRef.current,
+        lastBackupAt: result.modifiedTime || payload.exportedAt,
+      });
+      showToast(ka.settings.backupSavedDriveToast);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'DRIVE_AUTH_REQUIRED') {
+        showToast(ka.settings.backupDriveAuthNeeded, 'error');
+      } else {
+        showToast(msg || 'Google Drive სარეზერვო შენახვა ვერ შესრულდა', 'error');
+      }
+    } finally {
+      setBackupBusy('idle');
+    }
+  };
+
+  const handleRestoreDrive = async () => {
+    setBackupBusy('restoring');
+    try {
+      const token = await ensureDriveAccessToken();
+      if (!token) {
+        showToast(ka.settings.backupDriveAuthNeeded, 'error');
+        return;
+      }
+      const ownerId = firebaseUser?.uid || settingsRef.current.ownerId;
+      const backup = await downloadLatestBackupFromGoogleDrive(token, ownerId);
+      promptRestoreConfirmation(backup);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'DRIVE_AUTH_REQUIRED') {
+        showToast(ka.settings.backupDriveAuthNeeded, 'error');
+      } else if (msg === 'DRIVE_BACKUP_NOT_FOUND') {
+        showToast(ka.settings.backupDriveNotFound, 'error');
+      } else {
+        showToast(msg || 'Google Drive-დან აღდგენა ვერ შესრულდა', 'error');
+      }
+    } finally {
+      setBackupBusy('idle');
+    }
+  };
+
+  const handleDownloadLocalBackup = () => {
+    const payload = buildFullBackupPayload({
+      settings: settingsRef.current,
+      services: servicesRef.current,
+      clients: clientsRef.current,
+      appointments: appointmentsRef.current,
+    });
+    downloadBackupJsonLocally(payload);
+    persistSettingsChange({
+      ...settingsRef.current,
+      lastBackupAt: payload.exportedAt,
+    });
+    showToast(ka.settings.backupDownloadedLocalToast);
+  };
+
+  const handleUploadLocalBackupFile = async (file: File) => {
+    try {
+      const ownerId = firebaseUser?.uid || settingsRef.current.ownerId;
+      const backup = await readLocalBackupJsonFile(file, ownerId);
+      promptRestoreConfirmation(backup);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'სარეზერვო JSON ფაილი ვერ წაიკითხა',
+        'error'
+      );
+    }
+  };
+
+  // Quietly run automatic Google Drive backup when signed in with token and interval is due
+  useEffect(() => {
+    if (!firebaseUser || !isOnline || autoBackupAttemptedRef.current) return;
+    const token = getGoogleAccessToken();
+    if (!token) return;
+    if (!isAutoBackupDue(settings.lastBackupAt, settings.backupFrequency)) return;
+
+    autoBackupAttemptedRef.current = true;
+    const payload = buildFullBackupPayload({
+      settings: settingsRef.current,
+      services: servicesRef.current,
+      clients: clientsRef.current,
+      appointments: appointmentsRef.current,
+    });
+    void uploadBackupToGoogleDrive(token, payload)
+      .then((res) => {
+        persistSettingsChange({
+          ...settingsRef.current,
+          lastBackupAt: res.modifiedTime || payload.exportedAt,
+        });
+      })
+      .catch(() => {
+        // Silent fallback: user can trigger manual backup or offline JSON anytime
+      });
+  }, [firebaseUser, isOnline, settings.lastBackupAt, settings.backupFrequency, persistSettingsChange]);
+
   const handleSaveTransportSettings = (next: UserSettings) => {
     persistSettingsChange({
       ...next,
@@ -488,7 +864,74 @@ function EkoNailsWorkspace() {
     showToast(ka.services.savedToast);
   };
 
-  const handleSaveClient = (client: Client, isNew: boolean, onSaved?: () => void) => {
+  const createScheduledAppointmentForClient = useCallback(
+    (client: Client, slot: ClientScheduleSlot, uid: string): Appointment => {
+      const currentSettings = settingsRef.current;
+      const regularServices =
+        client.hasRegularServices && client.regularServiceIds?.length
+          ? servicesRef.current.filter((s) => client.regularServiceIds?.includes(s.id))
+          : [];
+      const chosenServices =
+        regularServices.length > 0
+          ? regularServices
+          : servicesRef.current[0]
+            ? [servicesRef.current[0]]
+            : [];
+      const dur = chosenServices.reduce((sum, s) => sum + s.durationMinutes, 0) || 60;
+      const buf = chosenServices.reduce((sum, s) => sum + s.bufferMinutes, 0) || 10;
+      const price = chosenServices.reduce((sum, s) => sum + s.price, 0) || 55;
+      const paidParking = currentSettings.transportMode === 'car';
+
+      return {
+        id: `apt-cli-${Date.now()}`,
+        ownerId: uid,
+        clientId: client.id,
+        clientName: client.name,
+        clientPhone: client.phone,
+        city: client.city,
+        district: client.district,
+        street: client.street,
+        apartment: client.apartment,
+        accessNotes: client.accessNotes,
+        lat: client.lat,
+        lng: client.lng,
+        date: slot.date,
+        startMinutes: timeToMinutes(slot.time),
+        serviceIds: chosenServices.map((s) => s.id),
+        serviceNames: chosenServices.length
+          ? chosenServices.map((s) => s.name)
+          : ['გელ-ლაქი + მოხსნა'],
+        baseDurationMinutes: dur,
+        bufferMinutes: buf,
+        useBuffer: false,
+        totalDurationMinutes: dur,
+        paidParking,
+        parkingCost: calculateHourlyParking(
+          dur,
+          currentSettings.parkingRatePerHour,
+          currentSettings.transportMode,
+          paidParking
+        ),
+        price,
+        travelKm: 4.5,
+        travelMinutes: 15,
+        travelCost: calculateTravelCost(4.5, currentSettings.transportMode, currentSettings),
+        travelSource: 'offline',
+        transportMode: currentSettings.transportMode,
+        calendarEventId: '',
+        notes: client.nailNotes,
+        status: 'scheduled',
+      };
+    },
+    []
+  );
+
+  const handleSaveClient = (
+    client: Client,
+    isNew: boolean,
+    onSaved?: () => void,
+    scheduleSlot?: ClientScheduleSlot
+  ) => {
     const existingMatch = findClientByPhone(
       clients,
       client.phone,
@@ -501,6 +944,7 @@ function EkoNailsWorkspace() {
         client,
         isNew,
         onSaved,
+        scheduleSlot,
         existingClient: existingMatch,
         existingScheduledAppointments: existingScheduled,
         preview: {
@@ -509,22 +953,41 @@ function EkoNailsWorkspace() {
           address: [client.city, client.district, client.street, client.apartment]
             .filter(Boolean)
             .join(', '),
-          hasAppointment: false,
+          date: scheduleSlot?.date,
+          startMinutes: scheduleSlot ? timeToMinutes(scheduleSlot.time) : undefined,
+          hasAppointment: Boolean(scheduleSlot),
           notes: client.nailNotes,
         },
       });
       return;
     }
 
-    const normalized = { ...client, ownerId: firebaseUser?.uid || settings.ownerId };
+    const uid = firebaseUser?.uid || settings.ownerId;
+    const normalized = { ...client, ownerId: uid };
     setClients((prev) =>
       isNew ? [normalized, ...prev] : prev.map((c) => (c.id === normalized.id ? normalized : c))
     );
     if (firebaseUser) {
       void saveClientCloud(firebaseUser.uid, normalized, isNew).catch(console.error);
     }
+
+    if (scheduleSlot) {
+      const apt = createScheduledAppointmentForClient(normalized, scheduleSlot, uid);
+      setAppointments((prev) => [...prev, apt]);
+      if (firebaseUser) {
+        void saveAppointmentCloud(firebaseUser.uid, apt, true).catch(console.error);
+      }
+      setSelectedDate(apt.date);
+    }
+
     onSaved?.();
-    showToast(isNew ? 'ახალი კლიენტი დაემატა' : 'კლიენტი განახლდა');
+    showToast(
+      scheduleSlot
+        ? 'კლიენტი და ვიზიტი დაემატა განრიგში'
+        : isNew
+          ? 'ახალი კლიენტი დაემატა'
+          : 'კლიენტი განახლდა'
+    );
   };
 
   const handleDeleteClient = (client: Client) => {
@@ -742,19 +1205,476 @@ function EkoNailsWorkspace() {
     });
   };
 
-  const handleCompleteAppointment = (apt: Appointment) => {
-    const completed: Appointment = { ...apt, status: 'completed' };
-    setAppointments((prev) => prev.map((a) => (a.id === apt.id ? completed : a)));
-    if (apt.clientId) {
-      setClients((prev) =>
-        prev.map((c) => (c.id === apt.clientId ? { ...c, lastVisitDate: apt.date } : c))
+  const handleCompleteAppointment = useCallback(
+    (apt: Appointment, options?: { autoByGps?: boolean }) => {
+      const completed: Appointment = { ...apt, status: 'completed' };
+      setAppointments((prev) => prev.map((a) => (a.id === apt.id ? completed : a)));
+
+      let intervalToastLabel: string | null = null;
+      let prevClientStatus: Client['status'] = 'scheduled';
+      let prevClientLastVisitDate = '';
+
+      if (apt.clientId) {
+        const todayIso = getLocalIsoDate(0);
+        const hasOtherUpcoming = appointmentsRef.current.some(
+          (a) =>
+            a.id !== apt.id &&
+            a.status === 'scheduled' &&
+            a.clientId === apt.clientId &&
+            a.date >= todayIso
+        );
+        const targetClient = clientsRef.current.find((c) => c.id === apt.clientId);
+        if (targetClient) {
+          prevClientStatus = targetClient.status;
+          prevClientLastVisitDate = targetClient.lastVisitDate;
+          const updatedClient: Client = {
+            ...targetClient,
+            lastVisitDate: apt.date,
+            status: hasOtherUpcoming ? targetClient.status : 'waitlist',
+          };
+          setClients((prev) => prev.map((c) => (c.id === apt.clientId ? updatedClient : c)));
+          if (firebaseUser) {
+            void saveClientCloud(firebaseUser.uid, updatedClient, false).catch(console.error);
+          }
+          if (!hasOtherUpcoming) {
+            const eff = getClientEffectiveInterval(updatedClient, settingsRef.current);
+            intervalToastLabel =
+              eff.minDays === eff.maxDays
+                ? `${eff.minDays} დღეში`
+                : `${eff.minDays}–${eff.maxDays} დღეში`;
+          }
+        }
+      }
+      if (firebaseUser) {
+        void saveAppointmentCloud(firebaseUser.uid, completed, false).catch(console.error);
+      }
+
+      if (options?.autoByGps) {
+        const districtLabel = apt.district || apt.city;
+        setAutoCompletedNotice({
+          appointmentId: apt.id,
+          clientId: apt.clientId,
+          clientName: apt.clientName,
+          district: districtLabel,
+          previousClientStatus: prevClientStatus,
+          previousClientLastVisitDate: prevClientLastVisitDate,
+          completedAtMs: Date.now(),
+        });
+        void sendLocalNotification({
+          title: ka.gps.autoCompletedNotifTitle,
+          body: ka.gps.autoCompletedBanner(districtLabel),
+        });
+      } else {
+        showToast(
+          intervalToastLabel
+            ? ka.districts.completedToWaitlistToast(apt.clientName, intervalToastLabel)
+            : 'ვიზიტი დასრულებულად მოინიშნა'
+        );
+      }
+    },
+    [firebaseUser, showToast]
+  );
+
+  // Refresh GPS/Notification permissions on mount
+  useEffect(() => {
+    void checkGpsAndNotificationPermissions().then(setGpsPermissions);
+  }, []);
+
+  // Evaluate latest GPS coordinates against today's schedule
+  const evaluateGpsCoords = useCallback(
+    (coords: GpsCoordinates) => {
+      lastGpsCoordsRef.current = coords;
+      const now = new Date();
+      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+      const todayIso = getLocalIsoDate(0, now);
+
+      const result = evaluateGpsTrackingState({
+        position: coords,
+        todayIso,
+        currentMinutes,
+        appointments: appointmentsRef.current,
+        activeCheckIn: activeCheckInRef.current,
+        dismissedDelayIds: dismissedDelayIdsRef.current,
+        alreadyAutoCompletedIds: autoCompletedIdsRef.current,
+      });
+
+      setActiveCheckIn(result.nextCheckIn);
+
+      if (result.autoCompleteAppointment) {
+        autoCompletedIdsRef.current.add(result.autoCompleteAppointment.id);
+        handleCompleteAppointment(result.autoCompleteAppointment, { autoByGps: true });
+      }
+
+      if (result.delayAlert) {
+        setDelayAlert(result.delayAlert);
+        if (!notifiedDelayIdsRef.current.has(result.delayAlert.appointmentId)) {
+          notifiedDelayIdsRef.current.add(result.delayAlert.appointmentId);
+          void sendLocalNotification({
+            title: ka.gps.delayNotifTitle,
+            body: ka.gps.delayWarningBanner(
+              result.delayAlert.clientName,
+              result.delayAlert.district
+            ),
+          });
+        }
+      } else {
+        setDelayAlert(null);
+      }
+    },
+    [handleCompleteAppointment]
+  );
+
+  // Active GPS watcher when gpsTrackingEnabled is turned on
+  useEffect(() => {
+    if (!settings.gpsTrackingEnabled) {
+      setActiveCheckIn(null);
+      setDelayAlert(null);
+      return;
+    }
+
+    let stopWatch: (() => void) | null = null;
+    let disposed = false;
+
+    void startGpsWatch((coords) => {
+      if (!disposed) {
+        evaluateGpsCoords(coords);
+      }
+    }).then((cleanup) => {
+      if (disposed) {
+        cleanup();
+      } else {
+        stopWatch = cleanup;
+      }
+    });
+
+    // Re-evaluate every 60s so time-based delay alerts fire even if phone is stationary
+    const intervalId = window.setInterval(() => {
+      if (lastGpsCoordsRef.current) {
+        evaluateGpsCoords({
+          ...lastGpsCoordsRef.current,
+          timestampMs: Date.now(),
+        });
+      }
+    }, 60_000);
+
+    return () => {
+      disposed = true;
+      stopWatch?.();
+      window.clearInterval(intervalId);
+    };
+  }, [settings.gpsTrackingEnabled, evaluateGpsCoords]);
+
+  const handleRequestGpsPermissions = useCallback(async () => {
+    const nextPerms = await requestGpsAndNotificationPermissions();
+    setGpsPermissions(nextPerms);
+    if (nextPerms.location === 'denied') {
+      showToast(ka.gps.permissionDeniedToast, 'error');
+    }
+    return nextPerms;
+  }, [showToast]);
+
+  const handleToggleGpsTracking = useCallback(
+    async (nextVal: boolean) => {
+      if (nextVal) {
+        const perms = await requestGpsAndNotificationPermissions();
+        setGpsPermissions(perms);
+        if (perms.location === 'denied') {
+          showToast(ka.gps.permissionDeniedToast, 'error');
+          persistSettingsChange({ ...settingsRef.current, gpsTrackingEnabled: false });
+          return;
+        }
+        persistSettingsChange({ ...settingsRef.current, gpsTrackingEnabled: true });
+        showToast(ka.gps.enabledToast);
+      } else {
+        persistSettingsChange({ ...settingsRef.current, gpsTrackingEnabled: false });
+        showToast(ka.gps.disabledToast, 'info');
+      }
+    },
+    [persistSettingsChange, showToast]
+  );
+
+  const handleGpsOnboardingAllow = useCallback(async () => {
+    try {
+      localStorage.setItem(LS_KEYS.gpsOnboardingSeen, '1');
+    } catch {
+      // ignore
+    }
+    setIsGpsOnboardingOpen(false);
+    await handleToggleGpsTracking(true);
+  }, [handleToggleGpsTracking]);
+
+  const handleGpsOnboardingLater = useCallback(() => {
+    try {
+      localStorage.setItem(LS_KEYS.gpsOnboardingSeen, '1');
+    } catch {
+      // ignore
+    }
+    setIsGpsOnboardingOpen(false);
+  }, []);
+
+  const handleUndoAutoComplete = useCallback(
+    (notice: GpsAutoCompletedNotice) => {
+      const targetApt = appointmentsRef.current.find((a) => a.id === notice.appointmentId);
+      if (targetApt) {
+        const restoredApt: Appointment = { ...targetApt, status: 'scheduled' };
+        setAppointments((prev) =>
+          prev.map((a) => (a.id === restoredApt.id ? restoredApt : a))
+        );
+        if (firebaseUser) {
+          void saveAppointmentCloud(firebaseUser.uid, restoredApt, false).catch(console.error);
+        }
+      }
+      if (notice.clientId) {
+        const targetClient = clientsRef.current.find((c) => c.id === notice.clientId);
+        if (targetClient) {
+          const restoredClient: Client = {
+            ...targetClient,
+            status: notice.previousClientStatus,
+            lastVisitDate: notice.previousClientLastVisitDate,
+          };
+          setClients((prev) =>
+            prev.map((c) => (c.id === restoredClient.id ? restoredClient : c))
+          );
+          if (firebaseUser) {
+            void saveClientCloud(firebaseUser.uid, restoredClient, false).catch(console.error);
+          }
+        }
+      }
+      autoCompletedIdsRef.current.delete(notice.appointmentId);
+      setAutoCompletedNotice(null);
+      showToast(ka.gps.undoneToast, 'info');
+    },
+    [firebaseUser, showToast]
+  );
+
+  const openWhatsappLink = useCallback(
+    (phone: string, text: string) => {
+      const digits = phone.replace(/\D/g, '');
+      if (!digits) {
+        showToast(ka.assistant.actionNoPhoneToast, 'error');
+        return;
+      }
+      const normalized = digits.startsWith('995')
+        ? digits
+        : digits.length === 9 && digits.startsWith('5')
+          ? `995${digits}`
+          : digits;
+      const url = `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    },
+    [showToast]
+  );
+
+  const handleShiftAppointmentMinutes = useCallback(
+    (appointmentId: string, deltaMinutes: number) => {
+      const target = appointmentsRef.current.find(
+        (a) => a.id === appointmentId && a.status === 'scheduled'
       );
-    }
-    if (firebaseUser) {
-      void saveAppointmentCloud(firebaseUser.uid, completed, false).catch(console.error);
-    }
-    showToast('ვიზიტი დასრულებულად მოინიშნა');
-  };
+      if (!target) return;
+
+      const safeDelta = Math.max(5, Math.min(180, Math.round(deltaMinutes)));
+      const newStart = Math.min(23 * 60 + 45, target.startMinutes + safeDelta);
+      const dayPeers = appointmentsRef.current
+        .filter((a) => a.date === target.date && a.status === 'scheduled')
+        .sort((a, b) => a.startMinutes - b.startMinutes);
+
+      const updates = new Map<string, number>();
+      updates.set(target.id, newStart);
+
+      // Cascade subsequent overlapping same-day appointments cleanly
+      let prevEnd = newStart + target.totalDurationMinutes;
+      for (const peer of dayPeers) {
+        if (peer.id === target.id || peer.startMinutes < target.startMinutes) continue;
+        const requiredStart = prevEnd + Math.max(5, peer.travelMinutes || 10);
+        if (peer.startMinutes < requiredStart) {
+          const cascadedStart = Math.min(23 * 60 + 45, requiredStart);
+          updates.set(peer.id, cascadedStart);
+          prevEnd = cascadedStart + peer.totalDurationMinutes;
+        } else {
+          prevEnd = peer.startMinutes + peer.totalDurationMinutes;
+        }
+      }
+
+      setAppointments((prev) =>
+        prev.map((a) => {
+          const shiftedStart = updates.get(a.id);
+          if (shiftedStart === undefined) return a;
+          const updated: Appointment = { ...a, startMinutes: shiftedStart };
+          if (firebaseUser) {
+            void saveAppointmentCloud(firebaseUser.uid, updated, false).catch(console.error);
+          }
+          return updated;
+        })
+      );
+
+      dismissedDelayIdsRef.current.add(appointmentId);
+      setDelayAlert((curr) => (curr?.appointmentId === appointmentId ? null : curr));
+      showToast(ka.assistant.actionShiftedToast(target.clientName, safeDelta));
+    },
+    [firebaseUser, showToast]
+  );
+
+  const handleSendDelayWhatsapp = useCallback(
+    (alert: GpsDelayAlert) => {
+      const message = ka.gps.delayWhatsappMessage(alert.clientName, alert.district);
+      openWhatsappLink(alert.clientPhone, message);
+    },
+    [openWhatsappLink]
+  );
+
+  const handleCancelAppointmentById = useCallback(
+    (appointmentId: string) => {
+      const target = appointmentsRef.current.find((a) => a.id === appointmentId);
+      if (!target) return;
+      dismissedDelayIdsRef.current.add(appointmentId);
+      setDelayAlert((curr) => (curr?.appointmentId === appointmentId ? null : curr));
+      handleDeleteAppointment(target);
+    },
+    [handleDeleteAppointment]
+  );
+
+  const handleSendAssistantMessage = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text) return;
+
+      const userMsg: AssistantMessage = {
+        id: `msg-u-${Date.now()}`,
+        role: 'user',
+        text,
+        createdAt: new Date().toISOString(),
+      };
+
+      const prevHistory = assistantMessages;
+      setAssistantMessages((prev) => [...prev, userMsg]);
+      setAssistantLoading(true);
+      setAssistantError(null);
+
+      try {
+        const now = new Date();
+        const snapshot = buildAssistantContextSnapshot({
+          appointments: appointmentsRef.current,
+          clients: clientsRef.current,
+          services: servicesRef.current,
+          settings: settingsRef.current,
+          todayIso: getLocalIsoDate(0, now),
+          currentMinutes: now.getHours() * 60 + now.getMinutes(),
+        });
+
+        const res = await sendAssistantMessage({
+          message: text,
+          history: prevHistory,
+          context: snapshot,
+        });
+
+        const assistantMsg: AssistantMessage = {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          text: res.reply,
+          actions: res.actions,
+          createdAt: new Date().toISOString(),
+        };
+        setAssistantMessages((prev) => [...prev, assistantMsg]);
+      } catch (err) {
+        setAssistantError(
+          err instanceof Error ? err.message : 'AI ასისტენტთან დაკავშირება ვერ მოხერხდა.'
+        );
+      } finally {
+        setAssistantLoading(false);
+      }
+    },
+    [assistantMessages]
+  );
+
+  const handleExecuteAssistantAction = useCallback(
+    (action: AssistantAction) => {
+      switch (action.type) {
+        case 'shift_appointment': {
+          const aptId =
+            action.appointmentId ||
+            appointmentsRef.current.find(
+              (a) =>
+                a.status === 'scheduled' &&
+                a.date === getLocalIsoDate(0) &&
+                (!action.clientName || a.clientName.includes(action.clientName))
+            )?.id;
+          if (aptId) {
+            handleShiftAppointmentMinutes(aptId, action.shiftMinutes || 15);
+          }
+          break;
+        }
+        case 'open_whatsapp': {
+          let phone = action.clientPhone || '';
+          if (!phone && action.clientName) {
+            const matchedCli = clientsRef.current.find((c) =>
+              c.name.toLowerCase().includes(action.clientName!.toLowerCase())
+            );
+            phone = matchedCli?.phone || '';
+          }
+          if (!phone && action.appointmentId) {
+            const matchedApt = appointmentsRef.current.find(
+              (a) => a.id === action.appointmentId
+            );
+            phone = matchedApt?.clientPhone || '';
+          }
+          openWhatsappLink(phone, action.whatsappText || 'გამარჯობა!');
+          break;
+        }
+        case 'complete_appointment': {
+          const target = appointmentsRef.current.find(
+            (a) => a.id === action.appointmentId && a.status === 'scheduled'
+          );
+          if (target) {
+            handleCompleteAppointment(target);
+          }
+          break;
+        }
+        case 'cancel_appointment': {
+          if (action.appointmentId) {
+            setIsAssistantOpen(false);
+            handleCancelAppointmentById(action.appointmentId);
+          }
+          break;
+        }
+        case 'open_booking': {
+          setIsAssistantOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('schedule');
+          if (action.date) setSelectedDate(action.date);
+          setEditingAppointment(null);
+          setPrefillClient(null);
+          setGapStartMinutes(action.startTime ? timeToMinutes(action.startTime) : null);
+          setIsBookingOpen(true);
+          break;
+        }
+        case 'open_schedule': {
+          setIsAssistantOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('schedule');
+          if (action.date) setSelectedDate(action.date);
+          break;
+        }
+        case 'open_districts': {
+          setIsAssistantOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('districts');
+          break;
+        }
+      }
+    },
+    [
+      handleCancelAppointmentById,
+      handleCompleteAppointment,
+      handleShiftAppointmentMinutes,
+      openWhatsappLink,
+    ]
+  );
 
   const buildAiAppointment = useCallback(
     (
@@ -1064,8 +1984,53 @@ function EkoNailsWorkspace() {
       if (firebaseUser) {
         void saveClientCloud(firebaseUser.uid, mergedClient, false).catch(console.error);
       }
+
+      if (current.scheduleSlot) {
+        const newApt = createScheduledAppointmentForClient(
+          mergedClient,
+          current.scheduleSlot,
+          uid
+        );
+        if (choice === 'replace') {
+          const targetOldApt =
+            current.existingScheduledAppointments.find((a) => a.id === replaceAppointmentId) ||
+            current.existingScheduledAppointments[0] ||
+            null;
+          if (targetOldApt) {
+            const replacedApt: Appointment = {
+              ...newApt,
+              id: targetOldApt.id,
+              calendarEventId: targetOldApt.calendarEventId,
+            };
+            setAppointments((prev) =>
+              prev.map((a) => (a.id === replacedApt.id ? replacedApt : a))
+            );
+            if (firebaseUser) {
+              void saveAppointmentCloud(firebaseUser.uid, replacedApt, false).catch(console.error);
+            }
+          } else {
+            setAppointments((prev) => [...prev, newApt]);
+            if (firebaseUser) {
+              void saveAppointmentCloud(firebaseUser.uid, newApt, true).catch(console.error);
+            }
+          }
+        } else {
+          setAppointments((prev) => [...prev, newApt]);
+          if (firebaseUser) {
+            void saveAppointmentCloud(firebaseUser.uid, newApt, true).catch(console.error);
+          }
+        }
+        setSelectedDate(newApt.date);
+      }
+
       current.onSaved?.();
-      showToast(ka.duplicatePhone.updatedClientToast);
+      showToast(
+        current.scheduleSlot
+          ? choice === 'replace'
+            ? ka.duplicatePhone.replacedToast
+            : ka.duplicatePhone.addedExtraToast
+          : ka.duplicatePhone.updatedClientToast
+      );
       return;
     }
 
@@ -1327,6 +2292,23 @@ function EkoNailsWorkspace() {
         />
 
         <main className="flex-1 min-w-0 px-4 py-4 pb-24 lg:px-8 lg:py-6 lg:pb-10">
+          {!isSettingsOpen && (
+            <GpsSmartBanner
+              activeCheckIn={activeCheckIn}
+              autoCompletedNotice={autoCompletedNotice}
+              delayAlert={delayAlert}
+              onUndoAutoComplete={handleUndoAutoComplete}
+              onDismissAutoCompleted={() => setAutoCompletedNotice(null)}
+              onShiftDelayedVisit={handleShiftAppointmentMinutes}
+              onSendDelayWhatsapp={handleSendDelayWhatsapp}
+              onCancelDelayedVisit={handleCancelAppointmentById}
+              onDismissDelayAlert={(aptId) => {
+                dismissedDelayIdsRef.current.add(aptId);
+                setDelayAlert(null);
+              }}
+            />
+          )}
+
           {isSettingsOpen ? (
             settingsSubPage === 'hub' ? (
               <SettingsHubView
@@ -1336,11 +2318,22 @@ function EkoNailsWorkspace() {
                 isSigningIn={isSigningIn}
                 mapsConfigured={mapsConfigured}
                 checkingUpdate={checkingUpdate}
+                backupBusy={backupBusy}
+                gpsPermissions={gpsPermissions}
                 onNavigateSubPage={handleNavigateSettingsSubPage}
                 onSignInGoogle={handleSignInGoogle}
                 onSignOutGoogle={handleSignOutGoogle}
                 onToggleCalendarSync={handleToggleCalendarSync}
                 onToggleAutoReminders={handleToggleAutoReminders}
+                onToggleGpsTracking={(nextVal) => void handleToggleGpsTracking(nextVal)}
+                onRequestGpsPermissions={() => void handleRequestGpsPermissions()}
+                onUpdateRecurringInterval={handleUpdateRecurringInterval}
+                onUpdateWorkingHours={handleUpdateWorkingHours}
+                onChangeBackupFrequency={handleChangeBackupFrequency}
+                onBackupNowDrive={() => void handleBackupNowDrive()}
+                onRestoreDrive={() => void handleRestoreDrive()}
+                onDownloadLocalBackup={handleDownloadLocalBackup}
+                onUploadLocalBackupFile={(file) => void handleUploadLocalBackupFile(file)}
                 onCheckUpdate={handleCheckUpdate}
                 onResetSampleData={handleResetSampleData}
               />
@@ -1397,6 +2390,8 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'districts' ? (
             <DistrictsView
               clients={clients}
+              services={services}
+              settings={settings}
               onSaveClient={handleSaveClient}
               onDeleteClient={handleDeleteClient}
               onBookClient={(client) => {
@@ -1405,6 +2400,7 @@ function EkoNailsWorkspace() {
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
+              closeModalRef={closeDistrictsModalRef}
             />
           ) : activeTab === 'import' ? (
             <AiImporterView services={services} onImportItems={handleImportAiItems} />
@@ -1471,6 +2467,32 @@ function EkoNailsWorkspace() {
         batchIndex={pendingDuplicate?.kind === 'ai_item' ? pendingDuplicate.conflictIndex : undefined}
         batchTotal={pendingDuplicate?.kind === 'ai_item' ? pendingDuplicate.conflictTotal : undefined}
         onResolve={handleResolveDuplicate}
+      />
+
+      <AiAssistantDrawer
+        open={isAssistantOpen}
+        hideLauncher={isSettingsOpen}
+        onOpenChange={setIsAssistantOpen}
+        messages={assistantMessages}
+        isLoading={assistantLoading}
+        error={assistantError}
+        onSendMessage={handleSendAssistantMessage}
+        onClearChat={() => {
+          setAssistantMessages([]);
+          setAssistantError(null);
+        }}
+        onExecuteAction={handleExecuteAssistantAction}
+      />
+
+      <GpsOnboardingModal
+        open={
+          isGpsOnboardingOpen &&
+          !settings.gpsTrackingEnabled &&
+          !whatsNewRelease &&
+          !isUpdateModalOpen
+        }
+        onAllowAndEnable={handleGpsOnboardingAllow}
+        onLater={handleGpsOnboardingLater}
       />
 
       <ConfirmDialog config={confirmDialog} onClose={() => setConfirmDialog(null)} />
