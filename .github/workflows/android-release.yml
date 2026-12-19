@@ -47,7 +47,7 @@ jobs:
       - name: Install dependencies
         run: |
           npm install --legacy-peer-deps
-          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capgo/capacitor-updater
+          npm install --no-save --legacy-peer-deps @capacitor/core@^8 @capacitor/cli@^8 @capacitor/android@^8 @capacitor/app@^8 @capacitor/geolocation@^8 @capgo/capacitor-updater@^8
 
       - name: Build production web bundle
         env:
