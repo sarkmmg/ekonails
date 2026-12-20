@@ -28,7 +28,7 @@ async function callImporterGeminiRest(params: {
   serviceCatalog: string[];
 }): Promise<
   | { ok: true; data: ParsedNoteItem[] }
-  | { ok: false; status: number; detail: string }
+  | { ok: false; status: number | null; detail: string }
 > {
   const { apiKey, model, text, todayIso, serviceCatalog } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -57,12 +57,11 @@ async function callImporterGeminiRest(params: {
       }),
     });
   } catch (err) {
-    throw new Error(
-      formatGeminiErrorKa(
-        null,
-        err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა'
-      )
-    );
+    return {
+      ok: false,
+      status: null,
+      detail: err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა',
+    };
   }
 
   const rawBody = (await response.json().catch(() => null)) as GeminiRestResponse | null;

@@ -1,24 +1,58 @@
 import {
   Appointment,
   AssistantAction,
+  AssistantActionPayload,
   AssistantActionType,
+  AssistantAppointmentSummary,
   AssistantContextSnapshot,
+  AssistantFreeSlot,
+  AssistantSettingsSection,
+  AssistantVisitTimeState,
   Client,
   ServiceItem,
   UserSettings,
 } from '../types';
 import { formatMonthYearKa } from './bookingsFilter';
-import { minutesToTime } from './scheduling';
+import { formatDurationKa, minutesToTime, timeToMinutes } from './scheduling';
 
 const VALID_ACTION_TYPES: ReadonlySet<AssistantActionType> = new Set([
+  'open_new_booking',
+  'open_edit_booking',
+  'open_schedule',
+  'open_bookings',
+  'open_clients',
+  'open_stats',
+  'open_settings',
   'shift_appointment',
   'open_whatsapp',
   'complete_appointment',
   'cancel_appointment',
   'open_booking',
-  'open_schedule',
   'open_districts',
 ]);
+
+const AUTO_EXECUTABLE_ACTION_TYPES: ReadonlySet<AssistantActionType> = new Set([
+  'open_new_booking',
+  'open_booking',
+  'open_edit_booking',
+  'open_schedule',
+  'open_bookings',
+  'open_clients',
+  'open_districts',
+  'open_stats',
+  'open_settings',
+]);
+
+const VALID_SETTINGS_SECTIONS: ReadonlySet<AssistantSettingsSection> = new Set([
+  'services',
+  'transport',
+  'import',
+  'backup',
+]);
+
+export function isAutoExecutableActionType(type: AssistantActionType): boolean {
+  return AUTO_EXECUTABLE_ACTION_TYPES.has(type);
+}
 
 function addDaysIso(isoDate: string, deltaDays: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -31,6 +65,108 @@ function addDaysIso(isoDate: string, deltaDays: number): string {
 
 function roundMoney(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+export function computeTodayVisitTimeState(
+  appointment: Pick<Appointment, 'status' | 'startMinutes' | 'totalDurationMinutes'>,
+  currentMinutes: number
+): { timeState: AssistantVisitTimeState; timeStateLabelKa: string } {
+  const endMinutes = appointment.startMinutes + appointment.totalDurationMinutes;
+  if (appointment.status === 'completed' || endMinutes <= currentMinutes) {
+    return {
+      timeState: 'completed',
+      timeStateLabelKa: 'დასრულებული / დრო გავიდა',
+    };
+  }
+  if (appointment.startMinutes <= currentMinutes && endMinutes > currentMinutes) {
+    return {
+      timeState: 'in_progress',
+      timeStateLabelKa: 'მიმდინარეობს',
+    };
+  }
+  return {
+    timeState: 'upcoming',
+    timeStateLabelKa: 'დარჩენილი / მომავალი',
+  };
+}
+
+export function computeRemainingFreeSlotsToday(params: {
+  todayAppointments: Appointment[];
+  currentMinutes: number;
+  workStartTime: string;
+  workEndTime: string;
+  minSlotMinutes?: number;
+}): {
+  remainingWorkMinutes: number;
+  remainingWorkFormattedKa: string;
+  freeSlots: AssistantFreeSlot[];
+} {
+  const {
+    todayAppointments,
+    currentMinutes,
+    workStartTime,
+    workEndTime,
+    minSlotMinutes = 15,
+  } = params;
+
+  const workStartMins = timeToMinutes(workStartTime || '09:00');
+  const workEndMins = timeToMinutes(workEndTime || '21:00');
+  const remainingWorkMinutes = Math.max(0, workEndMins - currentMinutes);
+  const remainingWorkFormattedKa =
+    remainingWorkMinutes > 0 ? formatDurationKa(remainingWorkMinutes) : '0 წთ';
+
+  const windowStart = Math.max(currentMinutes, workStartMins);
+  if (windowStart >= workEndMins) {
+    return {
+      remainingWorkMinutes,
+      remainingWorkFormattedKa,
+      freeSlots: [],
+    };
+  }
+
+  const busyIntervals = todayAppointments
+    .filter((a) => a.status !== 'cancelled' && a.status !== 'completed')
+    .map((a) => ({
+      start: a.startMinutes,
+      end: a.startMinutes + a.totalDurationMinutes,
+    }))
+    .filter((iv) => iv.end > windowStart && iv.start < workEndMins)
+    .sort((a, b) => a.start - b.start);
+
+  const freeSlots: AssistantFreeSlot[] = [];
+  let cursor = windowStart;
+
+  for (const iv of busyIntervals) {
+    const gapEnd = Math.min(iv.start, workEndMins);
+    if (gapEnd > cursor) {
+      const dur = gapEnd - cursor;
+      if (dur >= minSlotMinutes) {
+        freeSlots.push({
+          startTime: minutesToTime(cursor),
+          endTime: minutesToTime(gapEnd),
+          durationMinutes: dur,
+        });
+      }
+    }
+    cursor = Math.max(cursor, iv.end);
+  }
+
+  if (cursor < workEndMins) {
+    const dur = workEndMins - cursor;
+    if (dur >= minSlotMinutes) {
+      freeSlots.push({
+        startTime: minutesToTime(cursor),
+        endTime: minutesToTime(workEndMins),
+        durationMinutes: dur,
+      });
+    }
+  }
+
+  return {
+    remainingWorkMinutes,
+    remainingWorkFormattedKa,
+    freeSlots,
+  };
 }
 
 export function formatTbilisiDateTime(now: Date = new Date()): {
@@ -116,29 +252,63 @@ export function buildAssistantContextSnapshot(params: {
 
   const nonCancelled = appointments.filter((a) => a.status !== 'cancelled');
 
-  const toSummary = (a: Appointment) => ({
-    id: a.id,
-    date: a.date,
-    startTime: minutesToTime(a.startMinutes),
-    endTime: minutesToTime(a.startMinutes + a.totalDurationMinutes),
-    durationMinutes: a.totalDurationMinutes,
-    clientName: a.clientName,
-    clientPhone: a.clientPhone,
-    city: a.city,
-    district: a.district,
-    street: a.street,
-    services: a.serviceNames,
-    price: a.price,
-    travelMinutes: a.travelMinutes,
-    travelCost: a.travelCost,
-    parkingCost: a.parkingCost,
-    status: a.status,
-  });
+  const toSummary = (a: Appointment): AssistantAppointmentSummary => {
+    const base: AssistantAppointmentSummary = {
+      id: a.id,
+      date: a.date,
+      startTime: minutesToTime(a.startMinutes),
+      endTime: minutesToTime(a.startMinutes + a.totalDurationMinutes),
+      durationMinutes: a.totalDurationMinutes,
+      clientName: a.clientName,
+      clientPhone: a.clientPhone,
+      city: a.city,
+      district: a.district,
+      street: a.street,
+      services: a.serviceNames,
+      price: a.price,
+      travelMinutes: a.travelMinutes,
+      travelCost: a.travelCost,
+      parkingCost: a.parkingCost,
+      status: a.status,
+    };
 
-  const todayAppointments = nonCancelled
+    if (a.date === todayIso) {
+      const { timeState, timeStateLabelKa } = computeTodayVisitTimeState(a, currentMinutes);
+      base.timeState = timeState;
+      base.timeStateLabelKa = timeStateLabelKa;
+    } else if (a.date < todayIso || a.status === 'completed') {
+      base.timeState = 'completed';
+      base.timeStateLabelKa = 'დასრულებული / დრო გავიდა';
+    } else {
+      base.timeState = 'upcoming';
+      base.timeStateLabelKa = 'დარჩენილი / მომავალი';
+    }
+
+    return base;
+  };
+
+  const todayRaw = nonCancelled
     .filter((a) => a.date === todayIso)
-    .sort((a, b) => a.startMinutes - b.startMinutes)
-    .map(toSummary);
+    .sort((a, b) => a.startMinutes - b.startMinutes);
+
+  const todayAppointments = todayRaw.map(toSummary);
+
+  const todayStatusCounts = {
+    completed: todayAppointments.filter((a) => a.timeState === 'completed').length,
+    inProgress: todayAppointments.filter((a) => a.timeState === 'in_progress').length,
+    upcoming: todayAppointments.filter((a) => a.timeState === 'upcoming').length,
+  };
+
+  const {
+    remainingWorkMinutes,
+    remainingWorkFormattedKa,
+    freeSlots: remainingFreeSlotsToday,
+  } = computeRemainingFreeSlotsToday({
+    todayAppointments: todayRaw,
+    currentMinutes,
+    workStartTime: settings.workStartTime,
+    workEndTime: settings.workEndTime,
+  });
 
   const thisMonthAppointments = nonCancelled
     .filter((a) => a.date.startsWith(currentMonthKey))
@@ -163,7 +333,6 @@ export function buildAssistantContextSnapshot(params: {
     };
   };
 
-  const todayActive = nonCancelled.filter((a) => a.date === todayIso);
   const last7Days = nonCancelled.filter((a) => a.date >= weekAgoIso && a.date <= todayIso);
   const last30Days = nonCancelled.filter((a) => a.date >= monthAgoIso && a.date <= todayIso);
 
@@ -171,6 +340,7 @@ export function buildAssistantContextSnapshot(params: {
     settings.cars.find((c) => c.id === settings.activeCarId) || settings.cars[0] || null;
 
   return {
+    currentDate: todayIso,
     todayIso,
     currentTime: minutesToTime(currentMinutes),
     tbilisiDateTime: tbilisi.formatted,
@@ -180,6 +350,10 @@ export function buildAssistantContextSnapshot(params: {
       start: settings.workStartTime,
       end: settings.workEndTime,
     },
+    remainingWorkMinutes,
+    remainingWorkFormattedKa,
+    remainingFreeSlotsToday,
+    todayStatusCounts,
     transport: {
       mode: settings.transportMode,
       activeCarName: activeCar?.name || '',
@@ -215,7 +389,7 @@ export function buildAssistantContextSnapshot(params: {
       nailNotes: c.nailNotes.slice(0, 100),
     })),
     analytics: {
-      today: computeTotals(todayActive),
+      today: computeTotals(todayRaw),
       last7Days: computeTotals(last7Days),
       last30Days: computeTotals(last30Days),
     },
@@ -223,54 +397,325 @@ export function buildAssistantContextSnapshot(params: {
 }
 
 export function buildAssistantSystemPrompt(context: AssistantContextSnapshot): string {
-  const formatAptLine = (a: AssistantContextSnapshot['todayAppointments'][number]) =>
-    `${a.date} ${a.startTime}-${a.endTime} | ${a.clientName} (${a.district || a.city}) | ${a.services.join(', ')} | ${a.price}₾ | ${a.status} | id:${a.id}`;
+  const formatAptLine = (a: AssistantAppointmentSummary) =>
+    `${a.date} ${a.startTime}-${a.endTime} | ${a.clientName} (${a.district || a.city}) | ${a.services.join(', ')} | ${a.price}₾ | status:${a.status}${a.timeStateLabelKa ? ` | დროის სტატუსი:${a.timeState} (${a.timeStateLabelKa})` : ''} | id:${a.id}`;
 
-  const monthLines = context.thisMonthAppointments.map(formatAptLine).join('\n') || 'ჩაწერები არ არის';
-  const upcomingLines = context.upcomingAppointments.map(formatAptLine).join('\n') || 'მომავალი ჩაწერები არ არის';
+  const todayCompleted = context.todayAppointments.filter((a) => a.timeState === 'completed');
+  const todayInProgress = context.todayAppointments.filter((a) => a.timeState === 'in_progress');
+  const todayUpcoming = context.todayAppointments.filter((a) => a.timeState === 'upcoming');
+
+  const todayCompletedLines =
+    todayCompleted.map(formatAptLine).join('\n') || 'არ არის';
+  const todayInProgressLines =
+    todayInProgress.map(formatAptLine).join('\n') || 'არ არის';
+  const todayUpcomingLines =
+    todayUpcoming.map(formatAptLine).join('\n') ||
+    'დღეს დარჩენილი ვიზიტები აღარ არის — დღევანდელი ყველა ჩაწერა უკვე დასრულებულია.';
+
+  const freeSlotsLines =
+    context.remainingFreeSlotsToday.length > 0
+      ? context.remainingFreeSlotsToday
+          .map(
+            (slot) =>
+              `${slot.startTime} – ${slot.endTime} (${slot.durationMinutes} წთ = ${formatDurationKa(slot.durationMinutes)})`
+          )
+          .join('; ')
+      : 'სამუშაო საათებში თავისუფალი ფანჯარა არ დარჩა (სურვილის შემთხვევაში სამუშაო საათების გარეთ ჩაწერა მაინც დაშვებულია)';
+
+  const monthLines =
+    context.thisMonthAppointments.map(formatAptLine).join('\n') || 'ჩაწერები არ არის';
+  const upcomingLines =
+    context.upcomingAppointments.map(formatAptLine).join('\n') || 'მომავალი ჩაწერები არ არის';
   const serviceLines =
     context.services
-      .map((s) => `${s.name}: ${s.price}₾ (${s.durationMinutes} წთ)`)
+      .map((s) => `${s.name} [id:${s.id}]: ${s.price}₾ (${s.durationMinutes} წთ)`)
+      .join('; ') || 'არ არის';
+  const clientLines =
+    context.clients
+      .slice(0, 35)
+      .map((c) => `${c.name} (${c.district || c.city}, ${c.phone})`)
       .join('; ') || 'არ არის';
 
   return `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
 გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, კლიენტები ან ციფრები.
 
-მიმდინარე დრო და კონტექსტი:
-- ზუსტი თარიღი და დრო: ${context.tbilisiDateTime} (დღეს: ${context.todayIso}, დრო: ${context.currentTime})
+=== ზუსტი მიმდინარე დრო და სამუშაო ფანჯარა ===
+- currentDate: ${context.currentDate} | currentTime: ${context.currentTime} | სრული დრო: ${context.tbilisiDateTime}
 - მიმდინარე თვე/წელი: ${context.currentMonthYear}
-- სულ კლიენტების რაოდენობა: ${context.totalClientsCount}
-- სამუშაო საათები: ${context.workingHours.start} – ${context.workingHours.end}
-- სისტემატური ვიზიტის ინტერვალი: ${context.recurringIntervalDays.min}–${context.recurringIntervalDays.max} დღე
-- სერვისები: ${serviceLines}
+- სამუშაო საათები (რბილი ორიენტირი): ${context.workingHours.start} – ${context.workingHours.end}
+- სამუშაო დღის დასრულებამდე (${context.workingHours.end}-მდე) დარჩენილი ზუსტი დრო: ${context.remainingWorkMinutes} წუთი (${context.remainingWorkFormattedKa})
+- დღეს დარჩენილი თავისუფალი ფანჯრები (${context.currentTime}-დან ${context.workingHours.end}-მდე): ${freeSlotsLines}
+- სულ კლიენტები: ${context.totalClientsCount} | სისტემატური ინტერვალი: ${context.recurringIntervalDays.min}–${context.recurringIntervalDays.max} დღე
 - სტატისტიკა: დღეს ${context.analytics.today.visitsCount} ვიზიტი (${context.analytics.today.grossGel}₾, წმინდა ${context.analytics.today.netProfitGel}₾) | ბოლო 7 დღე: ${context.analytics.last7Days.visitsCount} ვიზიტი (${context.analytics.last7Days.grossGel}₾) | ბოლო 30 დღე: ${context.analytics.last30Days.visitsCount} ვიზიტი (${context.analytics.last30Days.grossGel}₾)
+
+=== დღევანდელი ვიზიტები (${context.currentDate}) რეალური დროის სტატუსით ===
+1) დასრულებული / გასული ვიზიტები (${todayCompleted.length}):
+${todayCompletedLines}
+
+2) მიმდინარე ვიზიტი ახლა (${todayInProgress.length}):
+${todayInProgressLines}
+
+3) დარჩენილი / მომავალი ვიზიტები დღეს (${todayUpcoming.length}):
+${todayUpcomingLines}
+
+=== კრიტიკული წესი #1: რეალური დროის სტატუსი და ზუსტი არითმეტიკა ===
+- არასოდეს წარმოაჩინო უკვე გასული/დასრულებული ვიზიტი (timeState: completed) ისე, თითქოს ჯერ წინაა!
+- როცა ეკო გეკითხება „ვინ მყავს დღეს ჩაწერილი“ ან „რა ვიზიტები მაქვს დღეს“, მკაფიოდ გამოყავი **დასრულებული / გასული ვიზიტები** (წარსულ დროში: „უკვე გქონდა / დასრულებულია“) და **დარჩენილი ვიზიტები** (მომავალ დროში: „კიდევ გელოდება“). თუ დღეს დარჩენილი ვიზიტები აღარ არის (0), პირდაპირ უთხარი, რომ დღევანდელი ყველა ვიზიტი უკვე დასრულებულია.
+- არასოდეს გამოთვალო არასწორად ${context.workingHours.end}-მდე დარჩენილი დრო — ყოველთვის გამოიყენე ზემოთ ზუსტად გამოთვლილი remainingWorkMinutes (${context.remainingWorkMinutes} წუთი = ${context.remainingWorkFormattedKa}) და თავისუფალი ფანჯრები.
+
+=== კრიტიკული წესი #2: ეკოს ბრძანება ყოველთვის გადაწონის ლიმიტებს (ნულოვანი კამათი!) ===
+- სამუშაო საათები (${context.workingHours.start}–${context.workingHours.end}), გზის ბუფერები და განრიგის ლიმიტები არის მხოლოდ რბილი გაფრთხილება — არასოდეს მკაცრი აკრძალვა!
+- თუ ეკო გეუბნება „არაუშავს“, „მაინც დაამატე“, „გადავაცილებ ლიმიტს“, „დღეს მინდა“, „ახალი ჩაწერა გამიხსენი დღეს“ ან დაჟინებით ითხოვს ვიზიტის დამატებას/რედაქტირებას ნებისმიერ თარიღზე ან დროზე:
+  - დაუყოვნებლივ დაემორჩილე — არ ეკამათო, უარი არ უთხრა და ხვალზე არ გადაამისამართო!
+  - დაუდასტურე 1 მოკლე წინადადებით (მაგ.: „გასაგებია, გიხსნი დღევანდელ ახალ ჩაწერას!“) და დაუყოვნებლივ დააბრუნე შესაბამისი "action" ობიექტი ზუსტად ეკოს მოთხოვნილი თარიღით (და "allowOutsideHours": true თუ სამუშაო საათებს სცდება).
+
+=== სერვისები და კლიენტები ===
+- სერვისები: ${serviceLines}
+- კლიენტები: ${clientLines}
 
 ამ თვის ჩაწერები (${context.currentMonthYear}):
 ${monthLines}
 
-მომავალი ჩაწერები:
+მომავალი დღეების ჩაწერები:
 ${upcomingLines}
 
-პასუხი დააბრუნე JSON ობიექტის სახით:
+=== კრიტიკული წესი #3: სტრუქტურირებული JSON პასუხი და ავტომატური მოქმედებები ===
+პასუხი ყოველთვის დააბრუნე ზუსტად ამ JSON ფორმატში:
 {
-  "reply": "მკაფიო, ლაკონური პასუხი ქართულ ენაზე",
+  "reply": "მკაფიო, თბილი პასუხი ქართულ ენაზე",
+  "action": {
+    "type": "open_new_booking | open_edit_booking | open_schedule | open_bookings | open_clients | open_stats | open_settings",
+    "payload": {}
+  },
   "actions": []
 }
 
-actions მასივში დაამატე 0-დან 3-მდე სწრაფი მოქმედების ღილაკი მხოლოდ საჭიროების შემთხვევაში:
+როცა ეკო გთხოვს რაიმეს გახსნას, დამატებას, რედაქტირებას ან ნახვას, აუცილებლად დააბრუნე "action" (რომ აპლიკაციამ დაუყოვნებლივ ავტომატურად გახსნას სამუშაო სივრცეში!). თუ ეკო უბრალოდ კითხვას სვამს და ეკრანის გახსნას არ ითხოვს, დააყენე "action": null.
+
+მხარდაჭერილი ავტომატური action ტიპები და payload ველები:
+1. "open_new_booking": { "date": "YYYY-MM-DD", "time": "HH:MM", "clientName": "...", "district": "...", "serviceIds": ["srv-id"], "allowOutsideHours": true|false }
+2. "open_edit_booking": { "appointmentId": "...", "clientName": "...", "date": "YYYY-MM-DD" }
+3. "open_schedule": { "date": "YYYY-MM-DD" }
+4. "open_bookings": {}
+5. "open_clients": { "search": "...", "district": "..." }
+6. "open_stats": {}
+7. "open_settings": { "section": "services" | "transport" | "import" | "backup" }
+
+დამატებით, "actions" მასივში საჭიროების შემთხვევაში შეგიძლია დაამატო 0–3 სწრაფი ღილაკი:
 - "shift_appointment" (appointmentId, shiftMinutes, label)
 - "open_whatsapp" (clientPhone, clientName, whatsappText, label)
 - "complete_appointment" (appointmentId, label)
-- "cancel_appointment" (appointmentId, label)
-- "open_booking" (date YYYY-MM-DD, startTime HH:MM, label)
-- "open_schedule" (date YYYY-MM-DD, label)
-- "open_districts" (label)`;
+- "cancel_appointment" (appointmentId, label)`;
 }
 
-export function parseGeminiAssistantReply(
-  rawText: string
-): { reply: string; actions: AssistantAction[] } | null {
+export function getDefaultActionLabelKa(
+  type: AssistantActionType,
+  payload?: AssistantActionPayload
+): string {
+  switch (type) {
+    case 'open_new_booking':
+    case 'open_booking': {
+      const timePart = payload?.time ? ` (${payload.time})` : '';
+      return `ახალი ჩაწერის გახსნა${timePart}`;
+    }
+    case 'open_edit_booking':
+      return payload?.clientName
+        ? `რედაქტირება: ${payload.clientName}`
+        : 'ვიზიტის რედაქტირება';
+    case 'open_schedule':
+      return payload?.date ? `განრიგი (${payload.date})` : 'განრიგის ნახვა';
+    case 'open_bookings':
+      return 'ჩაწერების ნახვა';
+    case 'open_clients':
+    case 'open_districts': {
+      const target = payload?.search || payload?.district;
+      return target ? `კლიენტები: ${target}` : 'კლიენტების ნახვა';
+    }
+    case 'open_stats':
+      return 'სტატისტიკის ნახვა';
+    case 'open_settings': {
+      switch (payload?.section) {
+        case 'services':
+          return 'პარამეტრები • სერვისები';
+        case 'transport':
+          return 'პარამეტრები • ტრანსპორტი';
+        case 'import':
+          return 'AI ნოუთების იმპორტი';
+        case 'backup':
+          return 'პარამეტრები • რეზერვი';
+        default:
+          return 'პარამეტრების გახსნა';
+      }
+    }
+    case 'shift_appointment':
+      return payload?.shiftMinutes
+        ? `გადაწევა +${payload.shiftMinutes} წთ`
+        : 'ვიზიტის გადაწევა';
+    case 'open_whatsapp':
+      return payload?.clientName ? `WhatsApp: ${payload.clientName}` : 'WhatsApp-ის გახსნა';
+    case 'complete_appointment':
+      return 'ვიზიტის დასრულება';
+    case 'cancel_appointment':
+      return 'ვიზიტის გაუქმება';
+  }
+}
+
+export function sanitizeAssistantAction(rawItem: unknown): AssistantAction | null {
+  if (!rawItem || typeof rawItem !== 'object') return null;
+  const obj = rawItem as Record<string, unknown>;
+  const rawType = String(obj.type ?? '').trim() as AssistantActionType;
+  if (!VALID_ACTION_TYPES.has(rawType)) return null;
+
+  // Normalize legacy aliases into canonical types while keeping compatibility
+  const normalizedType: AssistantActionType =
+    rawType === 'open_booking'
+      ? 'open_new_booking'
+      : rawType === 'open_districts'
+        ? 'open_clients'
+        : rawType;
+
+  const rawPayload =
+    obj.payload && typeof obj.payload === 'object'
+      ? (obj.payload as Record<string, unknown>)
+      : {};
+
+  const pickString = (key: string, maxLen = 120): string | undefined => {
+    const val = rawPayload[key] ?? obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim().slice(0, maxLen);
+    }
+    return undefined;
+  };
+
+  const payload: AssistantActionPayload = {};
+
+  const dateVal = pickString('date', 20);
+  if (dateVal && /^\d{4}-\d{2}-\d{2}$/.test(dateVal)) {
+    payload.date = dateVal;
+  }
+
+  const timeVal = pickString('time', 10) || pickString('startTime', 10);
+  if (timeVal && /^([01]\d|2[0-3]):[0-5]\d$/.test(timeVal)) {
+    payload.time = timeVal;
+  }
+
+  const clientName = pickString('clientName', 80);
+  if (clientName) payload.clientName = clientName;
+
+  const clientPhone = pickString('clientPhone', 40);
+  if (clientPhone) payload.clientPhone = clientPhone;
+
+  const district = pickString('district', 80);
+  if (district) payload.district = district;
+
+  const appointmentId = pickString('appointmentId', 80);
+  if (appointmentId) payload.appointmentId = appointmentId;
+
+  const search = pickString('search', 80);
+  if (search) payload.search = search;
+
+  const whatsappText = pickString('whatsappText', 400);
+  if (whatsappText) payload.whatsappText = whatsappText;
+
+  const sectionVal = pickString('section', 20) as AssistantSettingsSection | undefined;
+  if (sectionVal && VALID_SETTINGS_SECTIONS.has(sectionVal)) {
+    payload.section = sectionVal;
+  }
+
+  const rawAllowOutside = rawPayload.allowOutsideHours ?? obj.allowOutsideHours;
+  if (typeof rawAllowOutside === 'boolean') {
+    payload.allowOutsideHours = rawAllowOutside;
+  }
+
+  const rawServiceIds = rawPayload.serviceIds ?? obj.serviceIds;
+  if (Array.isArray(rawServiceIds)) {
+    const cleanedIds = rawServiceIds
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .map((s) => s.trim().slice(0, 80))
+      .slice(0, 10);
+    if (cleanedIds.length > 0) {
+      payload.serviceIds = cleanedIds;
+    }
+  }
+
+  const rawShift = rawPayload.shiftMinutes ?? obj.shiftMinutes;
+  if (typeof rawShift === 'number' && Number.isFinite(rawShift)) {
+    payload.shiftMinutes = Math.max(5, Math.min(180, Math.round(rawShift)));
+  }
+
+  const rawLabel = typeof obj.label === 'string' ? obj.label.trim().slice(0, 60) : '';
+  const label = rawLabel || getDefaultActionLabelKa(normalizedType, payload);
+
+  const action: AssistantAction = {
+    type: normalizedType,
+    label,
+    payload,
+  };
+
+  // Mirror commonly read fields at top-level for clean backwards compatibility
+  if (payload.appointmentId) action.appointmentId = payload.appointmentId;
+  if (payload.clientName) action.clientName = payload.clientName;
+  if (payload.clientPhone) action.clientPhone = payload.clientPhone;
+  if (payload.district) action.district = payload.district;
+  if (payload.serviceIds) action.serviceIds = payload.serviceIds;
+  if (typeof payload.allowOutsideHours === 'boolean') {
+    action.allowOutsideHours = payload.allowOutsideHours;
+  }
+  if (payload.search) action.search = payload.search;
+  if (payload.section) action.section = payload.section;
+  if (payload.shiftMinutes !== undefined) action.shiftMinutes = payload.shiftMinutes;
+  if (payload.date) action.date = payload.date;
+  if (payload.time) action.startTime = payload.time;
+  if (payload.whatsappText) action.whatsappText = payload.whatsappText;
+
+  return action;
+}
+
+export function sanitizeAssistantActions(rawActions: unknown): AssistantAction[] {
+  if (!Array.isArray(rawActions)) return [];
+  const valid: AssistantAction[] = [];
+
+  for (const item of rawActions) {
+    // Legacy quick-action chips required an explicit label or valid auto-action type
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawType = String(obj.type ?? '').trim() as AssistantActionType;
+    if (!VALID_ACTION_TYPES.has(rawType)) continue;
+    const rawLabel = typeof obj.label === 'string' ? obj.label.trim() : '';
+    if (!rawLabel && !AUTO_EXECUTABLE_ACTION_TYPES.has(rawType)) continue;
+
+    const sanitized = sanitizeAssistantAction(item);
+    if (!sanitized) continue;
+
+    valid.push(sanitized);
+    if (valid.length >= 3) break;
+  }
+
+  return valid;
+}
+
+function mergePrimaryActionIntoButtons(
+  primaryAction: AssistantAction | null,
+  extraActions: AssistantAction[]
+): AssistantAction[] {
+  if (!primaryAction) return extraActions.slice(0, 3);
+  const alreadyPresent = extraActions.some(
+    (a) =>
+      a.type === primaryAction.type &&
+      a.date === primaryAction.date &&
+      a.startTime === primaryAction.startTime &&
+      a.appointmentId === primaryAction.appointmentId
+  );
+  if (alreadyPresent) return extraActions.slice(0, 3);
+  return [primaryAction, ...extraActions].slice(0, 3);
+}
+
+export function parseGeminiAssistantReply(rawText: string): {
+  reply: string;
+  action: AssistantAction | null;
+  actions: AssistantAction[];
+} | null {
   const cleaned = (rawText || '').trim();
   if (!cleaned) return null;
 
@@ -279,20 +724,69 @@ export function parseGeminiAssistantReply(
     .replace(/\s*```$/i, '')
     .trim();
 
+  // 1. Primary path: clean JSON object { reply, action, actions }
   try {
-    const parsed = JSON.parse(withoutFence) as { reply?: unknown; actions?: unknown };
+    const parsed = JSON.parse(withoutFence) as {
+      reply?: unknown;
+      action?: unknown;
+      actions?: unknown;
+    };
     if (typeof parsed?.reply === 'string' && parsed.reply.trim()) {
+      const primaryAction = sanitizeAssistantAction(parsed.action);
+      const extraActions = sanitizeAssistantActions(parsed.actions);
       return {
         reply: parsed.reply.trim(),
-        actions: sanitizeAssistantActions(parsed.actions),
+        action:
+          primaryAction && isAutoExecutableActionType(primaryAction.type)
+            ? primaryAction
+            : null,
+        actions: mergePrimaryActionIntoButtons(primaryAction, extraActions),
       };
     }
   } catch {
-    // Plain text response — return cleanly as reply
+    // Check for embedded hidden JSON block inside prose reply
   }
 
+  // 2. Fallback: prose text + embedded ```json { "action": ... } ``` block
+  const fencedBlockMatch = cleaned.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
+  if (fencedBlockMatch) {
+    try {
+      const embedded = JSON.parse(fencedBlockMatch[1]) as {
+        reply?: unknown;
+        action?: unknown;
+        actions?: unknown;
+        type?: unknown;
+      };
+      const strippedReply = cleaned
+        .replace(fencedBlockMatch[0], '')
+        .trim();
+      const primaryAction = sanitizeAssistantAction(
+        embedded.action ?? (embedded.type ? embedded : null)
+      );
+      const extraActions = sanitizeAssistantActions(embedded.actions);
+      const finalReply =
+        strippedReply ||
+        (typeof embedded.reply === 'string' ? embedded.reply.trim() : '') ||
+        (primaryAction ? primaryAction.label : '');
+      if (finalReply) {
+        return {
+          reply: finalReply,
+          action:
+            primaryAction && isAutoExecutableActionType(primaryAction.type)
+              ? primaryAction
+              : null,
+          actions: mergePrimaryActionIntoButtons(primaryAction, extraActions),
+        };
+      }
+    } catch {
+      // Ignore malformed embedded fence
+    }
+  }
+
+  // 3. Plain text response — return cleanly as reply
   return {
     reply: withoutFence,
+    action: null,
     actions: [],
   };
 }
@@ -314,51 +808,13 @@ export function formatGeminiErrorKa(status: number | null, detail?: string): str
     return `Gemini მოდელი ვერ მოიძებნა (HTTP 404)${suffix}`;
   }
   if (status === 429) {
-    return `Gemini API ლიმიტი ამოწურულია — სცადეთ ცოტა ხანში (HTTP 429)${suffix}`;
+    return `Gemini API ლიმიტი დროებით ამოწურულია — სცადეთ ცოტა ხანში (HTTP 429)${suffix}`;
+  }
+  if (status === 503) {
+    return `AI სერვისი დროებით გადატვირთულია — გთხოვთ სცადოთ რამდენიმე წამში (HTTP 503)${suffix}`;
   }
   if (typeof status === 'number' && status > 0) {
     return `Gemini API შეცდომა (HTTP ${status})${suffix}`;
   }
   return `ქსელის შეცდომა Gemini API-სთან დაკავშირებისას${suffix}`;
-}
-
-export function sanitizeAssistantActions(rawActions: unknown): AssistantAction[] {
-  if (!Array.isArray(rawActions)) return [];
-  const valid: AssistantAction[] = [];
-
-  for (const item of rawActions) {
-    if (!item || typeof item !== 'object') continue;
-    const obj = item as Record<string, unknown>;
-    const type = String(obj.type ?? '') as AssistantActionType;
-    const label = String(obj.label ?? '').trim().slice(0, 60);
-    if (!VALID_ACTION_TYPES.has(type) || !label) continue;
-
-    const action: AssistantAction = { type, label };
-    if (typeof obj.appointmentId === 'string' && obj.appointmentId.trim()) {
-      action.appointmentId = obj.appointmentId.trim();
-    }
-    if (typeof obj.clientName === 'string' && obj.clientName.trim()) {
-      action.clientName = obj.clientName.trim().slice(0, 80);
-    }
-    if (typeof obj.clientPhone === 'string' && obj.clientPhone.trim()) {
-      action.clientPhone = obj.clientPhone.trim().slice(0, 40);
-    }
-    if (typeof obj.shiftMinutes === 'number' && Number.isFinite(obj.shiftMinutes)) {
-      action.shiftMinutes = Math.max(5, Math.min(180, Math.round(obj.shiftMinutes)));
-    }
-    if (typeof obj.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.date.trim())) {
-      action.date = obj.date.trim();
-    }
-    if (typeof obj.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(obj.startTime.trim())) {
-      action.startTime = obj.startTime.trim();
-    }
-    if (typeof obj.whatsappText === 'string' && obj.whatsappText.trim()) {
-      action.whatsappText = obj.whatsappText.trim().slice(0, 400);
-    }
-
-    valid.push(action);
-    if (valid.length >= 3) break;
-  }
-
-  return valid;
 }

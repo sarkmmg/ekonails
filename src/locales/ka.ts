@@ -28,6 +28,7 @@ export const ka = {
 
   nav: {
     schedule: 'განრიგი',
+    clients: 'მომხმარებლები',
     districts: 'კლიენტები',
     bookings: 'ჩაწერები',
     addBooking: 'ახალი ჩაწერა',
@@ -179,8 +180,8 @@ export const ka = {
     clientsCount: (n: number) => `${n} კლიენტი`,
     emptySearch: 'ამ ფილტრით კლიენტი ვერ მოიძებნა',
     saveClient: 'კლიენტის შენახვა',
-    deleteClientTitle: 'კლიენტის წაშლა',
-    deleteClientMsg: (name: string) => `ნამდვილად გსურს კლიენტის (${name}) წაშლა სიიდან?`,
+    deleteClientTitle: 'მომხმარებლის წაშლა',
+    deleteClientMsg: (name: string) => `ნამდვილად გსურთ ამ მომხმარებლის წაშლა? (${name})`,
     recurringSectionTitle: 'სისტემატური ვიზიტის ინტერვალი',
     recurringGlobalLabel: (min: number, max: number) => `საერთო (${min}–${max} დღე)`,
     recurringCustomLabel: 'ინდივიდუალური',

@@ -2,7 +2,7 @@ import type { ParsedReleaseNotes } from './utils/changelogParser';
 
 export type TransportMode = 'car' | 'taxi' | 'transit';
 export type ThemeMode = 'light' | 'dark';
-export type TabId = 'schedule' | 'districts' | 'bookings' | 'analytics';
+export type TabId = 'schedule' | 'clients' | 'districts' | 'bookings' | 'analytics';
 export type SettingsSubPage = 'hub' | 'transport' | 'services' | 'changelog' | 'import';
 export type ClientStatus = 'scheduled' | 'waitlist' | 'active';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
@@ -206,24 +206,60 @@ export interface ConfirmDialogConfig {
 }
 
 export type AssistantActionType =
+  | 'open_new_booking'
+  | 'open_edit_booking'
+  | 'open_schedule'
+  | 'open_bookings'
+  | 'open_clients'
+  | 'open_stats'
+  | 'open_settings'
   | 'shift_appointment'
   | 'open_whatsapp'
   | 'complete_appointment'
   | 'cancel_appointment'
   | 'open_booking'
-  | 'open_schedule'
   | 'open_districts';
+
+export type AssistantSettingsSection = 'services' | 'transport' | 'import' | 'backup';
+
+export interface AssistantActionPayload {
+  date?: string;
+  time?: string;
+  clientName?: string;
+  district?: string;
+  serviceIds?: string[];
+  allowOutsideHours?: boolean;
+  appointmentId?: string;
+  search?: string;
+  section?: AssistantSettingsSection;
+  clientPhone?: string;
+  shiftMinutes?: number;
+  whatsappText?: string;
+}
 
 export interface AssistantAction {
   type: AssistantActionType;
   label: string;
+  payload?: AssistantActionPayload;
   appointmentId?: string;
   clientName?: string;
   clientPhone?: string;
+  district?: string;
+  serviceIds?: string[];
+  allowOutsideHours?: boolean;
+  search?: string;
+  section?: AssistantSettingsSection;
   shiftMinutes?: number;
   date?: string;
   startTime?: string;
   whatsappText?: string;
+}
+
+export interface AiBookingPrefill {
+  clientName?: string;
+  district?: string;
+  serviceIds?: string[];
+  allowOutsideHours?: boolean;
 }
 
 export interface AssistantMessage {
@@ -232,6 +268,14 @@ export interface AssistantMessage {
   text: string;
   actions?: AssistantAction[];
   createdAt: string;
+}
+
+export type AssistantVisitTimeState = 'completed' | 'in_progress' | 'upcoming';
+
+export interface AssistantFreeSlot {
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
 }
 
 export interface AssistantAppointmentSummary {
@@ -251,6 +295,8 @@ export interface AssistantAppointmentSummary {
   travelCost: number;
   parkingCost: number;
   status: AppointmentStatus;
+  timeState?: AssistantVisitTimeState;
+  timeStateLabelKa?: string;
 }
 
 export interface AssistantPeriodTotals {
@@ -261,12 +307,21 @@ export interface AssistantPeriodTotals {
 }
 
 export interface AssistantContextSnapshot {
+  currentDate: string;
   todayIso: string;
   currentTime: string;
   tbilisiDateTime: string;
   currentMonthYear: string;
   totalClientsCount: number;
   workingHours: { start: string; end: string };
+  remainingWorkMinutes: number;
+  remainingWorkFormattedKa: string;
+  remainingFreeSlotsToday: AssistantFreeSlot[];
+  todayStatusCounts: {
+    completed: number;
+    inProgress: number;
+    upcoming: number;
+  };
   transport: {
     mode: TransportMode;
     activeCarName: string;

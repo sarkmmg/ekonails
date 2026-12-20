@@ -64,6 +64,7 @@ interface DistrictsViewProps {
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
   closeModalRef?: React.MutableRefObject<(() => boolean) | null>;
+  externalFilter?: { query: string; nonce: number } | null;
 }
 
 export const DistrictsView: React.FC<DistrictsViewProps> = ({
@@ -75,6 +76,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
   onDeleteClient,
   onBookClient,
   closeModalRef,
+  externalFilter,
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterChip>('all');
@@ -82,6 +84,12 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!externalFilter) return;
+    setSearch(externalFilter.query || '');
+    setFilter('all');
+  }, [externalFilter]);
 
   useEffect(() => {
     if (!closeModalRef) return;

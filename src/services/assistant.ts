@@ -16,6 +16,7 @@ import {
 
 export interface AssistantChatResponse {
   reply: string;
+  action: AssistantAction | null;
   actions: AssistantAction[];
 }
 
@@ -39,7 +40,10 @@ async function callGeminiDirectRest(params: {
   message: string;
   history: AssistantMessage[];
   context: AssistantContextSnapshot;
-}): Promise<{ ok: true; data: AssistantChatResponse } | { ok: false; status: number; detail: string }> {
+}): Promise<
+  | { ok: true; data: AssistantChatResponse }
+  | { ok: false; status: number | null; detail: string }
+> {
   const { apiKey, model, message, history, context } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
@@ -73,9 +77,11 @@ async function callGeminiDirectRest(params: {
       }),
     });
   } catch (err) {
-    throw new Error(
-      formatGeminiErrorKa(null, err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა')
-    );
+    return {
+      ok: false,
+      status: null,
+      detail: err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა',
+    };
   }
 
   const rawBody = (await response.json().catch(() => null)) as GeminiRestResponse | null;

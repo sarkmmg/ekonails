@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Car,
   ChevronDown,
@@ -74,6 +74,7 @@ interface SettingsHubViewProps {
   onUploadLocalBackupFile: (file: File) => void;
   onCheckUpdate: () => void;
   onResetSampleData: () => void;
+  externalFocusSection?: { section: 'services' | 'backup'; nonce: number } | null;
 }
 
 type CollapsiblePanelKey = 'recurring' | 'workingHours' | 'gps' | 'backup' | 'integrations';
@@ -131,8 +132,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onUploadLocalBackupFile,
   onCheckUpdate,
   onResetSampleData,
+  externalFocusSection,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const backupSectionRef = useRef<HTMLElement>(null);
   const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
   const effectiveVersion = getCurrentAppVersion();
 
@@ -147,6 +150,19 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
   // Desktop right-column Services panel is strictly on-demand (closed by default)
   const [desktopServicesOpen, setDesktopServicesOpen] = useState(false);
+
+  useEffect(() => {
+    if (!externalFocusSection) return;
+    if (externalFocusSection.section === 'services') {
+      setDesktopServicesOpen(true);
+    } else if (externalFocusSection.section === 'backup') {
+      setDesktopServicesOpen(false);
+      setExpandedPanels((prev) => ({ ...prev, backup: true }));
+      window.setTimeout(() => {
+        backupSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  }, [externalFocusSection]);
 
   // Read-only by default protection for Recurring Interval & Working Hours
   const [editingRecurring, setEditingRecurring] = useState(false);
@@ -717,7 +733,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
         <div className={desktopServicesOpen ? 'space-y-3 md:hidden' : 'space-y-3 md:space-y-4'}>
         {/* Panel 4: Cloud / Google Drive & Offline JSON Backup (Collapsible on Mobile < 768px, Expanded on md+) */}
-        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <section
+          ref={backupSectionRef}
+          className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+        >
           {renderMobileAccordionHeader(
             'backup',
             <HardDrive className="w-5 h-5" />,

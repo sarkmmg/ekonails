@@ -15,6 +15,11 @@ import {
   MapPin,
   Loader2,
   AlertCircle,
+  Pencil,
+  ClipboardList,
+  Users,
+  BarChart3,
+  Settings,
 } from 'lucide-react';
 import { AssistantAction, AssistantMessage } from '../types';
 import { ka } from '../locales/ka';
@@ -26,6 +31,7 @@ import {
 interface AiAssistantDrawerProps {
   open: boolean;
   hideLauncher?: boolean;
+  hasActiveWorkspaceModal?: boolean;
   onOpenChange: (open: boolean) => void;
   messages: AssistantMessage[];
   isLoading: boolean;
@@ -37,6 +43,23 @@ interface AiAssistantDrawerProps {
 
 function getActionIcon(type: AssistantAction['type']) {
   switch (type) {
+    case 'open_new_booking':
+    case 'open_booking':
+      return <CalendarPlus className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_edit_booking':
+      return <Pencil className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_schedule':
+      return <Calendar className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_bookings':
+      return <ClipboardList className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_clients':
+      return <Users className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_districts':
+      return <MapPin className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_stats':
+      return <BarChart3 className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_settings':
+      return <Settings className="w-3.5 h-3.5 shrink-0" />;
     case 'shift_appointment':
       return <Clock className="w-3.5 h-3.5 shrink-0" />;
     case 'open_whatsapp':
@@ -45,18 +68,13 @@ function getActionIcon(type: AssistantAction['type']) {
       return <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />;
     case 'cancel_appointment':
       return <XCircle className="w-3.5 h-3.5 shrink-0" />;
-    case 'open_booking':
-      return <CalendarPlus className="w-3.5 h-3.5 shrink-0" />;
-    case 'open_schedule':
-      return <Calendar className="w-3.5 h-3.5 shrink-0" />;
-    case 'open_districts':
-      return <MapPin className="w-3.5 h-3.5 shrink-0" />;
   }
 }
 
 export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   open,
   hideLauncher = false,
+  hasActiveWorkspaceModal = false,
   onOpenChange,
   messages,
   isLoading,
@@ -91,13 +109,13 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !hasActiveWorkspaceModal) {
         onOpenChange(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onOpenChange]);
+  }, [open, hasActiveWorkspaceModal, onOpenChange]);
 
   useEffect(() => {
     return () => {
@@ -162,18 +180,20 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
         </button>
       )}
 
-      {/* Assistant Chat: Mobile Bottom Sheet (< 768px) & Docked Right Slide-Over Drawer (md: >= 768px) */}
+      {/* Assistant Chat: Mobile Bottom Sheet (< 768px) & Non-Blocking Docked Right Panel (md: >= 768px) */}
       {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center md:items-stretch justify-end bg-black/50 md:bg-black/20 backdrop-blur-[2px] md:backdrop-blur-none p-0 sm:p-4 md:p-0"
-          onClick={() => onOpenChange(false)}
-        >
+        <>
+          {/* Mobile backdrop only (< 768px) — on md+ desktop the main workspace stays fully interactive beside the AI panel */}
           <div
+            aria-hidden="true"
+            onClick={() => onOpenChange(false)}
+            className="md:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]"
+          />
+          <aside
             role="dialog"
-            aria-modal="true"
+            aria-modal="false"
             aria-label={ka.assistant.title}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-[420px] md:w-[380px] lg:w-[400px] h-[86dvh] sm:h-[640px] md:h-full max-h-[90dvh] md:max-h-none rounded-t-3xl sm:rounded-3xl md:rounded-none bg-surface-card border border-outline md:border-y-0 md:border-r-0 md:border-l shadow-2xl flex flex-col overflow-hidden"
+            className="fixed bottom-0 inset-x-0 md:inset-x-auto md:top-0 md:right-0 md:bottom-0 z-50 md:z-40 w-full md:w-[360px] lg:w-[390px] h-[86dvh] md:h-full max-h-[90dvh] md:max-h-none rounded-t-3xl md:rounded-none bg-surface-card border-t md:border-t-0 md:border-l border-outline shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Header */}
             <div className="shrink-0 px-4 py-3.5 border-b border-outline bg-surface-variant/70 flex items-center justify-between gap-2">
@@ -354,8 +374,8 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                 <Send className="w-4 h-4" />
               </button>
             </form>
-          </div>
-        </div>
+          </aside>
+        </>
       )}
     </>
   );

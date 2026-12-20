@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import { App as CapApp } from '@capacitor/app';
 import { ArrowLeft } from 'lucide-react';
 import {
+  AiBookingPrefill,
   Appointment,
   AssistantAction,
   AssistantMessage,
@@ -116,6 +117,7 @@ import {
 } from './utils/phoneMatch';
 import { DesktopSidebar, MobileBottomNav, TopBar } from './components/HeaderAndNav';
 import { ScheduleView } from './components/ScheduleView';
+import { ClientsDirectoryView } from './components/ClientsDirectoryView';
 import { ClientScheduleSlot, DistrictsView } from './components/DistrictsView';
 import { BookingsListView } from './components/BookingsListView';
 import { BookingResolutionPayload, BookingSheetModal } from './components/BookingSheetModal';
@@ -224,6 +226,7 @@ function EkoNailsWorkspace() {
   appointmentsRef.current = appointments;
   const serviceSaveTimersRef = useRef<Map<string, number>>(new Map());
   const closeDistrictsModalRef = useRef<(() => boolean) | null>(null);
+  const closeClientsInspectorRef = useRef<(() => boolean) | null>(null);
 
   // Cloud Auth & Network status
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -237,7 +240,16 @@ function EkoNailsWorkspace() {
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
   const [prefillClient, setPrefillClient] = useState<Client | null>(null);
+  const [aiBookingPrefill, setAiBookingPrefill] = useState<AiBookingPrefill | null>(null);
   const [gapStartMinutes, setGapStartMinutes] = useState<number | null>(null);
+  const [clientsExternalFilter, setClientsExternalFilter] = useState<{
+    query: string;
+    nonce: number;
+  } | null>(null);
+  const [settingsExternalFocus, setSettingsExternalFocus] = useState<{
+    section: 'services' | 'backup';
+    nonce: number;
+  } | null>(null);
 
   // Duplicate phone warning modal state
   const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicateState | null>(null);
@@ -444,6 +456,9 @@ function EkoNailsWorkspace() {
           setEditingAppointment(null);
           setPrefillClient(null);
           setGapStartMinutes(null);
+          return;
+        }
+        if (closeClientsInspectorRef.current?.()) {
           return;
         }
         if (closeDistrictsModalRef.current?.()) {
@@ -1655,6 +1670,243 @@ function EkoNailsWorkspace() {
     [handleDeleteAppointment]
   );
 
+  const handleExecuteAssistantAction = useCallback(
+    (action: AssistantAction) => {
+      const isDesktop =
+        typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches;
+      const closeAssistantOnMobile = () => {
+        if (!isDesktop) {
+          setIsAssistantOpen(false);
+        }
+      };
+
+      const p = action.payload || {};
+      const resolvedDate = p.date || action.date;
+      const resolvedTime = p.time || action.startTime;
+      const resolvedClientName = p.clientName || action.clientName;
+      const resolvedDistrict = p.district || action.district;
+      const resolvedServiceIds = p.serviceIds || action.serviceIds;
+      const resolvedAllowOutside =
+        typeof p.allowOutsideHours === 'boolean'
+          ? p.allowOutsideHours
+          : Boolean(action.allowOutsideHours);
+      const resolvedAppointmentId = p.appointmentId || action.appointmentId;
+      const resolvedSearch = p.search || action.search;
+      const resolvedSection = p.section || action.section;
+
+      switch (action.type) {
+        case 'open_new_booking':
+        case 'open_booking': {
+          setIsSettingsOpen(false);
+          setActiveTab('schedule');
+          if (resolvedDate) setSelectedDate(resolvedDate);
+
+          // Match existing client by name (exact first, then substring)
+          let matchedClient: Client | null = null;
+          if (resolvedClientName) {
+            const needle = resolvedClientName.trim().toLowerCase();
+            matchedClient =
+              clientsRef.current.find((c) => c.name.trim().toLowerCase() === needle) ||
+              clientsRef.current.find((c) => c.name.trim().toLowerCase().includes(needle)) ||
+              null;
+          }
+
+          // Resolve serviceIds by ID or case-insensitive service name
+          let matchedServiceIds: string[] | undefined;
+          if (resolvedServiceIds && resolvedServiceIds.length > 0) {
+            const currentServices = servicesRef.current;
+            const ids = resolvedServiceIds
+              .map((raw) => {
+                const exact = currentServices.find((s) => s.id === raw);
+                if (exact) return exact.id;
+                const lower = raw.toLowerCase();
+                const byName = currentServices.find(
+                  (s) =>
+                    s.name.toLowerCase().includes(lower) || lower.includes(s.name.toLowerCase())
+                );
+                return byName?.id || null;
+              })
+              .filter((id): id is string => Boolean(id));
+            if (ids.length > 0) matchedServiceIds = Array.from(new Set(ids));
+          }
+
+          setEditingAppointment(null);
+          setPrefillClient(matchedClient);
+          setAiBookingPrefill({
+            clientName: resolvedClientName,
+            district: resolvedDistrict,
+            serviceIds: matchedServiceIds,
+            allowOutsideHours: resolvedAllowOutside,
+          });
+          setGapStartMinutes(resolvedTime ? timeToMinutes(resolvedTime) : null);
+          setIsBookingOpen(true);
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'open_edit_booking': {
+          const allActive = appointmentsRef.current.filter((a) => a.status !== 'cancelled');
+          let target = resolvedAppointmentId
+            ? allActive.find((a) => a.id === resolvedAppointmentId)
+            : undefined;
+
+          if (!target && resolvedClientName) {
+            const needle = resolvedClientName.trim().toLowerCase();
+            const byName = allActive.filter((a) =>
+              a.clientName.trim().toLowerCase().includes(needle)
+            );
+            if (resolvedDate) {
+              target = byName.find((a) => a.date === resolvedDate) || byName[0];
+            } else {
+              const today = getLocalIsoDate(0);
+              target =
+                byName.find((a) => a.date === today && a.status === 'scheduled') ||
+                byName.find((a) => a.date >= today && a.status === 'scheduled') ||
+                byName[0];
+            }
+          } else if (!target && resolvedDate) {
+            target = allActive.find((a) => a.date === resolvedDate);
+          }
+
+          if (target) {
+            setIsSettingsOpen(false);
+            setActiveTab('schedule');
+            setSelectedDate(target.date);
+            setEditingAppointment(target);
+            setPrefillClient(null);
+            setAiBookingPrefill(null);
+            setGapStartMinutes(null);
+            setIsBookingOpen(true);
+            closeAssistantOnMobile();
+          } else {
+            showToast('მითითებული ვიზიტი ვერ მოიძებნა', 'error');
+          }
+          break;
+        }
+        case 'open_schedule': {
+          setIsBookingOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('schedule');
+          if (resolvedDate) setSelectedDate(resolvedDate);
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'open_bookings': {
+          setIsBookingOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('bookings');
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'open_clients': {
+          setIsBookingOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('clients');
+          const filterQuery = resolvedSearch || resolvedDistrict || '';
+          if (filterQuery) {
+            setClientsExternalFilter({ query: filterQuery, nonce: Date.now() });
+          }
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'open_districts': {
+          setIsBookingOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('districts');
+          const filterQuery = resolvedSearch || resolvedDistrict || '';
+          if (filterQuery) {
+            setClientsExternalFilter({ query: filterQuery, nonce: Date.now() });
+          }
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'open_stats': {
+          setIsBookingOpen(false);
+          setIsSettingsOpen(false);
+          setActiveTab('analytics');
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'open_settings': {
+          setIsBookingOpen(false);
+          setIsSettingsOpen(true);
+          if (resolvedSection === 'transport') {
+            setSettingsSubPage('transport');
+          } else if (resolvedSection === 'import') {
+            setSettingsSubPage('import');
+          } else if (resolvedSection === 'services') {
+            if (isDesktop) {
+              setSettingsSubPage('hub');
+              setSettingsExternalFocus({ section: 'services', nonce: Date.now() });
+            } else {
+              setSettingsSubPage('services');
+            }
+          } else if (resolvedSection === 'backup') {
+            setSettingsSubPage('hub');
+            setSettingsExternalFocus({ section: 'backup', nonce: Date.now() });
+          } else {
+            setSettingsSubPage('hub');
+          }
+          closeAssistantOnMobile();
+          break;
+        }
+        case 'shift_appointment': {
+          const aptId =
+            resolvedAppointmentId ||
+            appointmentsRef.current.find(
+              (a) =>
+                a.status === 'scheduled' &&
+                a.date === getLocalIsoDate(0) &&
+                (!resolvedClientName || a.clientName.includes(resolvedClientName))
+            )?.id;
+          if (aptId) {
+            handleShiftAppointmentMinutes(aptId, p.shiftMinutes || action.shiftMinutes || 15);
+          }
+          break;
+        }
+        case 'open_whatsapp': {
+          let phone = p.clientPhone || action.clientPhone || '';
+          if (!phone && resolvedClientName) {
+            const matchedCli = clientsRef.current.find((c) =>
+              c.name.toLowerCase().includes(resolvedClientName.toLowerCase())
+            );
+            phone = matchedCli?.phone || '';
+          }
+          if (!phone && resolvedAppointmentId) {
+            const matchedApt = appointmentsRef.current.find(
+              (a) => a.id === resolvedAppointmentId
+            );
+            phone = matchedApt?.clientPhone || '';
+          }
+          openWhatsappLink(phone, p.whatsappText || action.whatsappText || 'გამარჯობა!');
+          break;
+        }
+        case 'complete_appointment': {
+          const target = appointmentsRef.current.find(
+            (a) => a.id === resolvedAppointmentId && a.status === 'scheduled'
+          );
+          if (target) {
+            handleCompleteAppointment(target);
+          }
+          break;
+        }
+        case 'cancel_appointment': {
+          if (resolvedAppointmentId) {
+            closeAssistantOnMobile();
+            handleCancelAppointmentById(resolvedAppointmentId);
+          }
+          break;
+        }
+      }
+    },
+    [
+      handleCancelAppointmentById,
+      handleCompleteAppointment,
+      handleShiftAppointmentMinutes,
+      openWhatsappLink,
+      showToast,
+    ]
+  );
+
   const handleSendAssistantMessage = useCallback(
     async (rawText: string) => {
       const text = rawText.trim();
@@ -1681,6 +1933,7 @@ function EkoNailsWorkspace() {
           settings: settingsRef.current,
           todayIso: getLocalIsoDate(0, now),
           currentMinutes: now.getHours() * 60 + now.getMinutes(),
+          now,
         });
 
         const res = await sendAssistantMessage({
@@ -1698,6 +1951,11 @@ function EkoNailsWorkspace() {
           createdAt: new Date().toISOString(),
         };
         setAssistantMessages((prev) => [...prev, assistantMsg]);
+
+        // Auto-execute requested workspace action immediately beside AI panel (or on mobile after minimizing sheet)
+        if (res.action) {
+          handleExecuteAssistantAction(res.action);
+        }
       } catch (err) {
         setAssistantError(
           err instanceof Error ? err.message : 'AI ასისტენტთან დაკავშირება ვერ მოხერხდა.'
@@ -1706,91 +1964,7 @@ function EkoNailsWorkspace() {
         setAssistantLoading(false);
       }
     },
-    [assistantMessages]
-  );
-
-  const handleExecuteAssistantAction = useCallback(
-    (action: AssistantAction) => {
-      switch (action.type) {
-        case 'shift_appointment': {
-          const aptId =
-            action.appointmentId ||
-            appointmentsRef.current.find(
-              (a) =>
-                a.status === 'scheduled' &&
-                a.date === getLocalIsoDate(0) &&
-                (!action.clientName || a.clientName.includes(action.clientName))
-            )?.id;
-          if (aptId) {
-            handleShiftAppointmentMinutes(aptId, action.shiftMinutes || 15);
-          }
-          break;
-        }
-        case 'open_whatsapp': {
-          let phone = action.clientPhone || '';
-          if (!phone && action.clientName) {
-            const matchedCli = clientsRef.current.find((c) =>
-              c.name.toLowerCase().includes(action.clientName!.toLowerCase())
-            );
-            phone = matchedCli?.phone || '';
-          }
-          if (!phone && action.appointmentId) {
-            const matchedApt = appointmentsRef.current.find(
-              (a) => a.id === action.appointmentId
-            );
-            phone = matchedApt?.clientPhone || '';
-          }
-          openWhatsappLink(phone, action.whatsappText || 'გამარჯობა!');
-          break;
-        }
-        case 'complete_appointment': {
-          const target = appointmentsRef.current.find(
-            (a) => a.id === action.appointmentId && a.status === 'scheduled'
-          );
-          if (target) {
-            handleCompleteAppointment(target);
-          }
-          break;
-        }
-        case 'cancel_appointment': {
-          if (action.appointmentId) {
-            setIsAssistantOpen(false);
-            handleCancelAppointmentById(action.appointmentId);
-          }
-          break;
-        }
-        case 'open_booking': {
-          setIsAssistantOpen(false);
-          setIsSettingsOpen(false);
-          setActiveTab('schedule');
-          if (action.date) setSelectedDate(action.date);
-          setEditingAppointment(null);
-          setPrefillClient(null);
-          setGapStartMinutes(action.startTime ? timeToMinutes(action.startTime) : null);
-          setIsBookingOpen(true);
-          break;
-        }
-        case 'open_schedule': {
-          setIsAssistantOpen(false);
-          setIsSettingsOpen(false);
-          setActiveTab('schedule');
-          if (action.date) setSelectedDate(action.date);
-          break;
-        }
-        case 'open_districts': {
-          setIsAssistantOpen(false);
-          setIsSettingsOpen(false);
-          setActiveTab('districts');
-          break;
-        }
-      }
-    },
-    [
-      handleCancelAppointmentById,
-      handleCompleteAppointment,
-      handleShiftAppointmentMinutes,
-      openWhatsappLink,
-    ]
+    [assistantMessages, handleExecuteAssistantAction]
   );
 
   const buildAiAppointment = useCallback(
@@ -2384,6 +2558,7 @@ function EkoNailsWorkspace() {
     setSettingsSubPage('hub');
     setIsAssistantOpen(false);
     setIsBookingOpen(false);
+    closeClientsInspectorRef.current?.();
     closeDistrictsModalRef.current?.();
     setActiveTab('schedule');
     if (typeof window !== 'undefined') {
@@ -2461,6 +2636,7 @@ function EkoNailsWorkspace() {
           onOpenNewBooking={() => {
             setEditingAppointment(null);
             setPrefillClient(null);
+            setAiBookingPrefill(null);
             setGapStartMinutes(null);
             setIsBookingOpen(true);
           }}
@@ -2475,7 +2651,11 @@ function EkoNailsWorkspace() {
           counts={sidebarCounts}
         />
 
-        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10">
+        <main
+          className={`flex-1 min-w-0 px-4 py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10 transition-[padding] duration-200 ${
+            isAssistantOpen ? 'md:pr-[380px] lg:pr-[410px]' : ''
+          }`}
+        >
           <div className="md:max-w-[1440px] md:mx-auto">
           {isSettingsOpen && (
             <div className="hidden md:flex items-center gap-3 mb-5">
@@ -2553,6 +2733,7 @@ function EkoNailsWorkspace() {
                 onUploadLocalBackupFile={(file) => void handleUploadLocalBackupFile(file)}
                 onCheckUpdate={handleCheckUpdate}
                 onResetSampleData={handleResetSampleData}
+                externalFocusSection={settingsExternalFocus}
               />
             ) : settingsSubPage === 'transport' ? (
               <TransportSettingsView
@@ -2592,6 +2773,7 @@ function EkoNailsWorkspace() {
               onEditAppointment={(apt) => {
                 setEditingAppointment(apt);
                 setPrefillClient(null);
+                setAiBookingPrefill(null);
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
@@ -2601,15 +2783,36 @@ function EkoNailsWorkspace() {
                 setSelectedDate(date);
                 setEditingAppointment(null);
                 setPrefillClient(null);
+                setAiBookingPrefill(null);
                 setGapStartMinutes(startMins);
                 setIsBookingOpen(true);
               }}
               onOpenNewBooking={() => {
                 setEditingAppointment(null);
                 setPrefillClient(null);
+                setAiBookingPrefill(null);
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
+            />
+          ) : activeTab === 'clients' ? (
+            <ClientsDirectoryView
+              clients={clients}
+              appointments={appointments}
+              settings={settings}
+              ownerId={firebaseUser?.uid || settings.ownerId}
+              onSaveClient={handleSaveClient}
+              onDeleteClient={handleDeleteClient}
+              onBookClient={(client) => {
+                setEditingAppointment(null);
+                setPrefillClient(client);
+                setAiBookingPrefill(null);
+                setGapStartMinutes(null);
+                setIsBookingOpen(true);
+              }}
+              onOpenWhatsapp={openWhatsappLink}
+              closeInspectorRef={closeClientsInspectorRef}
+              externalFilter={clientsExternalFilter}
             />
           ) : activeTab === 'districts' ? (
             <DistrictsView
@@ -2622,10 +2825,12 @@ function EkoNailsWorkspace() {
               onBookClient={(client) => {
                 setEditingAppointment(null);
                 setPrefillClient(client);
+                setAiBookingPrefill(null);
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
               closeModalRef={closeDistrictsModalRef}
+              externalFilter={clientsExternalFilter}
             />
           ) : activeTab === 'bookings' ? (
             <BookingsListView
@@ -2634,6 +2839,7 @@ function EkoNailsWorkspace() {
               onEditAppointment={(apt) => {
                 setEditingAppointment(apt);
                 setPrefillClient(null);
+                setAiBookingPrefill(null);
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
@@ -2656,6 +2862,7 @@ function EkoNailsWorkspace() {
           setIsSettingsOpen(false);
           setEditingAppointment(null);
           setPrefillClient(null);
+          setAiBookingPrefill(null);
           setGapStartMinutes(null);
           setIsBookingOpen(true);
         }}
@@ -2668,6 +2875,8 @@ function EkoNailsWorkspace() {
         initialStartMinutes={gapStartMinutes}
         editingAppointment={editingAppointment}
         prefillClient={prefillClient}
+        aiPrefill={aiBookingPrefill}
+        dockedBesideAssistant={isAssistantOpen}
         clients={clients}
         services={services}
         appointments={appointments}
@@ -2676,6 +2885,7 @@ function EkoNailsWorkspace() {
           setIsBookingOpen(false);
           setEditingAppointment(null);
           setPrefillClient(null);
+          setAiBookingPrefill(null);
           setGapStartMinutes(null);
         }}
         onConfirmSave={handleConfirmBookingSave}
@@ -2714,6 +2924,7 @@ function EkoNailsWorkspace() {
       <AiAssistantDrawer
         open={isAssistantOpen}
         hideLauncher={isSettingsOpen}
+        hasActiveWorkspaceModal={isBookingOpen}
         onOpenChange={setIsAssistantOpen}
         messages={assistantMessages}
         isLoading={assistantLoading}

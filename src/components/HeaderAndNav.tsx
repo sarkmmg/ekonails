@@ -158,7 +158,7 @@ const MOBILE_NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'schedule', label: ka.nav.schedule, icon: CalendarDays },
-  { id: 'districts', label: ka.nav.districts, icon: Users },
+  { id: 'clients', label: ka.nav.districts, icon: Users },
   { id: 'bookings', label: ka.nav.bookings, icon: ClipboardList },
   { id: 'analytics', label: ka.nav.analytics, icon: BarChart3 },
 ];
@@ -204,6 +204,13 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       icon: ClipboardList,
       active: !isSettingsOpen && activeTab === 'bookings',
       onClick: () => onSelectTab('bookings'),
+    },
+    {
+      key: 'clients',
+      label: ka.nav.clients,
+      icon: Users,
+      active: !isSettingsOpen && activeTab === 'clients',
+      onClick: () => onSelectTab('clients'),
     },
     {
       key: 'districts',

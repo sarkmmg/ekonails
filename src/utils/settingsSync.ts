@@ -99,6 +99,10 @@ export function normalizeUserSettings(
     : defaults.backupFrequency;
 
   const lastBackupAt = sanitizeIsoTimestamp(raw.lastBackupAt);
+  const customGeminiApiKey =
+    typeof raw.customGeminiApiKey === 'string' && raw.customGeminiApiKey.trim()
+      ? raw.customGeminiApiKey.trim().slice(0, 200)
+      : undefined;
 
   return {
     ownerId: sanitizeCarId(ownerId || raw.ownerId, 'local-user'),
@@ -122,6 +126,7 @@ export function normalizeUserSettings(
     backupFrequency,
     lastBackupAt,
     gpsTrackingEnabled: Boolean(raw.gpsTrackingEnabled),
+    ...(customGeminiApiKey ? { customGeminiApiKey } : {}),
   };
 }
 

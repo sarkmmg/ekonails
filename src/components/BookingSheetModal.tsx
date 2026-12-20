@@ -14,6 +14,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import {
+  AiBookingPrefill,
   Appointment,
   CascadeShiftItem,
   Client,
@@ -63,6 +64,8 @@ interface BookingSheetModalProps {
   initialStartMinutes?: number | null;
   editingAppointment: Appointment | null;
   prefillClient: Client | null;
+  aiPrefill?: AiBookingPrefill | null;
+  dockedBesideAssistant?: boolean;
   clients: Client[];
   services: ServiceItem[];
   appointments: Appointment[];
@@ -77,6 +80,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   initialStartMinutes,
   editingAppointment,
   prefillClient,
+  aiPrefill = null,
+  dockedBesideAssistant = false,
   clients,
   services,
   appointments,
@@ -106,6 +111,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const [paidParking, setPaidParking] = useState(settings.transportMode === 'car');
   const [notes, setNotes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [allowOutsideHoursOverride, setAllowOutsideHoursOverride] = useState(false);
   const [pendingOffHoursPayload, setPendingOffHoursPayload] =
     useState<BookingResolutionPayload | null>(null);
 
@@ -130,6 +136,12 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     setPendingOffHoursPayload(null);
     setClientAvatar64('');
     setClientAvatar128('');
+    setAllowOutsideHoursOverride(Boolean(aiPrefill?.allowOutsideHours));
+
+    const aiServiceIds =
+      aiPrefill?.serviceIds && aiPrefill.serviceIds.length > 0
+        ? aiPrefill.serviceIds.filter((id) => services.some((s) => s.id === id))
+        : [];
 
     if (editingAppointment) {
       setClientMode(editingAppointment.clientId ? 'existing' : 'new');
@@ -156,15 +168,36 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setClientName(prefillClient.name);
       setClientPhone(prefillClient.phone);
       setCity(prefillClient.city);
-      setDistrict(prefillClient.district);
+      setDistrict(aiPrefill?.district || prefillClient.district);
       setStreet(prefillClient.street);
       setApartment(prefillClient.apartment);
       setAccessNotes(prefillClient.accessNotes);
       setDate(initialDate);
       setTimeStr(minutesToTime(initialStartMinutes ?? 720));
       const regIds = resolveRegularServiceIds(prefillClient);
-      setSelectedServiceIds(regIds || (services[0] ? [services[0].id] : []));
-      setAutoFilledServices(Boolean(regIds));
+      setSelectedServiceIds(
+        aiServiceIds.length > 0 ? aiServiceIds : regIds || (services[0] ? [services[0].id] : [])
+      );
+      setAutoFilledServices(aiServiceIds.length === 0 && Boolean(regIds));
+      setUseBuffer(false);
+      setPaidParking(settings.transportMode === 'car');
+      setNotes('');
+    } else if (aiPrefill && (aiPrefill.clientName || aiPrefill.district)) {
+      setClientMode('new');
+      setSelectedClientId('');
+      setClientName(aiPrefill.clientName || '');
+      setClientPhone('');
+      setCity('თბილისი');
+      setDistrict(aiPrefill.district || 'საბურთალო');
+      setStreet('');
+      setApartment('');
+      setAccessNotes('');
+      setDate(initialDate);
+      setTimeStr(minutesToTime(initialStartMinutes ?? 710));
+      setSelectedServiceIds(
+        aiServiceIds.length > 0 ? aiServiceIds : services[0] ? [services[0].id] : []
+      );
+      setAutoFilledServices(false);
       setUseBuffer(false);
       setPaidParking(settings.transportMode === 'car');
       setNotes('');
@@ -182,13 +215,25 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setDate(initialDate);
       setTimeStr(minutesToTime(initialStartMinutes ?? 710));
       const regIds = resolveRegularServiceIds(firstClient);
-      setSelectedServiceIds(regIds || (services[0] ? [services[0].id] : []));
-      setAutoFilledServices(Boolean(regIds));
+      setSelectedServiceIds(
+        aiServiceIds.length > 0 ? aiServiceIds : regIds || (services[0] ? [services[0].id] : [])
+      );
+      setAutoFilledServices(aiServiceIds.length === 0 && Boolean(regIds));
       setUseBuffer(false);
       setPaidParking(settings.transportMode === 'car');
       setNotes('');
     }
-  }, [isOpen, editingAppointment, prefillClient, initialDate, initialStartMinutes, clients, services, settings.transportMode]);
+  }, [
+    isOpen,
+    editingAppointment,
+    prefillClient,
+    aiPrefill,
+    initialDate,
+    initialStartMinutes,
+    clients,
+    services,
+    settings.transportMode,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -546,7 +591,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
   const submitOrWarnOffHours = (payload: BookingResolutionPayload | null) => {
     if (!payload) return;
-    if (workingHoursCheck.isOutside) {
+    if (workingHoursCheck.isOutside && !allowOutsideHoursOverride) {
       setPendingOffHoursPayload(payload);
       return;
     }
@@ -613,12 +658,22 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+      className={
+        dockedBesideAssistant
+          ? 'fixed inset-0 md:left-[224px] md:right-[360px] lg:right-[390px] z-50 md:z-30 bg-black/55 md:bg-black/25 backdrop-blur-xs md:backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4'
+          : 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4'
+      }
       role="dialog"
       aria-modal="true"
       aria-labelledby="booking-sheet-title"
     >
-      <div className="w-full max-w-xl md:max-w-3xl lg:max-w-5xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl md:rounded-2xl bg-surface-card border border-outline shadow-2xl">
+      <div
+        className={`w-full max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl md:rounded-2xl bg-surface-card border border-outline shadow-2xl ${
+          dockedBesideAssistant
+            ? 'max-w-xl md:max-w-full lg:max-w-4xl'
+            : 'max-w-xl md:max-w-3xl lg:max-w-5xl'
+        }`}
+      >
         {/* Sticky Sheet Header */}
         <div className="sticky top-0 z-20 bg-surface-card/95 backdrop-blur-md border-b border-outline px-5 md:px-6 py-4 flex items-center justify-between">
           <div>
@@ -649,9 +704,24 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
             </div>
           )}
 
-          <div className="space-y-5 md:space-y-0 md:grid md:grid-cols-12 md:gap-4 lg:gap-5 md:items-start">
-            {/* LEFT COLUMN (md:col-span-7): Client, Address, Date/Time, Parking/Buffer, Services, Notes */}
-            <div className="md:col-span-7 min-w-0 space-y-5">
+          {allowOutsideHoursOverride && workingHoursCheck.isOutside && (
+            <div className="p-3 rounded-xl bg-tight-container border border-tight/30 text-on-tight-container text-xs font-medium flex items-center gap-2">
+              <Clock className="w-4 h-4 shrink-0" />
+              <span>
+                სამუშაო საათების ({settings.workStartTime}–{settings.workEndTime}) გარეთ შენახვა დაშვებულია ეკოს მოთხოვნით.
+              </span>
+            </div>
+          )}
+
+          <div
+            className={
+              dockedBesideAssistant
+                ? 'space-y-5 xl:space-y-0 xl:grid xl:grid-cols-12 xl:gap-5 xl:items-start'
+                : 'space-y-5 md:space-y-0 md:grid md:grid-cols-12 md:gap-4 lg:gap-5 md:items-start'
+            }
+          >
+            {/* LEFT COLUMN: Client, Address, Date/Time, Parking/Buffer, Services, Notes */}
+            <div className={`${dockedBesideAssistant ? 'xl:col-span-7' : 'md:col-span-7'} min-w-0 space-y-5`}>
               {/* Client Selector / New Client Tabs */}
               <div className="space-y-3">
                 {!editingAppointment && (
@@ -1072,8 +1142,12 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
               </div>
             </div>
 
-            {/* RIGHT COLUMN (md:col-span-5): Summary Strip + Live Bidirectional Checker + Save CTA */}
-            <div className="md:col-span-5 md:sticky md:top-20 min-w-0 space-y-4">
+            {/* RIGHT COLUMN: Summary Strip + Live Bidirectional Checker + Save CTA */}
+            <div
+              className={`${
+                dockedBesideAssistant ? 'xl:col-span-5 xl:sticky xl:top-20' : 'md:col-span-5 md:sticky md:top-20'
+              } min-w-0 space-y-4`}
+            >
               {/* Desktop Top Summary Strip (ხანგრძლივობა | პარკინგი | ჯამი) */}
               <div className="hidden md:grid grid-cols-3 gap-2 rounded-2xl bg-surface-variant/85 border border-outline p-3.5">
                 <div className="min-w-0">
