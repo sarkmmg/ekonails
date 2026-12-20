@@ -79,6 +79,13 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Generate EkoNails Android App Icon
+        run: |
+          if [ -f "assets/icon.png" ]; then
+            cp assets/icon.png assets/icon-only.png
+            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#1A0D17' --iconBackgroundColorDark '#1A0D17' --splashBackgroundColor '#1A0D17' --splashBackgroundColorDark '#1A0D17'
+          fi
+
       - name: Ensure Android GPS, Notification & Mic permissions
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -97,6 +104,16 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-ekonails-${{ runner.os }}-${{ hashFiles('package.json') }}
+          restore-keys: |
+            gradle-ekonails-${{ runner.os }}-
 
       - name: Decode Android release keystore
         env:
