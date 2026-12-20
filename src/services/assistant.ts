@@ -8,9 +8,7 @@ import {
   formatGeminiErrorKa,
   parseGeminiAssistantReply,
   resolveGeminiClientApiKey,
-  sanitizeAssistantActions,
 } from '../utils/assistantContext';
-import { isNativePlatformSafe } from '../utils/platform';
 
 export interface AssistantChatResponse {
   reply: string;
@@ -110,6 +108,9 @@ async function callGeminiDirectRest(params: {
   return { ok: true, data: parsed };
 }
 
+/**
+ * Calls Google Gemini REST API directly from the frontend (works identically on Static Web & Android APK).
+ */
 export async function sendAssistantMessage(params: {
   message: string;
   history: AssistantMessage[];
@@ -123,93 +124,35 @@ export async function sendAssistantMessage(params: {
     import.meta.env.VITE_GEMINI_API_KEY as string | undefined
   );
 
-  // Path 1: Direct Gemini REST API call (works in both Capacitor Android WebView & Render Web)
-  if (clientApiKey) {
-    const primaryRes = await callGeminiDirectRest({
+  if (!clientApiKey) {
+    throw new Error(formatGeminiErrorKa(0));
+  }
+
+  const primaryRes = await callGeminiDirectRest({
+    apiKey: clientApiKey,
+    model: PRIMARY_GEMINI_MODEL,
+    message,
+    history,
+    context,
+  });
+
+  if (primaryRes.ok) {
+    return primaryRes.data;
+  }
+
+  if (primaryRes.status === 404) {
+    const fallbackRes = await callGeminiDirectRest({
       apiKey: clientApiKey,
-      model: PRIMARY_GEMINI_MODEL,
+      model: FALLBACK_GEMINI_MODEL,
       message,
       history,
       context,
     });
-
-    if (primaryRes.ok) {
-      return primaryRes.data;
+    if (fallbackRes.ok) {
+      return fallbackRes.data;
     }
-
-    if (primaryRes.status === 404) {
-      const fallbackRes = await callGeminiDirectRest({
-        apiKey: clientApiKey,
-        model: FALLBACK_GEMINI_MODEL,
-        message,
-        history,
-        context,
-      });
-      if (fallbackRes.ok) {
-        return fallbackRes.data;
-      }
-      throw new Error(formatGeminiErrorKa(fallbackRes.status, fallbackRes.detail));
-    }
-
-    throw new Error(formatGeminiErrorKa(primaryRes.status, primaryRes.detail));
+    throw new Error(formatGeminiErrorKa(fallbackRes.status, fallbackRes.detail));
   }
 
-  // On Native Android without VITE_GEMINI_API_KEY / custom key, report missing key explicitly
-  if (isNativePlatformSafe()) {
-    throw new Error(formatGeminiErrorKa(0));
-  }
-
-  // Path 2: Server-side proxy fallback (AI Studio preview / full-stack Node server with GEMINI_API_KEY)
-  let response: Response;
-  try {
-    response = await fetch('/api/assistant/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message,
-        history: history.slice(-8).map((m) => ({
-          role: m.role,
-          text: m.text,
-        })),
-        context,
-      }),
-    });
-  } catch (err) {
-    throw new Error(
-      formatGeminiErrorKa(null, err instanceof Error ? err.message : 'სერვერთან კავშირი ვერ დამყარდა')
-    );
-  }
-
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error(
-      formatGeminiErrorKa(
-        response.ok ? 0 : response.status,
-        response.ok ? undefined : 'სერვერმა JSON პასუხი არ დააბრუნა'
-      )
-    );
-  }
-
-  const data = (await response.json().catch(() => ({}))) as {
-    reply?: string;
-    actions?: unknown;
-    error?: string;
-    status?: number;
-  };
-
-  if (!response.ok) {
-    if (response.status === 503 && data.error?.includes('GEMINI_API_KEY')) {
-      throw new Error(formatGeminiErrorKa(0));
-    }
-    throw new Error(formatGeminiErrorKa(data.status || response.status, data.error));
-  }
-
-  if (typeof data.reply !== 'string' || !data.reply.trim()) {
-    throw new Error(formatGeminiErrorKa(502, 'ასისტენტმა ცარიელი პასუხი დააბრუნა'));
-  }
-
-  return {
-    reply: data.reply.trim(),
-    actions: sanitizeAssistantActions(data.actions),
-  };
+  throw new Error(formatGeminiErrorKa(primaryRes.status, primaryRes.detail));
 }

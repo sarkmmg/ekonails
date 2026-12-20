@@ -74,24 +74,24 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
         : ka.bookingsList.emptyAll;
 
   return (
-    <div className="space-y-4 lg:space-y-5 max-w-3xl mx-auto lg:max-w-none">
+    <div className="space-y-4 md:space-y-5 max-w-3xl mx-auto md:max-w-none">
       {/* Header + Search + Filter Controls */}
-      <div className="space-y-3 lg:space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="space-y-3 md:space-y-4">
+        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-3">
           <div className="flex items-baseline gap-2.5 min-w-0">
-            <h1 className="text-lg sm:text-xl lg:text-2xl font-bold tracking-tight text-on-surface truncate">
+            <h1 className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-on-surface truncate">
               {ka.bookingsList.pageTitle}
             </h1>
-            <span className="text-xs lg:text-sm font-semibold text-on-surface-variant tabular-nums shrink-0">
+            <span className="text-xs md:text-sm font-semibold text-on-surface-variant tabular-nums shrink-0">
               · {ka.bookingsList.countBadge(totalVisible)}
             </span>
           </div>
 
           {/* Desktop toolbar: Filter segmented bar + Search side-by-side */}
-          <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 lg:gap-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-2.5 md:gap-3">
             {/* Compact filter segmented tabs */}
             <div
-              className="flex items-center gap-1.5 lg:p-1 lg:rounded-xl lg:bg-surface-variant lg:border lg:border-outline/70 overflow-x-auto pb-0.5 lg:pb-1"
+              className="flex items-center gap-1.5 md:p-1 md:rounded-xl md:bg-surface-variant md:border md:border-outline/70 overflow-x-auto pb-0.5 md:pb-1"
               role="tablist"
               aria-label="ჩაწერების ფილტრი"
             >
@@ -104,17 +104,17 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setFilter(opt.id)}
-                    className={`h-9 lg:h-8 px-3.5 lg:px-3 rounded-full lg:rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border lg:border-0 transition-colors shrink-0 cursor-pointer whitespace-nowrap ${
+                    className={`h-9 md:h-8 px-3.5 md:px-3 rounded-full md:rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border md:border-0 transition-colors shrink-0 cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-primary-deep text-on-primary-deep border-primary-deep lg:bg-surface-card lg:text-on-surface lg:shadow-xs'
-                        : 'bg-surface-card lg:bg-transparent text-on-surface-variant border-outline hover:bg-surface-variant/70 lg:hover:text-on-surface'
+                        ? 'bg-primary-deep text-on-primary-deep border-primary-deep md:bg-surface-card md:text-on-surface md:shadow-xs'
+                        : 'bg-surface-card md:bg-transparent text-on-surface-variant border-outline hover:bg-surface-variant/70 md:hover:text-on-surface'
                     }`}
                   >
                     <span>{opt.label}</span>
                     <span
                       className={`text-[11px] tabular-nums leading-none ${
                         active
-                          ? 'text-on-primary-deep/85 lg:text-primary-deep'
+                          ? 'text-on-primary-deep/85 md:text-primary-deep'
                           : 'text-on-surface-variant/75'
                       }`}
                     >
@@ -126,7 +126,7 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
             </div>
 
             {/* Search bar */}
-            <div className="relative lg:w-72 xl:w-80">
+            <div className="relative md:w-56 lg:w-72 xl:w-80">
               <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -134,7 +134,7 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={ka.bookingsList.searchPlaceholder}
                 aria-label={ka.bookingsList.searchPlaceholder}
-                className="w-full h-11 lg:h-10 pl-10 pr-9 rounded-2xl lg:rounded-xl bg-surface-card border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/65 focus:outline-none focus:ring-2 focus:ring-primary/40"
+                className="w-full h-11 md:h-10 pl-10 pr-9 rounded-2xl md:rounded-xl bg-surface-card border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/65 focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
               {searchQuery && (
                 <button
@@ -153,7 +153,7 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
 
       {/* Empty State */}
       {groups.length === 0 ? (
-        <div className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-10 text-center space-y-2">
+        <div className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-10 text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-surface-variant text-on-surface-variant flex items-center justify-center mx-auto">
             <CalendarDays className="w-6 h-6" />
           </div>
@@ -161,8 +161,8 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
         </div>
       ) : (
         <>
-          {/* DESKTOP (lg+): Clean, Full-Width Structured Data Table grouped by Month/Year */}
-          <div className="hidden lg:block space-y-5">
+          {/* DESKTOP (md+): Clean, Full-Width Structured Data Table grouped by Month/Year */}
+          <div className="hidden md:block space-y-5">
             {groups.map((group) => (
               <section
                 key={`desk-${group.monthKey}`}
@@ -333,8 +333,8 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
             ))}
           </div>
 
-          {/* MOBILE (< 1024px): Original Month / Year Card List — Completely Intact */}
-          <div className="lg:hidden space-y-5">
+          {/* MOBILE (< 768px): Original Month / Year Card List — Completely Intact */}
+          <div className="md:hidden space-y-5">
             {groups.map((group) => (
               <section key={group.monthKey} className="space-y-2.5">
                 {/* Month/Year Header with Count Badge */}

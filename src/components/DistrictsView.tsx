@@ -354,11 +354,11 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 lg:space-y-5">
-      {/* DESKTOP (lg+): Stitch უბნები და რეგიონები — 2-Column District Cards Grid */}
-      <div className="hidden lg:block space-y-4">
+    <div className="space-y-4 md:space-y-5">
+      {/* DESKTOP (md+): Stitch უბნები და რეგიონები — 2-Column District Cards Grid */}
+      <div className="hidden md:block space-y-4">
         {/* Top Header: უბნები და რეგიონები left | rounded search + + კლიენტის დამატება right */}
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
               უბნები და რეგიონები
@@ -368,8 +368,8 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="relative w-72">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative w-56 lg:w-72">
               <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
@@ -427,11 +427,11 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
             {ka.districts.emptySearch}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-4 items-start">
+          <div className="grid grid-cols-2 gap-3.5 lg:gap-4 items-start">
             {grouped.map((group) => (
               <section
                 key={`desk-group-${group.key}`}
-                className="rounded-2xl bg-surface-card border border-outline overflow-hidden"
+                className="rounded-2xl bg-surface-card border border-outline overflow-hidden min-w-0"
               >
                 {/* District Card Header */}
                 <div className="px-4 py-3 border-b border-outline/80 bg-[#FAF7F4]/60 dark:bg-[#211B18]/70 flex items-center justify-between gap-2">
@@ -579,8 +579,8 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
         )}
       </div>
 
-      {/* MOBILE / TABLET (< 1024px): Original Layout Completely Intact */}
-      <div className="lg:hidden space-y-4">
+      {/* MOBILE (< 768px): Original Layout Completely Intact */}
+      <div className="md:hidden space-y-4">
         {/* Clients Header + View Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">

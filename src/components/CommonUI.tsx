@@ -112,7 +112,7 @@ export const ToastBanner: React.FC<{
         : 'bg-fits-container text-on-fits-container border-fits/30';
 
   return (
-    <div className="fixed bottom-[calc(5.25rem+var(--app-safe-bottom))] lg:bottom-6 right-3 left-3 lg:left-auto lg:right-4 lg:w-96 z-50 pointer-events-none flex justify-center lg:justify-end">
+    <div className="fixed bottom-[calc(5.25rem+var(--app-safe-bottom))] md:bottom-6 right-3 left-3 md:left-auto md:right-4 md:w-96 z-50 pointer-events-none flex justify-center md:justify-end">
       <div
         role="status"
         className={`pointer-events-auto w-full max-w-full flex items-start gap-2.5 px-3.5 py-3 rounded-2xl border shadow-lg text-xs sm:text-sm font-semibold ${toneClasses}`}

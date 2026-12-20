@@ -148,9 +148,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   }, [selectedDate]);
 
   return (
-    <div className="space-y-4 lg:space-y-5">
-      {/* DESKTOP Stitch Header Bar (lg+ ONLY) */}
-      <div className="hidden lg:flex items-center justify-between gap-4">
+    <div className="space-y-4 md:space-y-5">
+      {/* DESKTOP Stitch Header Bar (md+ ONLY) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
             დღის განრიგი
@@ -161,7 +161,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
 
         {/* Right: segmented date pills (დღეს {n} | ხვალ {n} | ზეგ {n}) + date picker */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div
             className="inline-flex items-center p-1 rounded-xl bg-surface-card border border-outline gap-1"
             role="tablist"
@@ -209,9 +209,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       </div>
 
-      {/* MOBILE Date Pills Strip (< lg ONLY — completely unchanged) */}
+      {/* MOBILE Date Pills Strip (< md ONLY — completely unchanged) */}
       <div
-        className="flex lg:hidden items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+        className="flex md:hidden items-center gap-2 overflow-x-auto no-scrollbar pb-1"
         role="tablist"
         aria-label="თარიღის არჩევა"
       >
@@ -256,62 +256,62 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         })}
       </div>
 
-      {/* 4-Column Compact KPI Row (2x2 Mobile, 4-Column Stitch Row on Desktop with top-right muted icons) */}
+      {/* 4-Column Compact KPI Row (2x2 Mobile, 4-Column Stitch Row on md+ with top-right muted icons) */}
       <section
         aria-label="დღის მაჩვენებლები"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3.5"
+        className="grid grid-cols-2 md:grid-cols-4 gap-2.5 md:gap-3 lg:gap-3.5"
       >
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiVisits}</span>
-            <CalendarDays className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-xs font-medium text-on-surface-variant truncate">{ka.schedule.kpiVisits}</span>
+            <CalendarDays className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
           </div>
-          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
             {summary.visits}
           </div>
         </div>
 
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-on-surface-variant">
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-xs font-medium text-on-surface-variant truncate">
               {ka.schedule.kpiRevenue}
             </span>
-            <Banknote className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+            <Banknote className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
           </div>
-          <div className="text-2xl font-bold text-primary-deep tabular-nums mt-1.5 leading-none">
+          <div className="text-xl lg:text-2xl font-bold text-primary-deep tabular-nums mt-1.5 leading-none truncate">
             {summary.revenue} {ka.units.gel}
           </div>
         </div>
 
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiTravel}</span>
-            <Fuel className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-xs font-medium text-on-surface-variant truncate">{ka.schedule.kpiTravel}</span>
+            <Fuel className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
           </div>
-          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none truncate">
             {summary.travelCost.toFixed(1)} {ka.units.gel}
           </div>
         </div>
 
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-on-surface-variant">
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-xs font-medium text-on-surface-variant truncate">
               {ka.schedule.kpiParking}
             </span>
-            <ParkingCircle className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+            <ParkingCircle className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
           </div>
-          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none truncate">
             {summary.parkingCost} {ka.units.gel}
           </div>
         </div>
       </section>
 
-      {/* Main Split Grid on Desktop: Left col-span-8 Horizontal Visit Cards + Right col-span-4 Sticky Summary */}
-      <div className="lg:grid lg:grid-cols-12 lg:gap-5 lg:mt-5 lg:items-start">
+      {/* Main Split Grid on Desktop (md+): Left col-span-8 Horizontal Visit Cards + Right col-span-4 Sticky Summary */}
+      <div className="md:grid md:grid-cols-12 md:gap-4 lg:gap-5 md:mt-5 md:items-start">
         {/* Left: Visit Cards */}
-        <div className="lg:col-span-8">
+        <div className="md:col-span-8 min-w-0">
           {enriched.length === 0 ? (
-            <div className="rounded-2xl bg-surface-card border border-outline p-8 lg:p-12 text-center space-y-3">
+            <div className="rounded-2xl bg-surface-card border border-outline p-8 md:p-12 text-center space-y-3">
               <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
                 <Clock className="w-6 h-6" />
               </div>
@@ -383,7 +383,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               გზა · {legCost.toFixed(1)} {ka.units.gel}
                             </span>
                             {gapMinutes >= 35 && (
-                              <span className="hidden lg:inline text-on-surface-variant tabular-nums">
+                              <span className="hidden md:inline text-on-surface-variant tabular-nums">
                                 · თავისუფალი ფანჯარა {minutesToTime(gapStartMinutes)} –{' '}
                                 {minutesToTime(gapEndMinutes)}
                               </span>
@@ -407,16 +407,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         </div>
                       )}
 
-                      {/* Visit Card: Clean Horizontal Stitch Layout on Desktop, Original Card on Mobile */}
+                      {/* Visit Card: Clean Horizontal Stitch Layout on md+, Original Card on Mobile */}
                       <article
-                        className={`rounded-2xl bg-surface-card border p-4 lg:px-5 lg:py-4 space-y-3 transition-colors ${
+                        className={`rounded-2xl bg-surface-card border p-4 md:px-4 lg:px-5 md:py-4 space-y-3 transition-colors ${
                           apt.status === 'completed'
                             ? 'border-fits/40 opacity-90'
                             : 'border-outline hover:border-primary/40'
                         }`}
                       >
-                        {/* DESKTOP Top Row (lg+ ONLY): terracotta time + district left | P: X ₾, bold price, Edit/Complete/Delete right */}
-                        <div className="hidden lg:flex items-center justify-between gap-3">
+                        {/* DESKTOP Top Row (md+ ONLY): terracotta time + district left | P: X ₾, bold price, Edit/Complete/Delete right */}
+                        <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="text-[14px] font-bold text-[#9E5242] dark:text-[#F2B5A7] tabular-nums shrink-0">
                               {startLabel} – {endLabel}
@@ -484,8 +484,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
                         </div>
 
-                        {/* MOBILE Top Row (< lg ONLY — unchanged) */}
-                        <div className="flex lg:hidden items-start justify-between gap-2">
+                        {/* MOBILE Top Row (< md ONLY — unchanged) */}
+                        <div className="flex md:hidden items-start justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <span className="px-2.5 py-1 rounded-xl bg-primary-container text-on-primary-container text-sm font-bold tabular-nums">
                               {startLabel} – {endLabel}
@@ -548,17 +548,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           <div className="flex items-center gap-2.5">
                             <ClientAvatar client={matchedClient} name={apt.clientName} size="sm" />
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-                              <h3 className="text-[15px] lg:text-[16px] font-bold text-on-surface leading-snug">
+                              <h3 className="text-[15px] md:text-[16px] font-bold text-on-surface leading-snug">
                                 {apt.clientName}
                               </h3>
-                              <span className="lg:hidden text-xs font-medium text-on-surface-variant">
+                              <span className="md:hidden text-xs font-medium text-on-surface-variant">
                                 {districtText}
                               </span>
                             </div>
                           </div>
 
-                          {/* Desktop 1-line address + intercom note */}
-                          <div className="hidden lg:flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-on-surface-variant">
+                          {/* Desktop 1-line address + intercom note (NO embedded map on md+) */}
+                          <div className="hidden md:flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-on-surface-variant">
                             <span className="inline-flex items-center gap-1.5 min-w-0">
                               <MapPin className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
                               <span className="truncate">{streetAddress || fullAddress}</span>
@@ -571,8 +571,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             )}
                           </div>
 
-                          {/* Mobile Address + Intercom + Mini-Map (< lg ONLY) */}
-                          <div className="lg:hidden space-y-1.5">
+                          {/* Mobile Address + Intercom + Mini-Map (< md ONLY) */}
+                          <div className="md:hidden space-y-1.5">
                             <div className="flex items-start gap-1.5 text-sm text-on-surface-variant">
                               <MapPin className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                               <span className="min-w-0 break-words">{fullAddress}</span>
@@ -612,8 +612,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
                         </div>
 
-                        {/* DESKTOP Bottom Row (lg+ ONLY): soft service chips left | ზარი, WhatsApp, რუკა pills right */}
-                        <div className="hidden lg:flex items-center justify-between gap-3 pt-2 border-t border-outline/60">
+                        {/* DESKTOP Bottom Row (md+ ONLY): soft service chips left | ზარი, WhatsApp, რუკა pills right */}
+                        <div className="hidden md:flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-outline/60">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             {apt.serviceNames.map((srv, sIdx) => (
                               <span
@@ -629,7 +629,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             <a
                               href={buildTelUrl(apt.clientPhone)}
                               aria-label={`ზარი: ${apt.clientName}`}
-                              className="h-8 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                              className="h-8 px-2.5 lg:px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
                               <Phone className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
                               <span>ზარი</span>
@@ -638,7 +638,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               type="button"
                               onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
                               aria-label={`${ka.schedule.whatsapp}: ${apt.clientName}`}
-                              className="h-8 px-3 rounded-xl bg-fits-container text-on-fits-container hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer"
+                              className="h-8 px-2.5 lg:px-3 rounded-xl bg-fits-container text-on-fits-container hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer whitespace-nowrap"
                             >
                               <MessageCircle className="w-3.5 h-3.5" />
                               <span>{ka.schedule.whatsapp}</span>
@@ -648,7 +648,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               aria-label={`${ka.schedule.navigate}: ${apt.clientName}`}
-                              className="h-8 px-3 rounded-xl bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity"
+                              className="h-8 px-2.5 lg:px-3 rounded-xl bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap"
                             >
                               <Navigation className="w-3.5 h-3.5" />
                               <span>{ka.schedule.navigate}</span>
@@ -656,8 +656,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
                         </div>
 
-                        {/* MOBILE Services + Parking + Communication Bar (< lg ONLY) */}
-                        <div className="lg:hidden space-y-3">
+                        {/* MOBILE Services + Parking + Communication Bar (< md ONLY) */}
+                        <div className="md:hidden space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-on-surface-variant font-medium">
                               {apt.serviceNames.map((srv, sIdx) => (
@@ -773,10 +773,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           )}
         </div>
 
-        {/* Right Sticky Column (lg+ ONLY): მარშრუტის შეჯამება + თავისუფალი ფანჯარა */}
+        {/* Right Sticky Column (md+ ONLY): მარშრუტის შეჯამება + თავისუფალი ფანჯარა */}
         <aside
           aria-label="მარშრუტის შეჯამება"
-          className="hidden lg:block lg:col-span-4 lg:sticky lg:top-6 space-y-4"
+          className="hidden md:block md:col-span-4 md:sticky md:top-6 space-y-4 min-w-0"
         >
           {/* Card 1: მარშრუტის შეჯამება */}
           <section className="rounded-2xl bg-surface-card border border-outline p-5 space-y-4">

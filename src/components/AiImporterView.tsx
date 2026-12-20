@@ -3,14 +3,20 @@ import { Sparkles, ClipboardPaste, Trash2, Check, Calendar, Building2, Loader2 }
 import { ParsedNoteItem, ServiceItem } from '../types';
 import { ka } from '../locales/ka';
 import { getLocalIsoDate } from '../data/sampleData';
+import { parseNotesDirectWithGemini } from '../services/aiImporter';
 import { NumericInput } from './CommonUI';
 
 interface AiImporterViewProps {
   services: ServiceItem[];
+  customGeminiApiKey?: string;
   onImportItems: (items: ParsedNoteItem[]) => void;
 }
 
-export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImportItems }) => {
+export const AiImporterView: React.FC<AiImporterViewProps> = ({
+  services,
+  customGeminiApiKey,
+  onImportItems,
+}) => {
   const [rawText, setRawText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,49 +33,23 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
     setError(null);
 
     try {
-      const res = await fetch('/api/parse-notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: trimmed,
-          todayIso: getLocalIsoDate(0),
-          serviceCatalog: services.map((s) => s.name),
-        }),
+      const mapped = await parseNotesDirectWithGemini({
+        text: trimmed,
+        todayIso: getLocalIsoDate(0),
+        serviceCatalog: services.map((s) => s.name),
+        customGeminiApiKey,
       });
 
-      const data = (await res.json()) as {
-        items?: Array<Partial<ParsedNoteItem>>;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        setError(`${ka.importer.apiErrorPrefix} ${data.error || res.statusText}`);
-        return;
+      if (mapped.length === 0) {
+        setError('ტექსტში ვიზიტები ან კლიენტები ვერ მოიძებნა — სცადეთ უფრო დეტალური ჩანაწერი.');
       }
-
-      const mapped: ParsedNoteItem[] = (data.items || []).map((it, idx) => ({
-        id: `parsed-${Date.now()}-${idx}`,
-        clientName: it.clientName || 'უცნობი კლიენტი',
-        phone: it.phone || '',
-        city: it.city || 'თბილისი',
-        district: it.district || '',
-        street: it.street || '',
-        apartment: it.apartment || '',
-        accessNotes: it.accessNotes || '',
-        nailNotes: it.nailNotes || '',
-        date: it.date || '',
-        time: it.time || '',
-        services: Array.isArray(it.services) && it.services.length ? it.services : [services[0]?.name || 'გელ-ლაქი + მოხსნა'],
-        price: typeof it.price === 'number' && it.price > 0 ? it.price : null,
-        destination: it.destination === 'schedule' && it.date && it.time ? 'schedule' : 'districts',
-        selected: true,
-      }));
-
       setItems(mapped);
     } catch (err) {
-      setError(
-        `${ka.importer.apiErrorPrefix} ${err instanceof Error ? err.message : 'ქსელის შეცდომა'}`
-      );
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : `${ka.importer.apiErrorPrefix} ქსელის შეცდომა`;
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -90,9 +70,9 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
   };
 
   return (
-    <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
+    <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 md:gap-4 lg:gap-5 md:items-start">
       {/* Left Column: Raw Notes Input + Sample & Parse Actions */}
-      <div className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+      <div className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)] min-w-0">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
             <Sparkles className="w-5 h-5" />
@@ -106,23 +86,23 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
             <label
               htmlFor="ai-notes-input"
               className="text-xs font-semibold text-on-surface-variant"
             >
               {ka.importer.inputLabel}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <button
                 type="button"
                 onClick={() => {
                   setRawText(ka.importer.sampleText);
                   setError(null);
                 }}
-                className="text-xs font-semibold text-[#9E5242] dark:text-[#F2B5A7] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                className="text-xs font-semibold text-[#9E5242] dark:text-[#F2B5A7] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                <ClipboardPaste className="w-3.5 h-3.5" />
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
                 <span>საცდელი ნოუთი</span>
               </button>
               {rawText && (
@@ -132,9 +112,9 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
                     setRawText('');
                     setError(null);
                   }}
-                  className="text-xs font-semibold text-on-surface-variant hover:text-conflict inline-flex items-center gap-1 cursor-pointer"
+                  className="text-xs font-semibold text-on-surface-variant hover:text-conflict inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
                   <span>{ka.importer.clearText}</span>
                 </button>
               )}
@@ -154,7 +134,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
         {error && (
           <div
             role="alert"
-            className="p-3 rounded-xl bg-conflict-container text-on-conflict-container text-xs font-semibold"
+            className="p-3 rounded-xl bg-conflict-container text-on-conflict-container text-xs font-semibold break-words"
           >
             {error}
           </div>
@@ -167,7 +147,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
               setRawText(ka.importer.sampleText);
               setError(null);
             }}
-            className="hidden lg:inline-flex h-11 px-4 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            className="hidden md:inline-flex h-11 px-4 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
             <ClipboardPaste className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
             <span>საცდელი ნოუთი</span>
@@ -177,7 +157,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
             type="button"
             disabled={loading}
             onClick={handleParse}
-            className="flex-1 h-12 lg:h-11 rounded-2xl lg:rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60 transition-colors cursor-pointer"
+            className="flex-1 h-12 md:h-11 rounded-2xl md:rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60 transition-colors cursor-pointer"
           >
             {loading ? (
               <>
@@ -195,9 +175,9 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
       </div>
 
       {/* Right Column: Parsed Editable Visit Preview Cards */}
-      <section className="space-y-3">
+      <section className="space-y-3 min-w-0">
         {items.length === 0 ? (
-          <div className="hidden lg:flex flex-col items-center justify-center text-center rounded-2xl bg-surface-card border border-dashed border-outline p-10 min-h-[320px] space-y-2.5">
+          <div className="hidden md:flex flex-col items-center justify-center text-center rounded-2xl bg-surface-card border border-dashed border-outline p-10 min-h-[320px] space-y-2.5">
             <div className="w-11 h-11 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
               <Sparkles className="w-5 h-5" />
             </div>
@@ -217,7 +197,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
                 type="button"
                 disabled={selectedCount === 0}
                 onClick={handleSaveSelected}
-                className="lg:hidden h-9 px-4 rounded-xl bg-fits text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                className="md:hidden h-9 px-4 rounded-xl bg-fits text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Check className="w-4 h-4" />
                 <span>{ka.importer.saveSelectedBtn(selectedCount)}</span>
@@ -351,7 +331,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({ services, onImpo
               type="button"
               disabled={selectedCount === 0}
               onClick={handleSaveSelected}
-              className="hidden lg:flex w-full h-11 rounded-xl bg-fits hover:opacity-95 text-white text-sm font-bold items-center justify-center gap-2 disabled:opacity-50 transition-opacity cursor-pointer"
+              className="hidden md:flex w-full h-11 rounded-xl bg-fits hover:opacity-95 text-white text-sm font-bold items-center justify-center gap-2 disabled:opacity-50 transition-opacity cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>ყველას შენახვა განრიგში ({selectedCount})</span>

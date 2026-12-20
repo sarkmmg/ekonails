@@ -47,6 +47,10 @@ import {
   MAX_AVATAR_64_LENGTH,
   sanitizeAvatarDataUrl,
 } from '../utils/avatarUtils';
+import {
+  EkoNailsBackupPayload,
+  validateBackupPayload,
+} from '../utils/backupUtils';
 
 const envFirebaseVars = {
   VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
@@ -180,6 +184,11 @@ export function getCalendarAccessToken(): string | null {
   return cachedGoogleAccessToken;
 }
 
+export function getCurrentFirebaseUser(): User | null {
+  ensureFirebaseInit();
+  return auth?.currentUser || null;
+}
+
 export function subscribeAuth(callback: (user: User | null) => void): Unsubscribe {
   ensureFirebaseInit();
   if (!auth) {
@@ -251,7 +260,7 @@ async function signInWithGoogleNative(
     requestedScopes.push('https://www.googleapis.com/auth/calendar.events');
   }
   if (requestDriveScope) {
-    requestedScopes.push('https://www.googleapis.com/auth/drive.file');
+    requestedScopes.push('https://www.googleapis.com/auth/drive.appdata');
   }
 
   let loginResponse;
@@ -326,7 +335,7 @@ export async function signInWithGoogle(
     provider.addScope('https://www.googleapis.com/auth/calendar.events');
   }
   if (requestDriveScope) {
-    provider.addScope('https://www.googleapis.com/auth/drive.file');
+    provider.addScope('https://www.googleapis.com/auth/drive.appdata');
   }
 
   try {
@@ -697,4 +706,78 @@ export function subscribeUserCollections(
     unsubClients();
     unsubApts();
   };
+}
+
+/**
+ * Saves a full JSON backup snapshot to Cloud Firestore at `users/{uid}/backups/latest`.
+ * Works reliably on both Android APK and Web whenever the user is signed into Firebase Auth.
+ */
+export async function saveBackupCloud(
+  uid: string,
+  payload: EkoNailsBackupPayload
+): Promise<{ updatedAtIso: string }> {
+  ensureFirebaseInit();
+  if (!db) {
+    throw new Error('Firebase Firestore არ არის კონფიგურირებული.');
+  }
+  const path = `users/${uid}/backups/latest`;
+  const ref = doc(db, 'users', uid, 'backups', 'latest');
+  const payloadJson = JSON.stringify(payload);
+  if (payloadJson.length > 890000) {
+    throw new Error('სარეზერვო ფაილი ზომაში ძალიან დიდია — გამოიყენეთ JSON ექსპორტი.');
+  }
+
+  let shouldCreate = false;
+  try {
+    const existingSnap = await getDoc(ref);
+    shouldCreate = !existingSnap.exists();
+  } catch {
+    shouldCreate = true;
+  }
+
+  try {
+    await setDoc(
+      ref,
+      {
+        ownerId: uid,
+        app: 'EkoNails',
+        schemaVersion: payload.schemaVersion,
+        exportedAt: payload.exportedAt,
+        payloadJson,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: !shouldCreate }
+    );
+    return { updatedAtIso: payload.exportedAt };
+  } catch (error) {
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Loads and validates the latest full JSON backup from Cloud Firestore (`users/{uid}/backups/latest`).
+ */
+export async function loadBackupCloud(uid: string): Promise<EkoNailsBackupPayload | null> {
+  ensureFirebaseInit();
+  if (!db) return null;
+  const path = `users/${uid}/backups/latest`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'backups', 'latest'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { payloadJson?: unknown };
+    if (typeof data.payloadJson !== 'string' || !data.payloadJson.trim()) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(data.payloadJson);
+    const validated = validateBackupPayload(parsed, uid);
+    if (!validated.ok) {
+      throw new Error(validated.error);
+    }
+    return validated.data;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error('ღრუბლის სარეზერვო ფაილი დაზიანებულია.');
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }

@@ -30,8 +30,8 @@ interface TopBarProps {
 }
 
 /**
- * Mobile / Tablet TopBar (< 1024px ONLY).
- * Hidden on desktop (lg:hidden) where the full-height Left Studio Sidebar owns brand, actions & account state.
+ * Mobile TopBar (< 768px ONLY).
+ * Hidden on md+ (md:hidden) where the full-height Left Studio Sidebar owns brand, actions & account state.
  */
 export const TopBar: React.FC<TopBarProps> = ({
   theme,
@@ -57,7 +57,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       : 'bg-primary/65';
 
   return (
-    <header className="lg:hidden sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-outline pt-[var(--app-safe-top)]">
+    <header className="md:hidden sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-outline pt-[var(--app-safe-top)]">
       <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
         {isSettingsOpen ? (
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -220,7 +220,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   ];
 
   return (
-    <aside className="hidden lg:flex flex-col w-[228px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3.5 py-5 justify-between select-none">
+    <aside className="hidden md:flex flex-col w-[224px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3.5 py-5 justify-between select-none">
       {/* Top: Brand + Primary CTA + Vertical Nav */}
       <div className="space-y-5 overflow-y-auto no-scrollbar">
         {/* Top brand row: miniature EkoNails rose-gold icon + EkoNails + soft blush pill ეკო */}
@@ -335,7 +335,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
 };
 
 /**
- * Mobile / Tablet Bottom Navigation (< 1024px ONLY) — completely intact.
+ * Mobile Bottom Navigation (< 768px ONLY).
  */
 export const MobileBottomNav: React.FC<MobileNavProps> = ({
   activeTab,
@@ -349,31 +349,33 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
   return (
     <nav
       aria-label="ქვედა ნავიგაცია"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[var(--app-safe-bottom)]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[var(--app-safe-bottom)]"
     >
-      <div className="max-w-md mx-auto min-h-[68px] py-1 px-0.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)_54px_minmax(0,1fr)_minmax(0,1.16fr)] gap-0 items-center">
-        {leftItems.map((item) => {
-          const Icon = item.icon;
-          const active = !isSettingsOpen && activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl transition-colors ${
-                active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10.5px] sm:text-[11px] leading-tight font-semibold tracking-[-0.025em] whitespace-nowrap">
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
+      <div className="max-w-md mx-auto min-h-[68px] py-1 px-1.5 flex items-center justify-between gap-0.5">
+        <div className="flex-1 min-w-0 flex items-center">
+          {leftItems.map((item) => {
+            const Icon = item.icon;
+            const active = !isSettingsOpen && activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`flex-1 min-w-0 px-0.5 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors ${
+                  active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="text-[10px] leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
         {/* Elevated Center + FAB — fixed px dimensions prevent oval distortion under enlarged OS fonts */}
-        <div className="flex items-center justify-center">
+        <div className="w-[60px] shrink-0 flex items-center justify-center">
           <button
             type="button"
             onClick={onOpenNewBooking}
@@ -385,25 +387,27 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
         </div>
 
         {/* Cleanly separated right slots ("ჩაწერები" and "სტატისტიკა") */}
-        {rightItems.map((item) => {
-          const Icon = item.icon;
-          const active = !isSettingsOpen && activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl transition-colors ${
-                active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10.5px] sm:text-[11px] leading-tight font-semibold tracking-[-0.025em] whitespace-nowrap">
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
+        <div className="flex-1 min-w-0 flex items-center">
+          {rightItems.map((item) => {
+            const Icon = item.icon;
+            const active = !isSettingsOpen && activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`flex-1 min-w-0 px-0.5 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors ${
+                  active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="text-[10px] leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </nav>
   );

@@ -77,7 +77,7 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
         {services.map((srv) => (
           <div
             key={srv.id}
-            className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+            className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
           >
             <div className="flex items-center gap-2">
               <div className="flex-1 min-w-0">

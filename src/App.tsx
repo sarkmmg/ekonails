@@ -36,9 +36,12 @@ import {
   deleteClientCloud,
   deleteServiceCloud,
   getCalendarAccessToken,
+  getCurrentFirebaseUser,
   getGoogleAccessToken,
+  loadBackupCloud,
   loadUserSettingsCloud,
   saveAppointmentCloud,
+  saveBackupCloud,
   saveClientCloud,
   saveServiceCloud,
   saveUserSettingsCloud,
@@ -64,6 +67,7 @@ import { sendAssistantMessage } from './services/assistant';
 import {
   checkGpsAndNotificationPermissions,
   requestGpsAndNotificationPermissions,
+  requestMicrophonePermission,
   sendLocalNotification,
   startGpsWatch,
 } from './services/gpsService';
@@ -78,14 +82,15 @@ import {
 import { getClientEffectiveInterval } from './utils/smartScheduling';
 import { checkMapsApiStatus } from './services/routing';
 import {
-  applyOtaBundle,
+  applyOtaBundleWithProgress,
   checkForAppUpdate,
-  CURRENT_APP_VERSION,
   fetchReleaseHistory,
+  getCurrentAppVersion,
   getLocalOrCachedReleases,
   getReleaseForVersion,
   markVersionAsSeen,
   notifyOtaReady,
+  OtaProgressState,
   shouldShowPostUpdateModal,
 } from './services/updater';
 import { getPlatformUpdatePolicy, isNativePlatformSafe } from './utils/platform';
@@ -248,6 +253,7 @@ function EkoNailsWorkspace() {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [isUpdatingOta, setIsUpdatingOta] = useState(false);
+  const [otaProgress, setOtaProgress] = useState<OtaProgressState>({ stage: 'idle', percent: 0 });
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   // Post-Update What's New & Changelog History state
@@ -256,11 +262,10 @@ function EkoNailsWorkspace() {
   );
   const [releaseSource, setReleaseSource] = useState<'github' | 'local'>('local');
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [whatsNewRelease, setWhatsNewRelease] = useState<ReleaseEntry | null>(() =>
-    shouldShowPostUpdateModal(CURRENT_APP_VERSION)
-      ? getReleaseForVersion(CURRENT_APP_VERSION)
-      : null
-  );
+  const [whatsNewRelease, setWhatsNewRelease] = useState<ReleaseEntry | null>(() => {
+    const currentVer = getCurrentAppVersion();
+    return shouldShowPostUpdateModal(currentVer) ? getReleaseForVersion(currentVer) : null;
+  });
 
   // Built-in AI Assistant state
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
@@ -272,6 +277,7 @@ function EkoNailsWorkspace() {
   const [gpsPermissions, setGpsPermissions] = useState<GpsPermissionsState>({
     location: 'prompt',
     notifications: 'prompt',
+    microphone: 'prompt',
   });
   const [isGpsOnboardingOpen, setIsGpsOnboardingOpen] = useState<boolean>(() => {
     try {
@@ -339,6 +345,7 @@ function EkoNailsWorkspace() {
     const nativePolicy = getPlatformUpdatePolicy(isNativePlatformSafe());
 
     if (nativePolicy.enableAutoUpdateCheck) {
+      const currentVer = getCurrentAppVersion();
       void notifyOtaReady();
 
       void fetchReleaseHistory(10).then(({ releases, source }) => {
@@ -346,7 +353,7 @@ function EkoNailsWorkspace() {
         setReleaseHistory(releases);
         setReleaseSource(source);
         setWhatsNewRelease((current) =>
-          current ? getReleaseForVersion(CURRENT_APP_VERSION, releases) : null
+          current ? getReleaseForVersion(currentVer, releases) : null
         );
       });
 
@@ -354,7 +361,7 @@ function EkoNailsWorkspace() {
         if (cancelled) return;
         if (result.hasUpdate) {
           setUpdateInfo(result);
-          if (!shouldShowPostUpdateModal(CURRENT_APP_VERSION)) {
+          if (!shouldShowPostUpdateModal(currentVer)) {
             setIsUpdateModalOpen(true);
           }
         }
@@ -428,7 +435,7 @@ function EkoNailsWorkspace() {
           return;
         }
         if (state.whatsNewRelease) {
-          markVersionAsSeen(CURRENT_APP_VERSION);
+          markVersionAsSeen(getCurrentAppVersion());
           setWhatsNewRelease(null);
           return;
         }
@@ -722,26 +729,28 @@ function EkoNailsWorkspace() {
     [applyRestoredBackupPayload]
   );
 
-  const ensureDriveAccessToken = async (): Promise<{
-    token: string | null;
+  const ensureSignedInUserForBackup = async (): Promise<{
+    user: User | null;
     redirected?: boolean;
     authError?: unknown;
   }> => {
-    const cached = getGoogleAccessToken();
-    if (cached) return { token: cached };
+    const existing = firebaseUser || getCurrentFirebaseUser();
+    if (existing) {
+      return { user: existing };
+    }
     try {
-      const { accessToken, redirected } = await signInWithGoogle(true, true);
-      if (redirected) return { token: null, redirected: true };
-      return { token: accessToken };
+      const { user, redirected } = await signInWithGoogle(true);
+      if (redirected) return { user: null, redirected: true };
+      return { user: user || getCurrentFirebaseUser() };
     } catch (err) {
-      return { token: null, authError: err };
+      return { user: null, authError: err };
     }
   };
 
   const handleBackupNowDrive = async () => {
     setBackupBusy('saving');
     try {
-      const { token, redirected, authError } = await ensureDriveAccessToken();
+      const { user, redirected, authError } = await ensureSignedInUserForBackup();
       if (redirected) {
         showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
         return;
@@ -750,29 +759,41 @@ function EkoNailsWorkspace() {
         showToast(formatFirebaseAuthError(authError), 'error');
         return;
       }
-      if (!token) {
+      if (!user) {
         showToast(ka.settings.backupDriveAuthNeeded, 'error');
         return;
       }
+
       const payload = buildFullBackupPayload({
         settings: settingsRef.current,
         services: servicesRef.current,
         clients: clientsRef.current,
         appointments: appointmentsRef.current,
       });
-      const result = await uploadBackupToGoogleDrive(token, payload);
+
+      // 1. Always save full JSON backup reliably in Cloud Firestore (users/{uid}/backups/latest)
+      const cloudSaved = await saveBackupCloud(user.uid, payload);
+
+      // 2. Also mirror a copy to Google Drive appDataFolder whenever a valid Drive OAuth token is available
+      let syncedDrive = false;
+      const driveToken = getGoogleAccessToken();
+      if (driveToken) {
+        try {
+          await uploadBackupToGoogleDrive(driveToken, payload);
+          syncedDrive = true;
+        } catch {
+          // Firestore backup already succeeded; Drive sync is optional mirror
+        }
+      }
+
       persistSettingsChange({
         ...settingsRef.current,
-        lastBackupAt: result.modifiedTime || payload.exportedAt,
+        lastBackupAt: cloudSaved.updatedAtIso || payload.exportedAt,
       });
-      showToast(ka.settings.backupSavedDriveToast);
+      showToast(syncedDrive ? ka.settings.backupSavedDriveToast : ka.settings.backupSavedCloudToast);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'DRIVE_AUTH_REQUIRED') {
-        showToast(ka.settings.backupDriveAuthNeeded, 'error');
-      } else {
-        showToast(msg || 'Google Drive სარეზერვო შენახვა ვერ შესრულდა', 'error');
-      }
+      showToast(msg || 'სარეზერვო შენახვა ვერ შესრულდა', 'error');
     } finally {
       setBackupBusy('idle');
     }
@@ -781,7 +802,7 @@ function EkoNailsWorkspace() {
   const handleRestoreDrive = async () => {
     setBackupBusy('restoring');
     try {
-      const { token, redirected, authError } = await ensureDriveAccessToken();
+      const { user, redirected, authError } = await ensureSignedInUserForBackup();
       if (redirected) {
         showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
         return;
@@ -790,21 +811,43 @@ function EkoNailsWorkspace() {
         showToast(formatFirebaseAuthError(authError), 'error');
         return;
       }
-      if (!token) {
+      if (!user) {
         showToast(ka.settings.backupDriveAuthNeeded, 'error');
         return;
       }
-      const ownerId = firebaseUser?.uid || settingsRef.current.ownerId;
-      const backup = await downloadLatestBackupFromGoogleDrive(token, ownerId);
+
+      const ownerId = user.uid || settingsRef.current.ownerId;
+      let backup: EkoNailsBackupPayload | null = await loadBackupCloud(user.uid);
+
+      // If a valid Drive token is present, check Google Drive as fallback or if newer
+      const driveToken = getGoogleAccessToken();
+      if (driveToken) {
+        try {
+          const driveBackup = await downloadLatestBackupFromGoogleDrive(driveToken, ownerId);
+          if (
+            !backup ||
+            (driveBackup.exportedAt &&
+              backup.exportedAt &&
+              driveBackup.exportedAt > backup.exportedAt)
+          ) {
+            backup = driveBackup;
+          }
+        } catch {
+          // Ignore Drive errors if Firestore backup is present
+        }
+      }
+
+      if (!backup) {
+        showToast(ka.settings.backupDriveNotFound, 'error');
+        return;
+      }
       promptRestoreConfirmation(backup);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'DRIVE_AUTH_REQUIRED') {
-        showToast(ka.settings.backupDriveAuthNeeded, 'error');
-      } else if (msg === 'DRIVE_BACKUP_NOT_FOUND') {
+      if (msg === 'DRIVE_BACKUP_NOT_FOUND') {
         showToast(ka.settings.backupDriveNotFound, 'error');
       } else {
-        showToast(msg || 'Google Drive-დან აღდგენა ვერ შესრულდა', 'error');
+        showToast(msg || 'სარეზერვო ასლიდან აღდგენა ვერ შესრულდა', 'error');
       }
     } finally {
       setBackupBusy('idle');
@@ -839,11 +882,9 @@ function EkoNailsWorkspace() {
     }
   };
 
-  // Quietly run automatic Google Drive backup when signed in with token and interval is due
+  // Quietly run automatic cloud backup (Firestore + optional Google Drive mirror) when signed in and interval is due
   useEffect(() => {
     if (!firebaseUser || !isOnline || autoBackupAttemptedRef.current) return;
-    const token = getGoogleAccessToken();
-    if (!token) return;
     if (!isAutoBackupDue(settings.lastBackupAt, settings.backupFrequency)) return;
 
     autoBackupAttemptedRef.current = true;
@@ -853,11 +894,17 @@ function EkoNailsWorkspace() {
       clients: clientsRef.current,
       appointments: appointmentsRef.current,
     });
-    void uploadBackupToGoogleDrive(token, payload)
+    void saveBackupCloud(firebaseUser.uid, payload)
       .then((res) => {
+        const token = getGoogleAccessToken();
+        if (token) {
+          void uploadBackupToGoogleDrive(token, payload).catch(() => {
+            // Optional Drive mirror failure does not block cloud backup
+          });
+        }
         persistSettingsChange({
           ...settingsRef.current,
-          lastBackupAt: res.modifiedTime || payload.exportedAt,
+          lastBackupAt: res.updatedAtIso || payload.exportedAt,
         });
       })
       .catch(() => {
@@ -1421,6 +1468,16 @@ function EkoNailsWorkspace() {
       showToast(ka.gps.permissionDeniedToast, 'error');
     }
     return nextPerms;
+  }, [showToast]);
+
+  const handleRequestMicrophonePermission = useCallback(async () => {
+    const micStatus = await requestMicrophonePermission();
+    setGpsPermissions((prev) => ({ ...prev, microphone: micStatus }));
+    if (micStatus === 'granted') {
+      showToast('მიკროფონის წვდომა ჩართულია');
+    } else if (micStatus === 'denied') {
+      showToast('მიკროფონის წვდომა აკრძალულია — გახსენით აპის პარამეტრები', 'error');
+    }
   }, [showToast]);
 
   const handleToggleGpsTracking = useCallback(
@@ -2208,33 +2265,18 @@ function EkoNailsWorkspace() {
       const result = await checkForAppUpdate();
       setUpdateInfo(result);
       if (result.hasUpdate) {
+        setOtaProgress({ stage: 'idle', percent: 0 });
         setIsUpdateModalOpen(true);
       } else {
-        showToast(ka.settings.upToDateToast(CURRENT_APP_VERSION), 'info');
+        showToast(ka.settings.upToDateToast(getCurrentAppVersion()), 'info');
       }
     } finally {
       setCheckingUpdate(false);
     }
   };
 
-  const handlePerformUpdate = async () => {
-    if (!updatePolicy.showUpdateModal || !updateInfo) return;
-    if (updateInfo.otaBundleUrl) {
-      setIsUpdatingOta(true);
-      try {
-        const applied = await applyOtaBundle(updateInfo.otaBundleUrl, updateInfo.latestVersion);
-        if (applied) {
-          showToast(ka.changelog.updatingOtaToast, 'info');
-          setIsUpdateModalOpen(false);
-          return;
-        }
-      } catch {
-        // Fallback to APK download link below
-      } finally {
-        setIsUpdatingOta(false);
-      }
-    }
-
+  const handleDownloadApkFallback = () => {
+    if (!updateInfo) return;
     const link = document.createElement('a');
     link.href = updateInfo.apkDownloadUrl;
     link.target = '_blank';
@@ -2245,8 +2287,44 @@ function EkoNailsWorkspace() {
     setIsUpdateModalOpen(false);
   };
 
+  const handlePerformUpdate = async () => {
+    if (!updatePolicy.showUpdateModal || !updateInfo) return;
+    if (updateInfo.otaBundleUrl) {
+      setIsUpdatingOta(true);
+      setOtaProgress({ stage: 'downloading', percent: 0 });
+      try {
+        const applied = await applyOtaBundleWithProgress(
+          updateInfo.otaBundleUrl,
+          updateInfo.latestVersion,
+          setOtaProgress
+        );
+        if (applied) {
+          showToast(ka.changelog.updatingOtaToast, 'info');
+          return;
+        }
+        setOtaProgress({
+          stage: 'error',
+          percent: 0,
+          errorMessage: ka.changelog.otaFailedFallbackHint,
+        });
+      } catch (err) {
+        setOtaProgress({
+          stage: 'error',
+          percent: 0,
+          errorMessage:
+            err instanceof Error && err.message ? err.message : ka.changelog.otaFailedFallbackHint,
+        });
+      } finally {
+        setIsUpdatingOta(false);
+      }
+      return;
+    }
+
+    handleDownloadApkFallback();
+  };
+
   const handleDismissWhatsNew = () => {
-    markVersionAsSeen(CURRENT_APP_VERSION);
+    markVersionAsSeen(getCurrentAppVersion());
     setWhatsNewRelease(null);
     if (updatePolicy.showUpdateModal && updateInfo?.hasUpdate) {
       setIsUpdateModalOpen(true);
@@ -2374,10 +2452,10 @@ function EkoNailsWorkspace() {
           counts={sidebarCounts}
         />
 
-        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(6.75rem+var(--app-safe-bottom))] lg:px-6 lg:py-5 lg:pb-10">
-          <div className="lg:max-w-[1440px] lg:mx-auto">
+        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(6.75rem+var(--app-safe-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10">
+          <div className="md:max-w-[1440px] md:mx-auto">
           {isSettingsOpen && (
-            <div className="hidden lg:flex items-center gap-3 mb-5">
+            <div className="hidden md:flex items-center gap-3 mb-5">
               {settingsSubPage !== 'hub' && (
                 <button
                   type="button"
@@ -2442,6 +2520,7 @@ function EkoNailsWorkspace() {
                 onToggleAutoReminders={handleToggleAutoReminders}
                 onToggleGpsTracking={(nextVal) => void handleToggleGpsTracking(nextVal)}
                 onRequestGpsPermissions={() => void handleRequestGpsPermissions()}
+                onRequestMicrophonePermission={() => void handleRequestMicrophonePermission()}
                 onUpdateRecurringInterval={handleUpdateRecurringInterval}
                 onUpdateWorkingHours={handleUpdateWorkingHours}
                 onChangeBackupFrequency={handleChangeBackupFrequency}
@@ -2459,14 +2538,18 @@ function EkoNailsWorkspace() {
               />
             ) : settingsSubPage === 'changelog' ? (
               <ChangelogHistoryView
-                currentVersion={CURRENT_APP_VERSION}
+                currentVersion={getCurrentAppVersion()}
                 releases={releaseHistory}
                 source={releaseSource}
                 loading={loadingHistory}
                 onRefresh={() => void handleRefreshReleaseHistory()}
               />
             ) : settingsSubPage === 'import' ? (
-              <AiImporterView services={services} onImportItems={handleImportAiItems} />
+              <AiImporterView
+                services={services}
+                customGeminiApiKey={settings.customGeminiApiKey}
+                onImportItems={handleImportAiItems}
+              />
             ) : (
               <ServicesSettingsView
                 services={services}
@@ -2580,8 +2663,13 @@ function EkoNailsWorkspace() {
           updateInfo={updateInfo}
           isOpen={isUpdateModalOpen}
           isUpdatingOta={isUpdatingOta}
-          onClose={() => setIsUpdateModalOpen(false)}
+          otaProgress={otaProgress}
+          onClose={() => {
+            setIsUpdateModalOpen(false);
+            setOtaProgress({ stage: 'idle', percent: 0 });
+          }}
           onUpdateNow={() => void handlePerformUpdate()}
+          onDownloadApkFallback={handleDownloadApkFallback}
         />
       )}
 
@@ -2617,6 +2705,7 @@ function EkoNailsWorkspace() {
 
       <GpsOnboardingModal
         open={
+          isNativeApp &&
           isGpsOnboardingOpen &&
           !settings.gpsTrackingEnabled &&
           !whatsNewRelease &&

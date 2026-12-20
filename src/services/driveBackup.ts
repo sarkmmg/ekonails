@@ -17,7 +17,7 @@ async function findExistingDriveBackupFile(accessToken: string): Promise<DriveFi
   const q = encodeURIComponent(
     `name = '${DRIVE_BACKUP_FILENAME}' and trashed = false`
   );
-  const url = `${DRIVE_FILES_API}?q=${q}&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id,name,modifiedTime)`;
+  const url = `${DRIVE_FILES_API}?spaces=appDataFolder&q=${q}&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id,name,modifiedTime)`;
   const res = await fetch(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -36,7 +36,7 @@ async function findExistingDriveBackupFile(accessToken: string): Promise<DriveFi
 }
 
 /**
- * Uploads (creates or updates) `ekonails-backup.json` directly in the signed-in user's Google Drive.
+ * Uploads (creates or updates) `ekonails-backup.json` directly in the signed-in user's Google Drive appDataFolder.
  */
 export async function uploadBackupToGoogleDrive(
   accessToken: string,
@@ -50,6 +50,7 @@ export async function uploadBackupToGoogleDrive(
     : {
         name: DRIVE_BACKUP_FILENAME,
         mimeType: 'application/json',
+        parents: ['appDataFolder'],
         description: 'EkoNails full app backup (settings, services, clients, appointments)',
       };
 

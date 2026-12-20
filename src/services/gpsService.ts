@@ -32,7 +32,54 @@ function mapCapacitorLocationPermission(geo?: {
   return 'prompt';
 }
 
+export async function checkMicrophonePermission(): Promise<GpsPermissionStatus> {
+  if (typeof navigator === 'undefined') return 'unsupported';
+  if (
+    'permissions' in navigator &&
+    typeof navigator.permissions?.query === 'function'
+  ) {
+    try {
+      const status = await navigator.permissions.query({
+        name: 'microphone' as PermissionName,
+      });
+      return mapCapacitorPermission(status.state);
+    } catch {
+      // Safari / Android WebView may not support permissions.query('microphone')
+    }
+  }
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+    return 'prompt';
+  }
+  return 'unsupported';
+}
+
+export async function requestMicrophonePermission(): Promise<GpsPermissionStatus> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.getUserMedia !== 'function'
+  ) {
+    return 'unsupported';
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((track) => track.stop());
+    return 'granted';
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+      return 'denied';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'unsupported';
+    }
+    return 'prompt';
+  }
+}
+
 export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
+  const microphone = await checkMicrophonePermission();
+
   if (Capacitor.isNativePlatform()) {
     let location: GpsPermissionStatus = 'prompt';
     let notifications: GpsPermissionStatus = 'prompt';
@@ -48,7 +95,7 @@ export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissio
     } catch {
       notifications = 'prompt';
     }
-    return { location, notifications };
+    return { location, notifications, microphone };
   }
 
   // Web browser fallback
@@ -77,10 +124,12 @@ export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissio
     else notifications = 'prompt';
   }
 
-  return { location, notifications };
+  return { location, notifications, microphone };
 }
 
 export async function requestGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
+  const microphone = await checkMicrophonePermission();
+
   if (Capacitor.isNativePlatform()) {
     let location: GpsPermissionStatus = 'denied';
     let notifications: GpsPermissionStatus = 'denied';
@@ -103,7 +152,7 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     } catch {
       notifications = 'denied';
     }
-    return { location, notifications };
+    return { location, notifications, microphone };
   }
 
   // Web browser fallback
@@ -129,7 +178,7 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     }
   }
 
-  return { location, notifications };
+  return { location, notifications, microphone };
 }
 
 export async function startGpsWatch(

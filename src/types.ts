@@ -317,6 +317,7 @@ export type GpsPermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported
 export interface GpsPermissionsState {
   location: GpsPermissionStatus;
   notifications: GpsPermissionStatus;
+  microphone: GpsPermissionStatus;
 }
 
 export interface GpsCheckInState {

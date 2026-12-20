@@ -1,3 +1,4 @@
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { UpdateCheckResult } from '../types';
 import { LOCAL_CHANGELOG } from '../data/changelog';
 import {
@@ -8,13 +9,29 @@ import {
 import { evaluatePostUpdatePrompt } from '../utils/uiHelpers';
 import {
   buildLatestReleaseUrl,
+  compareSemverStrings,
   DEFAULT_GITHUB_REPO,
   isNativePlatformSafe,
+  OTA_VERSION_STORAGE_KEY,
+  resolveEffectiveAppVersion,
 } from '../utils/platform';
 
-export const CURRENT_APP_VERSION = normalizeVersion(
+const ENV_APP_VERSION = normalizeVersion(
   (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0'
 );
+
+export function getCurrentAppVersion(): string {
+  let storedOta: string | null = null;
+  try {
+    storedOta = localStorage.getItem(OTA_VERSION_STORAGE_KEY);
+  } catch {
+    storedOta = null;
+  }
+  return resolveEffectiveAppVersion(ENV_APP_VERSION, storedOta);
+}
+
+export const CURRENT_APP_VERSION = getCurrentAppVersion();
+
 const GITHUB_REPO =
   (import.meta.env.VITE_GITHUB_REPO as string | undefined) || DEFAULT_GITHUB_REPO;
 
@@ -22,6 +39,14 @@ export const LATEST_RELEASE_URL = buildLatestReleaseUrl(GITHUB_REPO);
 
 export const LAST_SEEN_VERSION_KEY = 'ekonails_last_seen_version';
 const CACHED_RELEASES_KEY = 'ekonails_cached_releases_v1';
+
+export type OtaProgressStage = 'idle' | 'downloading' | 'installing' | 'reloading' | 'error';
+
+export interface OtaProgressState {
+  stage: OtaProgressStage;
+  percent: number;
+  errorMessage?: string;
+}
 
 interface GitHubReleaseApiItem {
   tag_name?: string;
@@ -35,24 +60,12 @@ interface GitHubReleaseApiItem {
 }
 
 export function compareSemver(a: string, b: string): number {
-  const pa = normalizeVersion(a)
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0);
-  const pb = normalizeVersion(b)
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i++) {
-    const na = pa[i] ?? 0;
-    const nb = pb[i] ?? 0;
-    if (na > nb) return 1;
-    if (na < nb) return -1;
-  }
-  return 0;
+  return compareSemverStrings(a, b);
 }
 
 function mapGitHubReleaseToEntry(release: GitHubReleaseApiItem): ReleaseEntry {
-  const rawTag = release.tag_name || `v${CURRENT_APP_VERSION}`;
+  const currentVersion = getCurrentAppVersion();
+  const rawTag = release.tag_name || `v${currentVersion}`;
   const version = normalizeVersion(rawTag);
   const apkAsset = release.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
   const otaAsset = release.assets?.find((a) => a.name?.toLowerCase() === 'dist.zip');
@@ -170,7 +183,6 @@ export function getReleaseForVersion(
   const localExact = LOCAL_CHANGELOG.find((r) => normalizeVersion(r.version) === target);
   if (localExact) return localExact;
 
-  // Fallback to newest local changelog entry with current version tag
   const fallback = LOCAL_CHANGELOG[0];
   return {
     ...fallback,
@@ -180,7 +192,7 @@ export function getReleaseForVersion(
   };
 }
 
-export function shouldShowPostUpdateModal(currentVersion = CURRENT_APP_VERSION): boolean {
+export function shouldShowPostUpdateModal(currentVersion = getCurrentAppVersion()): boolean {
   try {
     const lastSeen = localStorage.getItem(LAST_SEEN_VERSION_KEY);
     const decision = evaluatePostUpdatePrompt(lastSeen, currentVersion);
@@ -193,28 +205,12 @@ export function shouldShowPostUpdateModal(currentVersion = CURRENT_APP_VERSION):
   }
 }
 
-export function markVersionAsSeen(version = CURRENT_APP_VERSION): void {
+export function markVersionAsSeen(version = getCurrentAppVersion()): void {
   try {
     localStorage.setItem(LAST_SEEN_VERSION_KEY, normalizeVersion(version));
   } catch {
     // Ignore storage errors
   }
-}
-
-interface CapacitorUpdaterPlugin {
-  notifyAppReady: () => Promise<void>;
-  download: (opts: { url: string; version: string }) => Promise<{ id: string }>;
-  set: (opts: { id: string }) => Promise<void>;
-}
-
-function getCapacitorUpdater(): CapacitorUpdaterPlugin | null {
-  if (!isNativePlatformSafe()) return null;
-  const win = window as unknown as {
-    Capacitor?: {
-      Plugins?: { CapacitorUpdater?: CapacitorUpdaterPlugin };
-    };
-  };
-  return win.Capacitor?.Plugins?.CapacitorUpdater || null;
 }
 
 /**
@@ -223,29 +219,27 @@ function getCapacitorUpdater(): CapacitorUpdaterPlugin | null {
 export async function notifyOtaReady(): Promise<void> {
   if (!isNativePlatformSafe()) return;
   try {
-    const updater = getCapacitorUpdater();
-    if (updater) {
-      await updater.notifyAppReady();
-    }
+    await CapacitorUpdater.notifyAppReady();
   } catch {
-    // Non-native web runtime
+    // Non-native web runtime or plugin unavailable
   }
 }
 
 /**
- * Check latest GitHub Release for newer Android APK / OTA web bundle and parse its Release Notes.
+ * Check latest GitHub Release for newer Android OTA web bundle (`dist.zip`) / APK.
  * Strictly restricted to Native Capacitor builds — returns no update without fetching on Web.
  */
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const checkedAt = new Date().toISOString();
   const emptyParsed = parseReleaseNotes('');
+  const effectiveCurrent = getCurrentAppVersion();
 
   if (!isNativePlatformSafe()) {
     return {
-      currentVersion: CURRENT_APP_VERSION,
-      latestVersion: CURRENT_APP_VERSION,
+      currentVersion: effectiveCurrent,
+      latestVersion: effectiveCurrent,
       hasUpdate: false,
-      releaseName: `EkoNails v${CURRENT_APP_VERSION}`,
+      releaseName: `EkoNails v${effectiveCurrent}`,
       publishedAt: '',
       releaseNotes: '',
       parsedNotes: emptyParsed,
@@ -262,10 +256,10 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
 
     if (!res.ok) {
       return {
-        currentVersion: CURRENT_APP_VERSION,
-        latestVersion: CURRENT_APP_VERSION,
+        currentVersion: effectiveCurrent,
+        latestVersion: effectiveCurrent,
         hasUpdate: false,
-        releaseName: `EkoNails v${CURRENT_APP_VERSION}`,
+        releaseName: `EkoNails v${effectiveCurrent}`,
         publishedAt: '',
         releaseNotes: '',
         parsedNotes: emptyParsed,
@@ -278,10 +272,10 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
 
     const release = (await res.json()) as GitHubReleaseApiItem;
     const mapped = mapGitHubReleaseToEntry(release);
-    const hasUpdate = compareSemver(mapped.version, CURRENT_APP_VERSION) > 0;
+    const hasUpdate = compareSemver(mapped.version, effectiveCurrent) > 0;
 
     return {
-      currentVersion: CURRENT_APP_VERSION,
+      currentVersion: effectiveCurrent,
       latestVersion: mapped.version,
       hasUpdate,
       releaseName: mapped.name,
@@ -295,10 +289,10 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     };
   } catch {
     return {
-      currentVersion: CURRENT_APP_VERSION,
-      latestVersion: CURRENT_APP_VERSION,
+      currentVersion: effectiveCurrent,
+      latestVersion: effectiveCurrent,
       hasUpdate: false,
-      releaseName: `EkoNails v${CURRENT_APP_VERSION}`,
+      releaseName: `EkoNails v${effectiveCurrent}`,
       publishedAt: '',
       releaseNotes: '',
       parsedNotes: emptyParsed,
@@ -309,10 +303,48 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-export async function applyOtaBundle(url: string, version: string): Promise<boolean> {
-  const updater = getCapacitorUpdater();
-  if (!updater) return false;
-  const bundle = await updater.download({ url, version });
-  await updater.set({ id: bundle.id });
-  return true;
+/**
+ * Downloads and applies the `dist.zip` OTA bundle inside the native Android app
+ * with live percentage progress updates and seamless reload.
+ */
+export async function applyOtaBundleWithProgress(
+  url: string,
+  version: string,
+  onProgress: (state: OtaProgressState) => void
+): Promise<boolean> {
+  if (!isNativePlatformSafe()) return false;
+
+  let downloadListener: { remove: () => Promise<void> } | null = null;
+  try {
+    onProgress({ stage: 'downloading', percent: 0 });
+    downloadListener = await CapacitorUpdater.addListener('updaterEvent', (event) => {
+      if (event.type === 'download') {
+        const percent = Math.max(0, Math.min(100, Math.round(event.data.percent || 0)));
+        onProgress({ stage: 'downloading', percent });
+      }
+    });
+
+    const normalized = normalizeVersion(version);
+    const bundle = await CapacitorUpdater.download({
+      url,
+      version: normalized,
+    });
+
+    onProgress({ stage: 'installing', percent: 100 });
+    try {
+      localStorage.setItem(OTA_VERSION_STORAGE_KEY, normalized);
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    onProgress({ stage: 'reloading', percent: 100 });
+    await CapacitorUpdater.set(bundle);
+    return true;
+  } finally {
+    if (downloadListener) {
+      await downloadListener.remove().catch(() => {
+        // Ignore listener cleanup errors
+      });
+    }
+  }
 }

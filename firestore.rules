@@ -340,5 +340,42 @@ service cloud.firestore {
         );
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appointmentId);
     }
+
+    // Per-user Cloud Backup Snapshot (users/{uid}/backups/latest)
+    function isValidUserBackup(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.app == 'EkoNails'
+        && data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 100
+        && data.exportedAt is string && data.exportedAt.size() >= 10 && data.exportedAt.size() <= 40
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/backups/{backupId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && backupId == 'latest';
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && backupId == 'latest'
+        && isValidUserBackup(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && backupId == 'latest'
+        && isValidUserBackup(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
   }
 }

@@ -5,6 +5,7 @@ import {
   DEFAULT_GITHUB_REPO,
   getPlatformUpdatePolicy,
   isNativePlatformSafe,
+  resolveEffectiveAppVersion,
 } from './platform';
 
 test('isNativePlatformSafe returns false by default outside a native runtime', () => {
@@ -47,6 +48,14 @@ test('getPlatformUpdatePolicy enables full update flow on Native Android', () =>
     showWebUpToDateStatus: false,
     showAndroidApkDownloadLink: false,
   });
+});
+
+test('resolveEffectiveAppVersion returns the higher semver between VITE_APP_VERSION and stored OTA version', () => {
+  assert.equal(DEFAULT_GITHUB_REPO, 'sarkmmg/ekonails');
+  assert.equal(resolveEffectiveAppVersion('1.2.0', null), '1.2.0');
+  assert.equal(resolveEffectiveAppVersion('1.2.0', '1.3.1'), '1.3.1');
+  assert.equal(resolveEffectiveAppVersion('1.4.0', 'v1.3.9'), '1.4.0');
+  assert.equal(resolveEffectiveAppVersion('v1.2.0', 'v1.2.5'), '1.2.5');
 });
 
 test('buildLatestReleaseUrl formats custom and default GitHub repos cleanly', () => {

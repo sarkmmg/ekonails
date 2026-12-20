@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { UpdateCheckResult } from '../types';
+import type { OtaProgressState } from '../services/updater';
 import { ka } from '../locales/ka';
 import {
   formatGeorgianReleaseDate,
@@ -121,20 +122,37 @@ interface UpdateAvailableModalProps {
   updateInfo: UpdateCheckResult | null;
   isOpen: boolean;
   isUpdatingOta: boolean;
+  otaProgress: OtaProgressState;
   onClose: () => void;
   onUpdateNow: () => void;
+  onDownloadApkFallback: () => void;
 }
 
 export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
   updateInfo,
   isOpen,
   isUpdatingOta,
+  otaProgress,
   onClose,
   onUpdateNow,
+  onDownloadApkFallback,
 }) => {
   if (!isOpen || !updateInfo || !updateInfo.hasUpdate) return null;
 
   const formattedDate = formatGeorgianReleaseDate(updateInfo.publishedAt);
+  const isOtaActive =
+    isUpdatingOta ||
+    otaProgress.stage === 'downloading' ||
+    otaProgress.stage === 'installing' ||
+    otaProgress.stage === 'reloading';
+  const showApkFallback = !updateInfo.otaBundleUrl || otaProgress.stage === 'error';
+
+  const progressLabel =
+    otaProgress.stage === 'reloading'
+      ? ka.changelog.otaReloading
+      : otaProgress.stage === 'installing'
+        ? ka.changelog.otaInstalling
+        : ka.changelog.otaDownloadingProgress(otaProgress.percent);
 
   return (
     <div
@@ -178,42 +196,85 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
 
           <button
             type="button"
+            disabled={isOtaActive}
             onClick={onClose}
             aria-label={ka.common.close}
-            className="w-9 h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors"
+            className="w-9 h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Categorized Release Notes */}
-        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0">
+        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0 space-y-4">
           <ReleaseNotesSections parsed={updateInfo.parsedNotes} />
+
+          {/* Live In-App OTA Progress Bar */}
+          {isOtaActive && (
+            <div className="rounded-2xl bg-primary-container/60 border border-primary/25 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary-deep">
+                <span className="inline-flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>{progressLabel}</span>
+                </span>
+                <span className="tabular-nums">{otaProgress.percent}%</span>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-surface-card overflow-hidden border border-outline/60">
+                <div
+                  className="h-full rounded-full bg-[#9E5242] transition-all duration-300 ease-out"
+                  style={{ width: `${Math.max(6, Math.min(100, otaProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Error Notice when OTA fails */}
+          {otaProgress.stage === 'error' && (
+            <div className="rounded-2xl bg-conflict-container text-on-conflict-container p-3 text-xs font-medium leading-relaxed">
+              {otaProgress.errorMessage || ka.changelog.otaFailedFallbackHint}
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-4 border-t border-outline bg-surface/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
-          <button
-            type="button"
-            disabled={isUpdatingOta}
-            onClick={onClose}
-            className="h-11 px-4 rounded-2xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity"
-          >
-            {ka.changelog.btnLater}
-          </button>
-          <button
-            type="button"
-            disabled={isUpdatingOta}
-            onClick={onUpdateNow}
-            className="h-11 px-5 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-opacity disabled:opacity-60"
-          >
-            {isUpdatingOta ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
+        <div className="px-5 py-4 border-t border-outline bg-surface/60 flex flex-col gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+            <button
+              type="button"
+              disabled={isOtaActive}
+              onClick={onClose}
+              className="h-11 px-4 rounded-2xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {ka.changelog.btnLater}
+            </button>
+            {updateInfo.otaBundleUrl && (
+              <button
+                type="button"
+                disabled={isOtaActive}
+                onClick={onUpdateNow}
+                className="h-11 px-5 rounded-2xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-60"
+              >
+                {isOtaActive ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>{isOtaActive ? progressLabel : ka.changelog.btnUpdateNow}</span>
+              </button>
             )}
-            <span>{isUpdatingOta ? ka.common.loading : ka.changelog.btnUpdateNow}</span>
-          </button>
+          </div>
+
+          {/* Secondary APK Fallback ONLY when dist.zip is missing or OTA fails */}
+          {showApkFallback && !isOtaActive && (
+            <button
+              type="button"
+              onClick={onDownloadApkFallback}
+              className="w-full h-10 px-4 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold border border-outline flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+              <span>{ka.changelog.otaFallbackApkBtn}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -618,14 +618,14 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       aria-modal="true"
       aria-labelledby="booking-sheet-title"
     >
-      <div className="w-full max-w-xl lg:max-w-5xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl lg:rounded-2xl bg-surface-card border border-outline shadow-2xl">
+      <div className="w-full max-w-xl md:max-w-3xl lg:max-w-5xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl md:rounded-2xl bg-surface-card border border-outline shadow-2xl">
         {/* Sticky Sheet Header */}
-        <div className="sticky top-0 z-20 bg-surface-card/95 backdrop-blur-md border-b border-outline px-5 lg:px-6 py-4 flex items-center justify-between">
+        <div className="sticky top-0 z-20 bg-surface-card/95 backdrop-blur-md border-b border-outline px-5 md:px-6 py-4 flex items-center justify-between">
           <div>
             <h2 id="booking-sheet-title" className="text-lg font-bold text-on-surface">
               {editingAppointment ? ka.booking.editTitle : ka.booking.newTitle}
             </h2>
-            <p className="hidden lg:block text-xs text-on-surface-variant mt-0.5">
+            <p className="hidden md:block text-xs text-on-surface-variant mt-0.5">
               ახალი ჩაწერა და შუალედის ორმხრივი შემოწმება
             </p>
           </div>
@@ -639,7 +639,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSaveDirect} className="p-5 lg:p-6 space-y-5">
+        <form onSubmit={handleSaveDirect} className="p-5 md:p-6 space-y-5">
           {validationError && (
             <div
               role="alert"
@@ -649,9 +649,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
             </div>
           )}
 
-          <div className="space-y-5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
-            {/* LEFT COLUMN (lg:col-span-7): Client, Address, Date/Time, Parking/Buffer, Services, Notes */}
-            <div className="lg:col-span-7 space-y-5">
+          <div className="space-y-5 md:space-y-0 md:grid md:grid-cols-12 md:gap-4 lg:gap-5 md:items-start">
+            {/* LEFT COLUMN (md:col-span-7): Client, Address, Date/Time, Parking/Buffer, Services, Notes */}
+            <div className="md:col-span-7 min-w-0 space-y-5">
               {/* Client Selector / New Client Tabs */}
               <div className="space-y-3">
                 {!editingAppointment && (
@@ -1024,7 +1024,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-xs font-bold text-primary-deep tabular-nums shrink-0 lg:hidden">
+                  <span className="text-xs font-bold text-primary-deep tabular-nums shrink-0 md:hidden">
                     {formatDurationKa(totalDuration)} · {totalPrice} {ka.units.gel}
                   </span>
                 </div>
@@ -1072,10 +1072,10 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
               </div>
             </div>
 
-            {/* RIGHT COLUMN (lg:col-span-5): Summary Strip + Live Bidirectional Checker + Save CTA */}
-            <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
+            {/* RIGHT COLUMN (md:col-span-5): Summary Strip + Live Bidirectional Checker + Save CTA */}
+            <div className="md:col-span-5 md:sticky md:top-20 min-w-0 space-y-4">
               {/* Desktop Top Summary Strip (ხანგრძლივობა | პარკინგი | ჯამი) */}
-              <div className="hidden lg:grid grid-cols-3 gap-2 rounded-2xl bg-surface-variant/85 border border-outline p-3.5">
+              <div className="hidden md:grid grid-cols-3 gap-2 rounded-2xl bg-surface-variant/85 border border-outline p-3.5">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium text-on-surface-variant">ხანგრძლივობა</div>
                   <div className="text-sm font-bold text-on-surface tabular-nums mt-0.5 truncate">
@@ -1255,7 +1255,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                         {ka.booking.applyShiftBtn} (+{formatDurationKa(customShiftTotal)})
                       </span>
                     </button>
-                    <div className="grid grid-cols-2 gap-2 lg:hidden">
+                    <div className="grid grid-cols-2 gap-2 md:hidden">
                       <button
                         type="button"
                         onClick={handleMoveNextToTomorrow}
@@ -1278,8 +1278,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
               )}
 
               {/* Mobile Live Summary + Primary Save Button (Desktop Save CTA lives right here too!) */}
-              <div className="pt-2 lg:pt-0 border-t lg:border-t-0 border-outline space-y-3">
-                <div className="flex lg:hidden items-center justify-between text-xs text-on-surface-variant tabular-nums">
+              <div className="pt-2 md:pt-0 border-t md:border-t-0 border-outline space-y-3">
+                <div className="flex md:hidden items-center justify-between text-xs text-on-surface-variant tabular-nums">
                   <span>
                     {ka.booking.totalDuration}:{' '}
                     <strong className="text-on-surface">{formatDurationKa(totalDuration)}</strong>
@@ -1300,7 +1300,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full h-12 rounded-2xl lg:rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white font-bold text-sm transition-colors shadow-sm cursor-pointer"
+                  className="w-full h-12 rounded-2xl md:rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white font-bold text-sm transition-colors shadow-sm cursor-pointer"
                 >
                   {editingAppointment ? ka.booking.updateBooking : 'ვიზიტის შენახვა'}
                 </button>

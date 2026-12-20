@@ -220,12 +220,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
 
   return (
     <div
-      className="space-y-4 lg:space-y-5 touch-pan-y"
+      className="space-y-4 md:space-y-5 touch-pan-y"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Desktop Header + Period Selector (lg+ ONLY) */}
-      <div className="hidden lg:flex items-center justify-between gap-4">
+      {/* Desktop Header + Period Selector (md+ ONLY) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
             ფინანსური სტატისტიკა
@@ -238,7 +238,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         <div
           role="tablist"
           aria-label="პერიოდის არჩევა"
-          className="p-1 rounded-xl bg-surface-card border border-outline grid grid-cols-3 gap-1 w-64"
+          className="p-1 rounded-xl bg-surface-card border border-outline grid grid-cols-3 gap-1 w-60 lg:w-64"
         >
           {periods.map((p) => {
             const active = period === p.id;
@@ -262,11 +262,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </div>
 
-      {/* Mobile Period Segmented Tabs (< lg only — unchanged) */}
+      {/* Mobile Period Segmented Tabs (< md only — unchanged) */}
       <div
         role="tablist"
         aria-label="პერიოდის არჩევა"
-        className="lg:hidden p-1 rounded-2xl bg-surface-variant border border-outline/60 grid grid-cols-3 gap-1"
+        className="md:hidden p-1 rounded-2xl bg-surface-variant border border-outline/60 grid grid-cols-3 gap-1"
       >
         {periods.map((p) => {
           const active = period === p.id;
@@ -289,16 +289,16 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         })}
       </div>
 
-      {/* DESKTOP Full-Width Dark Espresso Hero Card (lg+ ONLY) */}
+      {/* DESKTOP Full-Width Dark Espresso Hero Card (md+ ONLY) */}
       <section
         aria-label="ანალიტიკის მთავარი მაჩვენებლები"
-        className="hidden lg:flex items-center justify-between gap-8 rounded-2xl bg-[#33221C] text-white p-6 shadow-sm"
+        className="hidden md:flex flex-wrap lg:flex-nowrap items-center justify-between gap-5 lg:gap-8 rounded-2xl bg-[#33221C] text-white p-5 lg:p-6 shadow-sm"
       >
         {/* Left: სუფთა მოგება ₾ + soft green % profit-margin pill */}
         <div className="min-w-0">
           <div className="text-xs font-medium text-white/70">{ka.analytics.netProfitTitle}</div>
-          <div className="flex items-baseline gap-3 mt-1.5">
-            <span className="text-4xl font-bold tabular-nums tracking-tight leading-none">
+          <div className="flex flex-wrap items-baseline gap-3 mt-1.5">
+            <span className="text-3xl lg:text-4xl font-bold tabular-nums tracking-tight leading-none">
               {metrics.netProfit.toLocaleString('ka-GE')} {ka.units.gel}
             </span>
             <span className="px-2.5 py-1 rounded-full bg-[#EAF5EE] text-[#1E4A33] text-xs font-bold tabular-nums">
@@ -308,7 +308,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
 
         {/* Right: 3 crisp columns (შემოსავალი | საწვავი/გზა | პარკინგი) */}
-        <div className="grid grid-cols-3 gap-8 shrink-0 border-l border-white/15 pl-8">
+        <div className="grid grid-cols-3 gap-5 lg:gap-8 shrink-0 lg:border-l lg:border-white/15 lg:pl-8">
           <div>
             <div className="flex items-center gap-1.5 text-xs text-white/70">
               <Banknote className="w-3.5 h-3.5 text-[#E8B4A6]" />
@@ -341,8 +341,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </section>
 
-      {/* Mobile Dark Boutique Gradient Net Profit Hero Card (< lg only — unchanged) */}
-      <section className="lg:hidden eko-profit-hero rounded-3xl p-4 sm:p-5 text-[#FAF8F5] shadow-md space-y-4">
+      {/* Mobile Dark Boutique Gradient Net Profit Hero Card (< md only — unchanged) */}
+      <section className="md:hidden eko-profit-hero rounded-3xl p-4 sm:p-5 text-[#FAF8F5] shadow-md space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-xs font-medium text-[#FAF8F5]/75">
@@ -396,8 +396,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </section>
 
-      {/* Mobile Secondary Travel & Fuel KPI Strip (< lg only — unchanged) */}
-      <div className="lg:hidden grid grid-cols-3 gap-2.5">
+      {/* Mobile Secondary Travel & Fuel KPI Strip (< md only — unchanged) */}
+      <div className="md:hidden grid grid-cols-3 gap-2.5">
         <div className="rounded-2xl bg-surface-card border border-outline p-3">
           <div className="text-[11px] text-on-surface-variant">{ka.analytics.totalVisits}</div>
           <div className="text-lg font-bold text-on-surface tabular-nums mt-0.5">
@@ -418,10 +418,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </div>
 
-      {/* 2-Column Grid Below on Desktop (lg:grid-cols-2 lg:gap-5): Left Revenue vs Expense Chart | Right District Progress Bars */}
-      <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-stretch">
+      {/* 2-Column Grid Below on Desktop (md:grid-cols-2): Left Revenue vs Expense Chart | Right District Progress Bars */}
+      <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 md:gap-4 lg:gap-5 md:items-stretch">
         {/* Left: Recharts Revenue vs Expense Bar Chart */}
-        <section className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 flex flex-col">
+        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 flex flex-col min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-on-surface">{ka.analytics.chartTitle}</h2>
             <div className="flex items-center gap-3 text-xs font-medium text-on-surface-variant">
@@ -436,7 +436,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
             </div>
           </div>
 
-          <div className="h-56 lg:h-[300px] w-full flex-1">
+          <div className="h-56 md:h-[280px] lg:h-[300px] w-full flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
@@ -488,7 +488,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </section>
 
         {/* Right: City & District Revenue Breakdown */}
-        <section className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4">
+        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 min-w-0">
           <h2 className="text-base font-bold text-on-surface">
             {ka.analytics.districtBreakdownTitle}
           </h2>
