@@ -112,18 +112,20 @@ export const ToastBanner: React.FC<{
         : 'bg-fits-container text-on-fits-container border-fits/30';
 
   return (
-    <div className="fixed bottom-[calc(5.25rem+var(--app-safe-bottom))] lg:bottom-6 right-4 left-4 lg:left-auto lg:w-96 z-50 pointer-events-none flex justify-center lg:justify-end">
+    <div className="fixed bottom-[calc(5.25rem+var(--app-safe-bottom))] lg:bottom-6 right-3 left-3 lg:left-auto lg:right-4 lg:w-96 z-50 pointer-events-none flex justify-center lg:justify-end">
       <div
         role="status"
-        className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl border shadow-lg text-sm font-semibold ${toneClasses}`}
+        className={`pointer-events-auto w-full max-w-full flex items-start gap-2.5 px-3.5 py-3 rounded-2xl border shadow-lg text-xs sm:text-sm font-semibold ${toneClasses}`}
       >
-        <CheckCircle2 className="w-4 h-4 shrink-0" />
-        <span className="flex-1 min-w-0 leading-snug">{message}</span>
+        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+        <span className="flex-1 min-w-0 leading-snug break-words [overflow-wrap:anywhere]">
+          {message}
+        </span>
         <button
           type="button"
           onClick={onDismiss}
           aria-label={ka.common.close}
-          className="p-1 rounded-lg hover:bg-black/5"
+          className="p-1 rounded-lg hover:bg-black/5 shrink-0"
         >
           <X className="w-4 h-4" />
         </button>

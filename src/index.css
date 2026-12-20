@@ -33,6 +33,7 @@
 }
 
 :root {
+  color-scheme: light;
   --eko-surface: #FAF8F5;
   --eko-surface-card: #FFFFFF;
   --eko-surface-variant: #F3EDE6;
@@ -64,6 +65,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --eko-surface: #161311;
   --eko-surface-card: #211C19;
   --eko-surface-variant: #2B2420;

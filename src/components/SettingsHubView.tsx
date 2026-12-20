@@ -19,6 +19,7 @@ import {
   FileUp,
   Navigation,
   Bell,
+  ExternalLink,
 } from 'lucide-react';
 import {
   BackupFrequency,
@@ -30,7 +31,8 @@ import {
 import { ka } from '../locales/ka';
 import { getActiveCar } from '../utils/scheduling';
 import { formatBackupDateKa } from '../utils/backupUtils';
-import { CURRENT_APP_VERSION } from '../services/updater';
+import { getPlatformUpdatePolicy, isNativePlatformSafe } from '../utils/platform';
+import { CURRENT_APP_VERSION, LATEST_RELEASE_URL } from '../services/updater';
 import { NumericInput } from './CommonUI';
 
 interface SettingsHubViewProps {
@@ -39,6 +41,7 @@ interface SettingsHubViewProps {
   userEmail: string | null;
   isSigningIn: boolean;
   mapsConfigured: boolean;
+  isNativeApp?: boolean;
   checkingUpdate: boolean;
   backupBusy: 'idle' | 'saving' | 'restoring';
   gpsPermissions: GpsPermissionsState;
@@ -87,6 +90,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   userEmail,
   isSigningIn,
   mapsConfigured,
+  isNativeApp = isNativePlatformSafe(),
   checkingUpdate,
   backupBusy,
   gpsPermissions,
@@ -108,6 +112,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onResetSampleData,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
 
   const activeCar = getActiveCar(settings);
   const transportSummary =
@@ -183,11 +188,11 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           {ka.settings.recurringCardHint}
         </p>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
+        <div className="grid grid-cols-2 gap-3 items-end">
+          <div className="min-w-0">
             <label
               htmlFor="settings-recurring-min"
-              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+              className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
             >
               {ka.settings.recurringMinDaysLabel}
             </label>
@@ -205,10 +210,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="settings-recurring-max"
-              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+              className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
             >
               {ka.settings.recurringMaxDaysLabel}
             </label>
@@ -239,11 +244,11 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           {ka.settings.workingHoursHint}
         </p>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
+        <div className="grid grid-cols-2 gap-3 items-end">
+          <div className="min-w-0">
             <label
               htmlFor="settings-work-start"
-              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+              className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
             >
               {ka.settings.workStartLabel}
             </label>
@@ -259,10 +264,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="settings-work-end"
-              className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+              className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
             >
               {ka.settings.workEndLabel}
             </label>
@@ -585,21 +590,48 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           </div>
         </div>
 
-        {/* Check for Updates & Version History Buttons */}
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            disabled={checkingUpdate}
-            onClick={onCheckUpdate}
-            className="w-full h-11 rounded-2xl bg-surface-variant hover:bg-outline/60 text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors border border-outline/60"
-          >
-            <Download className="w-4 h-4 text-primary-deep" />
-            <span>
-              {checkingUpdate
-                ? ka.settings.checkingUpdates
-                : ka.settings.checkUpdatesBtn(CURRENT_APP_VERSION)}
-            </span>
-          </button>
+        {/* Update Status / Check for Updates & Version History */}
+        <div className="space-y-2.5 pt-1">
+          {updatePolicy.showManualCheckButton ? (
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={onCheckUpdate}
+              className="w-full h-11 rounded-2xl bg-surface-variant hover:bg-outline/60 text-on-surface text-sm font-semibold flex items-center justify-center gap-2 transition-colors border border-outline/60"
+            >
+              <Download className="w-4 h-4 text-primary-deep" />
+              <span>
+                {checkingUpdate
+                  ? ka.settings.checkingUpdates
+                  : ka.settings.checkUpdatesBtn(CURRENT_APP_VERSION)}
+              </span>
+            </button>
+          ) : (
+            <div className="space-y-2">
+              {updatePolicy.showWebUpToDateStatus && (
+                <div className="rounded-2xl bg-surface-variant/65 border border-outline/60 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                  <span className="text-xs font-medium text-on-surface leading-snug min-w-0">
+                    {ka.settings.webVersionAutoUpdated}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-fits-container text-on-fits-container text-[11px] font-semibold shrink-0 whitespace-nowrap">
+                    {ka.settings.webVersionUpToDateBadge}
+                  </span>
+                </div>
+              )}
+
+              {updatePolicy.showAndroidApkDownloadLink && (
+                <a
+                  href={LATEST_RELEASE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-10 rounded-xl bg-surface-card hover:bg-surface-variant/70 text-on-surface-variant hover:text-on-surface text-xs font-semibold flex items-center justify-between px-3.5 transition-colors border border-outline/80"
+                >
+                  <span className="truncate">{ka.settings.downloadAndroidApkLink}</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                </a>
+              )}
+            </div>
+          )}
 
           <button
             type="button"

@@ -87,6 +87,7 @@ import {
   notifyOtaReady,
   shouldShowPostUpdateModal,
 } from './services/updater';
+import { getPlatformUpdatePolicy, isNativePlatformSafe } from './utils/platform';
 import type { ReleaseEntry } from './utils/changelogParser';
 import {
   calculateHourlyParking,
@@ -239,6 +240,9 @@ function EkoNailsWorkspace() {
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(
     null
   );
+  const isNativeApp = isNativePlatformSafe();
+  const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
+
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [isUpdatingOta, setIsUpdatingOta] = useState(false);
@@ -320,35 +324,40 @@ function EkoNailsWorkspace() {
     localStorage.setItem(LS_KEYS.appointments, JSON.stringify(appointments));
   }, [appointments]);
 
-  // Online/Offline listener + OTA ready + Maps status + Background Releases & Update check
+  // Online/Offline listener + Maps status + Native-only OTA ready & GitHub Release Update check
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
 
-    void notifyOtaReady();
     void checkMapsApiStatus().then(setMapsConfigured);
 
     let cancelled = false;
-    void fetchReleaseHistory(10).then(({ releases, source }) => {
-      if (cancelled) return;
-      setReleaseHistory(releases);
-      setReleaseSource(source);
-      setWhatsNewRelease((current) =>
-        current ? getReleaseForVersion(CURRENT_APP_VERSION, releases) : null
-      );
-    });
+    const nativePolicy = getPlatformUpdatePolicy(isNativePlatformSafe());
 
-    void checkForAppUpdate().then((result) => {
-      if (cancelled) return;
-      if (result.hasUpdate) {
-        setUpdateInfo(result);
-        if (!shouldShowPostUpdateModal(CURRENT_APP_VERSION)) {
-          setIsUpdateModalOpen(true);
+    if (nativePolicy.enableAutoUpdateCheck) {
+      void notifyOtaReady();
+
+      void fetchReleaseHistory(10).then(({ releases, source }) => {
+        if (cancelled) return;
+        setReleaseHistory(releases);
+        setReleaseSource(source);
+        setWhatsNewRelease((current) =>
+          current ? getReleaseForVersion(CURRENT_APP_VERSION, releases) : null
+        );
+      });
+
+      void checkForAppUpdate().then((result) => {
+        if (cancelled) return;
+        if (result.hasUpdate) {
+          setUpdateInfo(result);
+          if (!shouldShowPostUpdateModal(CURRENT_APP_VERSION)) {
+            setIsUpdateModalOpen(true);
+          }
         }
-      }
-    });
+      });
+    }
 
     return () => {
       cancelled = true;
@@ -2190,6 +2199,7 @@ function EkoNailsWorkspace() {
   }, []);
 
   const handleCheckUpdate = async () => {
+    if (!updatePolicy.showManualCheckButton) return;
     setCheckingUpdate(true);
     try {
       const result = await checkForAppUpdate();
@@ -2205,7 +2215,7 @@ function EkoNailsWorkspace() {
   };
 
   const handlePerformUpdate = async () => {
-    if (!updateInfo) return;
+    if (!updatePolicy.showUpdateModal || !updateInfo) return;
     if (updateInfo.otaBundleUrl) {
       setIsUpdatingOta(true);
       try {
@@ -2235,7 +2245,7 @@ function EkoNailsWorkspace() {
   const handleDismissWhatsNew = () => {
     markVersionAsSeen(CURRENT_APP_VERSION);
     setWhatsNewRelease(null);
-    if (updateInfo?.hasUpdate) {
+    if (updatePolicy.showUpdateModal && updateInfo?.hasUpdate) {
       setIsUpdateModalOpen(true);
     }
   };
@@ -2290,16 +2300,18 @@ function EkoNailsWorkspace() {
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
-      <UpdateBanner
-        updateInfo={updateInfo}
-        onDismiss={() => setUpdateInfo(null)}
-        onOpenDetails={() => setIsUpdateModalOpen(true)}
-        onApplyOta={
-          updateInfo?.otaBundleUrl
-            ? () => void handlePerformUpdate()
-            : undefined
-        }
-      />
+      {updatePolicy.showUpdateBanner && (
+        <UpdateBanner
+          updateInfo={updateInfo}
+          onDismiss={() => setUpdateInfo(null)}
+          onOpenDetails={() => setIsUpdateModalOpen(true)}
+          onApplyOta={
+            updateInfo?.otaBundleUrl
+              ? () => void handlePerformUpdate()
+              : undefined
+          }
+        />
+      )}
 
       <TopBar
         theme={theme}
@@ -2356,6 +2368,7 @@ function EkoNailsWorkspace() {
                 userEmail={firebaseUser?.email || null}
                 isSigningIn={isSigningIn}
                 mapsConfigured={mapsConfigured}
+                isNativeApp={isNativeApp}
                 checkingUpdate={checkingUpdate}
                 backupBusy={backupBusy}
                 gpsPermissions={gpsPermissions}
@@ -2485,13 +2498,15 @@ function EkoNailsWorkspace() {
         onConfirmSave={handleConfirmBookingSave}
       />
 
-      <UpdateAvailableModal
-        updateInfo={updateInfo}
-        isOpen={isUpdateModalOpen}
-        isUpdatingOta={isUpdatingOta}
-        onClose={() => setIsUpdateModalOpen(false)}
-        onUpdateNow={() => void handlePerformUpdate()}
-      />
+      {updatePolicy.showUpdateModal && (
+        <UpdateAvailableModal
+          updateInfo={updateInfo}
+          isOpen={isUpdateModalOpen}
+          isUpdatingOta={isUpdatingOta}
+          onClose={() => setIsUpdateModalOpen(false)}
+          onUpdateNow={() => void handlePerformUpdate()}
+        />
+      )}
 
       <PostUpdateWhatsNewModal
         release={whatsNewRelease}

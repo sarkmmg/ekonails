@@ -892,11 +892,11 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
           {/* Date & Start Time */}
           <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <div className="min-w-0">
                 <label
                   htmlFor="booking-date"
-                  className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+                  className="block text-xs leading-snug font-semibold text-on-surface-variant mb-1.5"
                 >
                   {ka.booking.dateLabel}
                 </label>
@@ -908,10 +908,10 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                   className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="booking-time"
-                  className="block text-xs font-semibold text-on-surface-variant mb-1.5"
+                  className="block text-xs leading-snug font-semibold text-on-surface-variant mb-1.5"
                 >
                   {ka.booking.startTimeLabel}
                 </label>

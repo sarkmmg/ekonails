@@ -6,12 +6,19 @@ import {
   ReleaseEntry,
 } from '../utils/changelogParser';
 import { evaluatePostUpdatePrompt } from '../utils/uiHelpers';
+import {
+  buildLatestReleaseUrl,
+  DEFAULT_GITHUB_REPO,
+  isNativePlatformSafe,
+} from '../utils/platform';
 
 export const CURRENT_APP_VERSION = normalizeVersion(
   (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0'
 );
 const GITHUB_REPO =
-  (import.meta.env.VITE_GITHUB_REPO as string | undefined) || 'ekonails/ekonails-android';
+  (import.meta.env.VITE_GITHUB_REPO as string | undefined) || DEFAULT_GITHUB_REPO;
+
+export const LATEST_RELEASE_URL = buildLatestReleaseUrl(GITHUB_REPO);
 
 export const LAST_SEEN_VERSION_KEY = 'ekonails_last_seen_version';
 const CACHED_RELEASES_KEY = 'ekonails_cached_releases_v1';
@@ -201,20 +208,20 @@ interface CapacitorUpdaterPlugin {
 }
 
 function getCapacitorUpdater(): CapacitorUpdaterPlugin | null {
+  if (!isNativePlatformSafe()) return null;
   const win = window as unknown as {
     Capacitor?: {
-      isNativePlatform?: () => boolean;
       Plugins?: { CapacitorUpdater?: CapacitorUpdaterPlugin };
     };
   };
-  if (!win.Capacitor?.isNativePlatform?.()) return null;
-  return win.Capacitor.Plugins?.CapacitorUpdater || null;
+  return win.Capacitor?.Plugins?.CapacitorUpdater || null;
 }
 
 /**
  * Notify @capgo/capacitor-updater that the current bundle booted cleanly so rollback is cancelled.
  */
 export async function notifyOtaReady(): Promise<void> {
+  if (!isNativePlatformSafe()) return;
   try {
     const updater = getCapacitorUpdater();
     if (updater) {
@@ -227,10 +234,26 @@ export async function notifyOtaReady(): Promise<void> {
 
 /**
  * Check latest GitHub Release for newer Android APK / OTA web bundle and parse its Release Notes.
+ * Strictly restricted to Native Capacitor builds — returns no update without fetching on Web.
  */
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const checkedAt = new Date().toISOString();
   const emptyParsed = parseReleaseNotes('');
+
+  if (!isNativePlatformSafe()) {
+    return {
+      currentVersion: CURRENT_APP_VERSION,
+      latestVersion: CURRENT_APP_VERSION,
+      hasUpdate: false,
+      releaseName: `EkoNails v${CURRENT_APP_VERSION}`,
+      publishedAt: '',
+      releaseNotes: '',
+      parsedNotes: emptyParsed,
+      apkDownloadUrl: LATEST_RELEASE_URL,
+      otaBundleUrl: null,
+      checkedAt,
+    };
+  }
 
   try {
     const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {

@@ -198,7 +198,7 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
       aria-label="ქვედა ნავიგაცია"
       className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[var(--app-safe-bottom)]"
     >
-      <div className="max-w-md mx-auto h-[68px] px-1.5 grid grid-cols-[1fr_1fr_56px_1fr_1.15fr] gap-0.5 items-center">
+      <div className="max-w-md mx-auto min-h-[68px] py-1 px-1 grid grid-cols-[1fr_1fr_56px_1fr_1.15fr] gap-0.5 items-center">
         {leftItems.map((item) => {
           const Icon = item.icon;
           const active = !isSettingsOpen && activeTab === item.id;
@@ -207,27 +207,27 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-colors ${
+              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl transition-colors ${
                 active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10px] leading-tight font-semibold tracking-[-0.01em] truncate max-w-full">
+              <span className="text-[9.5px] leading-tight font-semibold tracking-[-0.02em] truncate max-w-full">
                 {item.label}
               </span>
             </button>
           );
         })}
 
-        {/* Elevated Center + FAB */}
+        {/* Elevated Center + FAB — fixed px dimensions prevent oval distortion under enlarged OS fonts */}
         <div className="flex items-center justify-center">
           <button
             type="button"
             onClick={onOpenNewBooking}
             aria-label={ka.nav.addBooking}
-            className="-mt-6 w-14 h-14 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_18px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform"
+            className="-mt-6 w-[52px] h-[52px] shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_18px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform"
           >
-            <Plus className="w-7 h-7 stroke-[2.4]" />
+            <Plus className="w-[24px] h-[24px] stroke-[2.5]" />
           </button>
         </div>
 
@@ -240,12 +240,12 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl transition-colors ${
+              className={`min-w-0 flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl transition-colors ${
                 active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10px] leading-tight font-semibold tracking-[-0.01em] truncate max-w-full">
+              <span className="text-[9.5px] leading-tight font-semibold tracking-[-0.02em] truncate max-w-full">
                 {item.label}
               </span>
             </button>
