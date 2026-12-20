@@ -16,7 +16,7 @@ import {
   ParkingCircle,
   Send,
 } from 'lucide-react';
-import { Appointment, UserSettings } from '../types';
+import { Appointment, Client, UserSettings } from '../types';
 import { ka } from '../locales/ka';
 import {
   addDaysToIso,
@@ -34,11 +34,14 @@ import {
   buildWhatsAppUrl,
 } from '../services/routing';
 import { getLocalIsoDate } from '../data/sampleData';
+import { ClientAvatar } from './CommonUI';
+import { normalizePhoneKey } from '../utils/phoneMatch';
 
 interface ScheduleViewProps {
   selectedDate: string;
   onSelectDate: (iso: string) => void;
   appointments: Appointment[];
+  clients: Client[];
   settings: UserSettings;
   onEditAppointment: (apt: Appointment) => void;
   onDeleteAppointment: (apt: Appointment) => void;
@@ -51,6 +54,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   selectedDate,
   onSelectDate,
   appointments,
+  clients,
   settings,
   onEditAppointment,
   onDeleteAppointment,
@@ -59,6 +63,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onOpenNewBooking,
 }) => {
   const [messageMenuAptId, setMessageMenuAptId] = useState<string | null>(null);
+  const clientLookup = useMemo(() => {
+    const byId = new Map<string, Client>();
+    const byPhone = new Map<string, Client>();
+    for (const c of clients) {
+      byId.set(c.id, c);
+      const phoneKey = normalizePhoneKey(c.phone);
+      if (phoneKey) byPhone.set(phoneKey, c);
+    }
+    return { byId, byPhone };
+  }, [clients]);
   const todayIso = getLocalIsoDate(0);
 
   const datePills = useMemo(() => {
@@ -246,6 +260,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             const miniMapEmbedUrl = buildGoogleMapsMiniEmbedUrl(apt.city, apt.district, apt.street);
             const isTransit = settings.transportMode === 'transit';
             const isMsgOpen = messageMenuAptId === apt.id;
+            const matchedClient =
+              (apt.clientId ? clientLookup.byId.get(apt.clientId) : undefined) ||
+              clientLookup.byPhone.get(normalizePhoneKey(apt.clientPhone));
 
             return (
               <React.Fragment key={apt.id}>
@@ -351,15 +368,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                   {/* Client name & address */}
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-bold text-on-surface leading-snug">
-                        {apt.clientName}
-                      </h3>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant">
-                        {apt.city === 'თბილისი' && apt.district
-                          ? `${apt.city} • ${apt.district}`
-                          : apt.city}
-                      </span>
+                    <div className="flex items-center gap-2.5">
+                      <ClientAvatar client={matchedClient} name={apt.clientName} size="sm" />
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <h3 className="text-base font-bold text-on-surface leading-snug">
+                          {apt.clientName}
+                        </h3>
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant">
+                          {apt.city === 'თბილისი' && apt.district
+                            ? `${apt.city} • ${apt.district}`
+                            : apt.city}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex items-start gap-1.5 text-sm text-on-surface-variant">
@@ -425,11 +445,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     </span>
                   </div>
 
-                  {/* 1-Tap Communication & Navigation Bar */}
+                  {/* 1-Tap Communication Bar */}
                   <div className="pt-2 border-t border-outline/70 flex flex-wrap items-center gap-2">
                     <a
                       href={buildTelUrl(apt.clientPhone)}
-                      className="flex-1 min-w-[92px] h-9 px-3 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-outline/50 transition-colors"
+                      className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-outline/50 transition-colors"
                     >
                       <Phone className="w-3.5 h-3.5 text-primary-deep" />
                       <span>{ka.schedule.call}</span>
@@ -438,21 +458,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
-                      className="flex-1 min-w-[96px] h-9 px-3 rounded-xl bg-fits-container text-on-fits-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                      className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-fits-container text-on-fits-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span>{ka.schedule.whatsapp}</span>
                     </button>
 
-                    <a
-                      href={mapsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-1 min-w-[92px] h-9 px-3 rounded-xl bg-primary-container text-on-primary-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
-                    >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>{ka.schedule.navigate}</span>
-                    </a>
+                    {!miniMapEmbedUrl && (
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 min-w-[92px] h-9 px-3 rounded-xl bg-primary-container text-on-primary-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>{ka.schedule.navigate}</span>
+                      </a>
+                    )}
                   </div>
 
                   {/* Pre-filled Georgian WhatsApp / SMS Quick Templates */}

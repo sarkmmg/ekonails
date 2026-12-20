@@ -42,7 +42,11 @@ import {
 } from '../utils/smartScheduling';
 import { getLocalIsoDate } from '../data/sampleData';
 import { computeRouteWithFallback, fetchPlaceAutocomplete } from '../services/routing';
-import { LocationAutocompleteInput, NumericInput } from './CommonUI';
+import {
+  ClientAvatarUploader,
+  LocationAutocompleteInput,
+  NumericInput,
+} from './CommonUI';
 
 export interface BookingResolutionPayload {
   appointment: Appointment;
@@ -87,6 +91,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const [selectedClientId, setSelectedClientId] = useState<string>('');
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
+  const [clientAvatar64, setClientAvatar64] = useState('');
+  const [clientAvatar128, setClientAvatar128] = useState('');
   const [city, setCity] = useState('თბილისი');
   const [district, setDistrict] = useState('საბურთალო');
   const [street, setStreet] = useState('');
@@ -122,6 +128,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     if (!isOpen) return;
     setValidationError(null);
     setPendingOffHoursPayload(null);
+    setClientAvatar64('');
+    setClientAvatar128('');
 
     if (editingAppointment) {
       setClientMode(editingAppointment.clientId ? 'existing' : 'new');
@@ -478,6 +486,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
         lng: targetCoords.lng,
         status: 'scheduled',
         lastVisitDate: '',
+        avatar64: clientAvatar64,
+        avatar128: clientAvatar128,
       };
     }
 
@@ -645,6 +655,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                     setSelectedClientId('');
                     setClientName('');
                     setClientPhone('');
+                    setClientAvatar64('');
+                    setClientAvatar128('');
                     setStreet('');
                     setApartment('');
                     setAccessNotes('');
@@ -707,6 +719,19 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                 />
               </div>
             </div>
+
+            {clientMode === 'new' && !editingAppointment && (
+              <ClientAvatarUploader
+                compact
+                name={clientName}
+                avatar64={clientAvatar64}
+                avatar128={clientAvatar128}
+                onChange={({ avatar64: next64, avatar128: next128 }) => {
+                  setClientAvatar64(next64);
+                  setClientAvatar128(next128);
+                }}
+              />
+            )}
           </div>
 
           {/* All-Georgia Live Location Autocomplete */}

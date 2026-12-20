@@ -124,6 +124,7 @@ service cloud.firestore {
           'street', 'apartment', 'accessNotes', 'nailNotes',
           'lat', 'lng', 'status', 'lastVisitDate',
           'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
+          'avatar64', 'avatar128',
           'createdAt', 'updatedAt'
         ])
         && data.id == clientId
@@ -146,6 +147,8 @@ service cloud.firestore {
         && (!('customIntervalDays' in data) || (data.customIntervalDays is number && data.customIntervalDays >= 0 && data.customIntervalDays <= 365))
         && (!('hasRegularServices' in data) || data.hasRegularServices is bool)
         && (!('regularServiceIds' in data) || (data.regularServiceIds is list && data.regularServiceIds.size() <= 15))
+        && (!('avatar64' in data) || (data.avatar64 is string && data.avatar64.size() <= 16000))
+        && (!('avatar128' in data) || (data.avatar128 is string && data.avatar128.size() <= 32000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -283,6 +286,7 @@ service cloud.firestore {
           'name', 'phone', 'city', 'district', 'street', 'apartment',
           'accessNotes', 'nailNotes', 'lat', 'lng', 'status', 'lastVisitDate',
           'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
+          'avatar64', 'avatar128',
           'updatedAt'
         ]);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(clientId);

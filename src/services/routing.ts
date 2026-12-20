@@ -1,5 +1,6 @@
 import { RouteEstimate, TransportMode } from '../types';
 import { estimateOfflineRoute } from '../utils/scheduling';
+import { isClientMapsKeyConfigured } from '../utils/firebaseConfig';
 import {
   buildExactGoogleMapsSearchUrl,
   buildGoogleMapsMiniEmbedUrl,
@@ -18,6 +19,10 @@ let mapsRouteBlocked = false;
 let mapsAutocompleteBlocked = false;
 
 export async function checkMapsApiStatus(): Promise<boolean> {
+  const clientKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+  if (isClientMapsKeyConfigured(clientKey)) {
+    return true;
+  }
   try {
     const res = await fetch('/api/maps/status');
     if (!res.ok) return false;

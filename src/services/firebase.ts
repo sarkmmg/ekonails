@@ -1,8 +1,13 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
   User,
@@ -30,19 +35,35 @@ import {
 import firebaseConfigJson from '../../firebase-applet-config.json';
 import { Appointment, Client, ServiceItem, UserSettings } from '../types';
 import { buildCloudSettingsPayload, normalizeUserSettings } from '../utils/settingsSync';
+import {
+  FirebaseAppletConfig,
+  isNativeGoogleCancelError,
+  resolveFirebaseConfig,
+  resolveGoogleWebClientId,
+  shouldFallbackToRedirect,
+} from '../utils/firebaseConfig';
+import {
+  MAX_AVATAR_128_LENGTH,
+  MAX_AVATAR_64_LENGTH,
+  sanitizeAvatarDataUrl,
+} from '../utils/avatarUtils';
 
-interface FirebaseAppletConfig {
-  projectId: string;
-  appId: string;
-  apiKey: string;
-  authDomain: string;
-  firestoreDatabaseId?: string;
-  storageBucket?: string;
-  messagingSenderId?: string;
-  oAuthClientId?: string;
-}
+const envFirebaseVars = {
+  VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
+  VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined,
+  VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined,
+  VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined,
+  VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as
+    | string
+    | undefined,
+  VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID as string | undefined,
+  VITE_FIREBASE_DATABASE_ID: import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined,
+};
 
-const firebaseConfig = firebaseConfigJson as FirebaseAppletConfig;
+const { config: firebaseConfig } = resolveFirebaseConfig(
+  envFirebaseVars,
+  firebaseConfigJson as FirebaseAppletConfig
+);
 
 export enum OperationType {
   CREATE = 'create',
@@ -74,6 +95,7 @@ let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 let initialized = false;
+let nativeGoogleInitialized = false;
 
 // In-memory OAuth access token for Google Calendar & Drive (NEVER stored in localStorage/sessionStorage)
 let cachedGoogleAccessToken: string | null = null;
@@ -172,25 +194,21 @@ export function subscribeAuth(callback: (user: User | null) => void): Unsubscrib
   });
 }
 
-export async function signInWithGoogle(
-  requestCalendarScope = true,
-  requestDriveScope = true
-): Promise<{
-  user: User;
+export async function consumeGoogleRedirectResult(): Promise<{
+  user: User | null;
   accessToken: string | null;
 }> {
+  if (Capacitor.isNativePlatform()) {
+    return { user: null, accessToken: cachedGoogleAccessToken };
+  }
   ensureFirebaseInit();
   if (!auth) {
-    throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
+    return { user: null, accessToken: null };
   }
-  const provider = new GoogleAuthProvider();
-  if (requestCalendarScope) {
-    provider.addScope('https://www.googleapis.com/auth/calendar.events');
+  const result = await getRedirectResult(auth);
+  if (!result) {
+    return { user: null, accessToken: cachedGoogleAccessToken };
   }
-  if (requestDriveScope) {
-    provider.addScope('https://www.googleapis.com/auth/drive.file');
-  }
-  const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (credential?.accessToken) {
     cachedGoogleAccessToken = credential.accessToken;
@@ -201,9 +219,147 @@ export async function signInWithGoogle(
   };
 }
 
+async function signInWithGoogleNative(
+  firebaseAuth: Auth,
+  requestCalendarScope: boolean,
+  requestDriveScope: boolean
+): Promise<{ user: User; accessToken: string | null }> {
+  const webClientId = resolveGoogleWebClientId(
+    import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID as string | undefined,
+    firebaseConfig.oAuthClientId
+  );
+
+  if (!webClientId) {
+    const err = new Error('Missing VITE_GOOGLE_OAUTH_CLIENT_ID') as Error & { code?: string };
+    err.code = 'auth/missing-google-client-id';
+    throw err;
+  }
+
+  if (!nativeGoogleInitialized) {
+    await SocialLogin.initialize({
+      google: {
+        webClientId,
+        mode: 'online',
+      },
+    });
+    nativeGoogleInitialized = true;
+  }
+
+  const baseScopes = ['email', 'profile'];
+  const requestedScopes = [...baseScopes];
+  if (requestCalendarScope) {
+    requestedScopes.push('https://www.googleapis.com/auth/calendar.events');
+  }
+  if (requestDriveScope) {
+    requestedScopes.push('https://www.googleapis.com/auth/drive.file');
+  }
+
+  let loginResponse;
+  try {
+    loginResponse = await SocialLogin.login({
+      provider: 'google',
+      options: {
+        scopes: requestedScopes,
+        style: 'standard',
+        filterByAuthorizedAccounts: false,
+        autoSelectEnabled: false,
+      },
+    });
+  } catch (err) {
+    // If extended Calendar/Drive scopes fail on Android (not user cancel), retry with basic login scopes
+    if (requestedScopes.length > baseScopes.length && !isNativeGoogleCancelError(err)) {
+      loginResponse = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          scopes: baseScopes,
+          style: 'standard',
+          filterByAuthorizedAccounts: false,
+          autoSelectEnabled: false,
+        },
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  if (loginResponse.result.responseType !== 'online' || !loginResponse.result.idToken) {
+    throw new Error('Google ID Token ვერ მოიძებნა.');
+  }
+
+  const idToken = loginResponse.result.idToken;
+  const accessToken = loginResponse.result.accessToken?.token || null;
+  const credential = GoogleAuthProvider.credential(idToken, accessToken || undefined);
+  const firebaseRes = await signInWithCredential(firebaseAuth, credential);
+
+  if (accessToken) {
+    cachedGoogleAccessToken = accessToken;
+  }
+
+  return {
+    user: firebaseRes.user,
+    accessToken: cachedGoogleAccessToken,
+  };
+}
+
+export async function signInWithGoogle(
+  requestCalendarScope = true,
+  requestDriveScope = true
+): Promise<{
+  user: User | null;
+  accessToken: string | null;
+  redirected?: boolean;
+}> {
+  ensureFirebaseInit();
+  if (!auth) {
+    throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
+  }
+
+  // On Capacitor Android/iOS, always use native Google Sign-In -> Firebase credential exchange.
+  // Firebase Web popup/redirect opens external Chrome on firebaseapp.com/__/auth/handler and fails.
+  if (Capacitor.isNativePlatform()) {
+    return signInWithGoogleNative(auth, requestCalendarScope, requestDriveScope);
+  }
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  if (requestCalendarScope) {
+    provider.addScope('https://www.googleapis.com/auth/calendar.events');
+  }
+  if (requestDriveScope) {
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
+  }
+
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedGoogleAccessToken = credential.accessToken;
+    }
+    return {
+      user: result.user,
+      accessToken: cachedGoogleAccessToken,
+    };
+  } catch (error) {
+    if (shouldFallbackToRedirect(error)) {
+      await signInWithRedirect(auth, provider);
+      return {
+        user: null,
+        accessToken: null,
+        redirected: true,
+      };
+    }
+    throw error;
+  }
+}
+
 export async function signOutGoogle(): Promise<void> {
   ensureFirebaseInit();
   cachedGoogleAccessToken = null;
+  if (Capacitor.isNativePlatform()) {
+    await SocialLogin.logout({ provider: 'google' }).catch(() => {
+      // Ignore native logout errors when session was already cleared
+    });
+  }
   if (auth) {
     await signOut(auth);
   }
@@ -360,6 +516,8 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
   const regularServiceIds = Array.isArray(client.regularServiceIds)
     ? client.regularServiceIds.filter((s) => typeof s === 'string' && s.length > 0).slice(0, 15)
     : [];
+  const avatar64 = sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH);
+  const avatar128 = sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
 
   const payload = {
     id: client.id,
@@ -380,6 +538,8 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     customIntervalDays,
     hasRegularServices,
     regularServiceIds,
+    avatar64,
+    avatar128,
     updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };

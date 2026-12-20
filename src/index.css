@@ -57,6 +57,10 @@
   --eko-conflict: #B33636;
   --eko-conflict-container: #FCECEC;
   --eko-on-conflict-container: #781D1D;
+
+  /* Safe-area insets: combines Capacitor SystemBars CSS vars and browser env() */
+  --app-safe-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --app-safe-bottom: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
 }
 
 .dark {

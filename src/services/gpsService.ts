@@ -13,13 +13,32 @@ function mapCapacitorPermission(raw?: string): GpsPermissionStatus {
   return 'prompt';
 }
 
+function mapCapacitorLocationPermission(geo?: {
+  location?: string;
+  coarseLocation?: string;
+}): GpsPermissionStatus {
+  if (geo?.location === 'granted' || geo?.coarseLocation === 'granted') {
+    return 'granted';
+  }
+  if (geo?.location === 'prompt' || geo?.coarseLocation === 'prompt') {
+    return 'prompt';
+  }
+  if (geo?.location === 'prompt-with-rationale' || geo?.coarseLocation === 'prompt-with-rationale') {
+    return 'prompt';
+  }
+  if (geo?.location === 'denied' || geo?.coarseLocation === 'denied') {
+    return 'denied';
+  }
+  return 'prompt';
+}
+
 export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
   if (Capacitor.isNativePlatform()) {
     let location: GpsPermissionStatus = 'prompt';
     let notifications: GpsPermissionStatus = 'prompt';
     try {
       const geo = await Geolocation.checkPermissions();
-      location = mapCapacitorPermission(geo.location);
+      location = mapCapacitorLocationPermission(geo);
     } catch {
       location = 'prompt';
     }
@@ -66,10 +85,17 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     let location: GpsPermissionStatus = 'denied';
     let notifications: GpsPermissionStatus = 'denied';
     try {
-      const geo = await Geolocation.requestPermissions();
-      location = mapCapacitorPermission(geo.location);
+      const geo = await Geolocation.requestPermissions({
+        permissions: ['location', 'coarseLocation'],
+      });
+      location = mapCapacitorLocationPermission(geo);
     } catch {
-      location = 'denied';
+      try {
+        const current = await Geolocation.checkPermissions();
+        location = mapCapacitorLocationPermission(current);
+      } catch {
+        location = 'denied';
+      }
     }
     try {
       const notif = await LocalNotifications.requestPermissions();

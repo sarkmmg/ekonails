@@ -28,7 +28,7 @@ export const ka = {
 
   nav: {
     schedule: 'განრიგი',
-    districts: 'უბნები',
+    districts: 'კლიენტები',
     addBooking: 'ახალი ჩაწერა',
     import: 'იმპორტი',
     analytics: 'სტატისტიკა',
@@ -51,7 +51,7 @@ export const ka = {
     kpiTravel: 'საწვავი/გზა ₾',
     kpiParking: 'პარკინგი ₾',
     emptyTitle: 'ამ დღეს ჩაწერები არ არის',
-    emptySubtitle: 'დააჭირე + ღილაკს ან აირჩიე კლიენტი უბნებიდან ახალი ვიზიტის დასაგეგმად.',
+    emptySubtitle: 'დააჭირე + ღილაკს ან აირჩიე კლიენტი სიიდან ახალი ვიზიტის დასაგეგმად.',
     addFirstVisit: 'ვიზიტის დამატება',
     squeezeInGap: 'შუალედი',
     freeWindow: 'თავისუფალი',
@@ -86,9 +86,19 @@ export const ka = {
   },
 
   districts: {
+    pageTitle: 'კლიენტების სია',
+    viewList: 'სია',
+    viewByDistrict: 'უბნებით',
     searchPlaceholder: 'ძებნა: სახელი, უბანი, ქუჩა, ტელეფონი...',
     addClient: 'კლიენტის დამატება',
     editClient: 'კლიენტის რედაქტირება',
+    avatarLabel: 'კლიენტის ფოტო (ავატარი)',
+    avatarUploadBtn: 'ფოტოს ატვირთვა',
+    avatarChangeBtn: 'ფოტოს შეცვლა',
+    avatarRemoveBtn: 'ფოტოს წაშლა',
+    avatarProcessing: 'მზადდება 64×64 და 128×128...',
+    avatarSizesReady: 'შექმნილია 64×64 და 128×128',
+    avatarHint: 'ავტომატურად შეიქმნება 64px და 128px ოპტიმიზებული ავატარი',
     filterAll: 'ყველა',
     filterScheduled: 'დაგეგმილი',
     filterWaitlist: 'რიგში',

@@ -71,6 +71,8 @@ export interface Client {
   customIntervalDays?: number | null; // e.g. 20, 22, 25
   hasRegularServices?: boolean;
   regularServiceIds?: string[];
+  avatar64?: string; // 64x64 optimized thumbnail data URL
+  avatar128?: string; // 128x128 optimized detail avatar data URL
   createdAt?: string;
   updatedAt?: string;
 }

@@ -1,5 +1,15 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, MapPin, RefreshCw, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Download,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ConfirmDialogConfig, UpdateCheckResult } from '../types';
 import { ka } from '../locales/ka';
 import { PlaceSuggestion } from '../services/routing';
@@ -8,6 +18,11 @@ import {
   parseLiveNumericDraft,
   sanitizeNumericDraft,
 } from '../utils/uiHelpers';
+import {
+  generateClientAvatars,
+  getClientAvatarSrc,
+  getClientInitials,
+} from '../utils/avatarUtils';
 
 export const ConfirmDialog: React.FC<{
   config: ConfirmDialogConfig | null;
@@ -97,7 +112,7 @@ export const ToastBanner: React.FC<{
         : 'bg-fits-container text-on-fits-container border-fits/30';
 
   return (
-    <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 lg:left-auto lg:w-96 z-50 pointer-events-none flex justify-center lg:justify-end">
+    <div className="fixed bottom-[calc(5.25rem+var(--app-safe-bottom))] lg:bottom-6 right-4 left-4 lg:left-auto lg:w-96 z-50 pointer-events-none flex justify-center lg:justify-end">
       <div
         role="status"
         className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl border shadow-lg text-sm font-semibold ${toneClasses}`}
@@ -442,3 +457,155 @@ export class AppErrorBoundary extends React.Component<
     return this.props.children;
   }
 }
+
+export const ClientAvatar: React.FC<{
+  client?: { avatar64?: string; avatar128?: string } | null;
+  name: string;
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+}> = ({ client, name, size = 'md', className = '' }) => {
+  const preferredPixels: 64 | 128 = size === 'lg' ? 128 : 64;
+  const src = getClientAvatarSrc(client, preferredPixels);
+  const initials = getClientInitials(name);
+
+  const sizeClasses =
+    size === 'sm'
+      ? 'w-9 h-9 text-xs rounded-full'
+      : size === 'lg'
+        ? 'w-20 h-20 text-xl rounded-full'
+        : 'w-12 h-12 text-sm rounded-full';
+
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        width={preferredPixels}
+        height={preferredPixels}
+        loading="lazy"
+        className={`${sizeClasses} object-cover shrink-0 border border-outline/80 bg-surface-variant ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`${sizeClasses} shrink-0 flex items-center justify-center font-bold bg-primary-container text-on-primary-container border border-primary/20 select-none ${className}`}
+    >
+      {initials}
+    </div>
+  );
+};
+
+export const ClientAvatarUploader: React.FC<{
+  name: string;
+  avatar64?: string;
+  avatar128?: string;
+  onChange: (next: { avatar64: string; avatar128: string }) => void;
+  compact?: boolean;
+}> = ({ name, avatar64 = '', avatar128 = '', onChange, compact = false }) => {
+  const inputId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const hasAvatar = Boolean(getClientAvatarSrc({ avatar64, avatar128 }, 128));
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setProcessing(true);
+    setUploadError(null);
+    try {
+      const generated = await generateClientAvatars(file);
+      onChange(generated);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'ფოტოს ატვირთვა ვერ მოხერხდა.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleRemove = () => {
+    setUploadError(null);
+    onChange({ avatar64: '', avatar128: '' });
+  };
+
+  return (
+    <div className={`rounded-2xl bg-surface-variant/65 border border-outline/75 ${compact ? 'p-3' : 'p-3.5'} space-y-2.5`}>
+      <div className="flex items-center gap-3.5">
+        <div className="relative shrink-0">
+          <ClientAvatar
+            client={{ avatar64, avatar128 }}
+            name={name || 'კლიენტი'}
+            size={compact ? 'md' : 'lg'}
+          />
+          {processing && (
+            <div className="absolute inset-0 rounded-full bg-black/45 flex items-center justify-center">
+              <Loader2 className="w-5 h-5 text-white animate-spin" />
+            </div>
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label htmlFor={inputId} className="text-xs font-bold text-on-surface">
+              {ka.districts.avatarLabel}
+            </label>
+            {hasAvatar && (
+              <span className="px-2 py-0.5 rounded-full bg-fits-container text-on-fits-container text-[10px] font-semibold">
+                {ka.districts.avatarSizesReady}
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-on-surface-variant leading-snug">
+            {processing ? ka.districts.avatarProcessing : ka.districts.avatarHint}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <input
+              id={inputId}
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleFileChange(e)}
+              className="sr-only"
+              aria-label={ka.districts.avatarUploadBtn}
+            />
+            <button
+              type="button"
+              disabled={processing}
+              onClick={() => fileInputRef.current?.click()}
+              className="h-8 px-3 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface inline-flex items-center gap-1.5 hover:bg-surface-variant transition-colors disabled:opacity-60"
+            >
+              <Camera className="w-3.5 h-3.5 text-primary-deep" />
+              <span>{hasAvatar ? ka.districts.avatarChangeBtn : ka.districts.avatarUploadBtn}</span>
+            </button>
+
+            {hasAvatar && (
+              <button
+                type="button"
+                disabled={processing}
+                onClick={handleRemove}
+                className="h-8 px-2.5 rounded-xl bg-conflict-container/70 text-conflict text-xs font-semibold inline-flex items-center gap-1 hover:bg-conflict-container transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{ka.districts.avatarRemoveBtn}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {uploadError && (
+        <div role="alert" className="text-[11px] font-semibold text-conflict px-1">
+          {uploadError}
+        </div>
+      )}
+    </div>
+  );
+};
+

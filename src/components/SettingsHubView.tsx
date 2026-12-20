@@ -340,14 +340,21 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
           {(gpsPermissions.location !== 'granted' ||
             gpsPermissions.notifications !== 'granted') && (
-            <button
-              type="button"
-              onClick={onRequestGpsPermissions}
-              className="w-full h-10 mt-1 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline/60 cursor-pointer"
-            >
-              <Navigation className="w-3.5 h-3.5 text-primary-deep" />
-              <span>{ka.gps.requestPermsBtn}</span>
-            </button>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={onRequestGpsPermissions}
+                className="w-full h-10 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline/60 cursor-pointer"
+              >
+                <Navigation className="w-3.5 h-3.5 text-primary-deep" />
+                <span>{ka.gps.requestPermsBtn}</span>
+              </button>
+              {gpsPermissions.location === 'denied' && (
+                <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                  თუ სისტემა აღარ გიჩვენებთ მოთხოვნას, გახსენით ტელეფონის პარამეტრები → EkoNails → უფლებები → ლოკაცია და დაუშვით წვდომა.
+                </p>
+              )}
+            </div>
           )}
         </div>
       </section>

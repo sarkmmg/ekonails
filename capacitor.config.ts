@@ -41,9 +41,22 @@ const config: CapacitorConfig = {
       style: 'LIGHT',
       backgroundColor: '#FAF8F5',
     },
+    SystemBars: {
+      insetsHandling: 'css',
+      style: 'DEFAULT',
+      hidden: false,
+    },
     CapacitorUpdater: {
       autoUpdate: false,
       resetWhenUpdate: true,
+    },
+    SocialLogin: {
+      providers: {
+        google: true,
+        facebook: false,
+        apple: false,
+        twitter: false,
+      },
     },
     GoogleAuth: {
       scopes: [

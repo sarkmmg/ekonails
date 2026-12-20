@@ -143,7 +143,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           type="button"
           onClick={() => onOpenChange(true)}
           aria-label={ka.assistant.launcherAria}
-          className="fixed bottom-24 right-4 lg:bottom-6 lg:right-6 z-30 h-12 px-3.5 rounded-full bg-primary-deep text-on-primary-deep shadow-lg shadow-primary/35 border border-white/20 flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all cursor-pointer"
+          className="fixed bottom-[calc(5.75rem+var(--app-safe-bottom))] right-4 lg:bottom-6 lg:right-6 z-30 h-12 px-3.5 rounded-full bg-primary-deep text-on-primary-deep shadow-lg shadow-primary/35 border border-white/20 flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all cursor-pointer"
         >
           <Sparkles className="w-4 h-4 shrink-0" />
           <Mic className="w-3.5 h-3.5 shrink-0 opacity-90" />

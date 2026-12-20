@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   CalendarDays,
-  Building2,
+  Users,
   Plus,
   Sparkles,
   BarChart3,
@@ -50,7 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       : 'bg-primary/65';
 
   return (
-    <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-outline">
+    <header className="sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-outline pt-[var(--app-safe-top)]">
       <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
         {isSettingsOpen ? (
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -121,7 +121,7 @@ interface NavigationProps {
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'schedule', label: ka.nav.schedule, icon: CalendarDays },
-  { id: 'districts', label: ka.nav.districts, icon: Building2 },
+  { id: 'districts', label: ka.nav.districts, icon: Users },
   { id: 'import', label: ka.nav.import, icon: Sparkles },
   { id: 'analytics', label: ka.nav.analytics, icon: BarChart3 },
 ];
@@ -196,7 +196,7 @@ export const MobileBottomNav: React.FC<Omit<NavigationProps, 'onOpenSettings'>> 
   return (
     <nav
       aria-label="ქვედა ნავიგაცია"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[env(safe-area-inset-bottom)]"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[var(--app-safe-bottom)]"
     >
       <div className="max-w-md mx-auto h-[68px] px-1.5 grid grid-cols-[1fr_1fr_56px_1fr_1.15fr] gap-0.5 items-center">
         {leftItems.map((item) => {

@@ -1,0 +1,208 @@
+export const AVATAR_SIZE_SMALL = 64;
+export const AVATAR_SIZE_LARGE = 128;
+export const MAX_AVATAR_64_LENGTH = 16000;
+export const MAX_AVATAR_128_LENGTH = 32000;
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/;
+
+export interface GeneratedAvatarSet {
+  avatar64: string;
+  avatar128: string;
+}
+
+export interface SquareCropRect {
+  sx: number;
+  sy: number;
+  size: number;
+}
+
+/**
+ * Computes centered square crop coordinates so portrait and landscape images
+ * produce clean undistorted 64x64 and 128x128 avatars.
+ */
+export function computeCenterSquareCrop(width: number, height: number): SquareCropRect {
+  const safeW = Math.max(1, Math.floor(width));
+  const safeH = Math.max(1, Math.floor(height));
+  const size = Math.min(safeW, safeH);
+  const sx = Math.floor((safeW - size) / 2);
+  const sy = Math.floor((safeH - size) / 2);
+  return { sx, sy, size };
+}
+
+/**
+ * Validates that an avatar string is a safe base64 image data URL within strict byte limits.
+ */
+export function sanitizeAvatarDataUrl(
+  value: string | undefined | null,
+  maxLength = MAX_AVATAR_128_LENGTH
+): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength) return '';
+  if (!SAFE_IMAGE_DATA_URL_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
+/**
+ * Picks the optimal avatar variant (64px for list thumbnails, 128px for detail/editor views)
+ * with graceful fallback between the two.
+ */
+export function getClientAvatarSrc(
+  client: { avatar64?: string; avatar128?: string } | null | undefined,
+  preferredSize: 64 | 128 = 64
+): string {
+  if (!client) return '';
+  const small = sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH);
+  const large = sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
+  if (preferredSize === 128) {
+    return large || small;
+  }
+  return small || large;
+}
+
+/**
+ * Extracts 1-2 clean monogram initials from Georgian or Latin client names.
+ */
+export function getClientInitials(name: string | undefined | null): string {
+  const cleaned = String(name ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return 'კ';
+  const parts = cleaned.split(' ').filter(Boolean);
+  const raw =
+    parts.length >= 2
+      ? Array.from(parts[0])[0] + Array.from(parts[1])[0]
+      : Array.from(parts[0]).slice(0, 2).join('');
+  return raw.replace(/[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+function encodeCanvasVariant(
+  canvas: HTMLCanvasElement,
+  maxLength: number,
+  initialQuality: number
+): string {
+  const mimeCandidates: Array<'image/webp' | 'image/jpeg'> = ['image/webp', 'image/jpeg'];
+
+  for (const mime of mimeCandidates) {
+    for (let quality = initialQuality; quality >= 0.45; quality -= 0.1) {
+      const dataUrl = canvas.toDataURL(mime, Number(quality.toFixed(2)));
+      // Browsers that do not support image/webp silently fall back to image/png
+      if (mime === 'image/webp' && !dataUrl.startsWith('data:image/webp')) {
+        break;
+      }
+      if (dataUrl.length <= maxLength && SAFE_IMAGE_DATA_URL_RE.test(dataUrl)) {
+        return dataUrl;
+      }
+    }
+  }
+
+  // Final guaranteed compact JPEG fallback
+  const fallback = canvas.toDataURL('image/jpeg', 0.42);
+  return sanitizeAvatarDataUrl(fallback, maxLength);
+}
+
+function renderResizedSquare(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  targetSize: number,
+  maxLength: number,
+  quality: number
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSize;
+  canvas.height = targetSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('ფოტოს დამუშავება ვერ მოხერხდა ამ ბრაუზერში.');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  // Warm neutral background for transparent PNGs
+  ctx.fillStyle = '#F7EFEA';
+  ctx.fillRect(0, 0, targetSize, targetSize);
+
+  const crop = computeCenterSquareCrop(sourceWidth, sourceHeight);
+  ctx.drawImage(source, crop.sx, crop.sy, crop.size, crop.size, 0, 0, targetSize, targetSize);
+  return encodeCanvasVariant(canvas, maxLength, quality);
+}
+
+function loadImageElement(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ფაილის წაკითხვა ვერ მოხერხდა.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('არჩეული ფაილი არ არის სწორი სურათი.'));
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Takes a user-selected image File and creates both 64x64 (thumbnail) and 128x128 (profile)
+ * square-cropped optimized avatars on the client.
+ */
+export async function generateClientAvatars(file: File): Promise<GeneratedAvatarSet> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('გთხოვ აირჩიო მხოლოდ სურათის ფაილი (JPG, PNG, WebP).');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('სურათი ძალიან დიდია (მაქს. 15 MB).');
+  }
+
+  let source: CanvasImageSource;
+  let width: number;
+  let height: number;
+  let bitmapToClose: ImageBitmap | null = null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      bitmapToClose = bitmap;
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } catch {
+      const img = await loadImageElement(file);
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+    }
+  } else {
+    const img = await loadImageElement(file);
+    source = img;
+    width = img.naturalWidth || img.width;
+    height = img.naturalHeight || img.height;
+  }
+
+  try {
+    const avatar64 = renderResizedSquare(
+      source,
+      width,
+      height,
+      AVATAR_SIZE_SMALL,
+      MAX_AVATAR_64_LENGTH,
+      0.82
+    );
+    const avatar128 = renderResizedSquare(
+      source,
+      width,
+      height,
+      AVATAR_SIZE_LARGE,
+      MAX_AVATAR_128_LENGTH,
+      0.84
+    );
+
+    if (!avatar64 || !avatar128) {
+      throw new Error('ავატარის შეკუმშვა ვერ შესრულდა — სცადე სხვა ფოტო.');
+    }
+
+    return { avatar64, avatar128 };
+  } finally {
+    bitmapToClose?.close();
+  }
+}

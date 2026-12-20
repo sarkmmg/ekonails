@@ -30,6 +30,7 @@ import {
   getLocalIsoDate,
 } from './data/sampleData';
 import {
+  consumeGoogleRedirectResult,
   deleteAppointmentCloud,
   deleteClientCloud,
   deleteServiceCloud,
@@ -46,6 +47,7 @@ import {
   subscribeUserCollections,
   subscribeUserSettingsCloud,
 } from './services/firebase';
+import { formatFirebaseAuthError } from './utils/firebaseConfig';
 import {
   createCalendarEvent,
   deleteCalendarEvent,
@@ -467,6 +469,16 @@ function EkoNailsWorkspace() {
     let unsubData: (() => void) | null = null;
     let unsubSettings: (() => void) | null = null;
 
+    void consumeGoogleRedirectResult()
+      .then((redirectResult) => {
+        if (redirectResult.user) {
+          showToast(`${ka.settings.googleConnected}: ${redirectResult.user.email || ''}`);
+        }
+      })
+      .catch((err) => {
+        showToast(formatFirebaseAuthError(err), 'error');
+      });
+
     const unsubAuth = subscribeAuth((user) => {
       setFirebaseUser(user);
       if (unsubData) {
@@ -584,10 +596,16 @@ function EkoNailsWorkspace() {
   const handleSignInGoogle = async () => {
     setIsSigningIn(true);
     try {
-      const { user } = await signInWithGoogle(true);
-      showToast(`${ka.settings.googleConnected}: ${user.email || ''}`);
-    } catch {
-      showToast('Google-ით შესვლა გაუქმდა ან დაიბლოკა.', 'error');
+      const { user, redirected } = await signInWithGoogle(true);
+      if (redirected) {
+        showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
+        return;
+      }
+      if (user) {
+        showToast(`${ka.settings.googleConnected}: ${user.email || ''}`);
+      }
+    } catch (err) {
+      showToast(formatFirebaseAuthError(err), 'error');
     } finally {
       setIsSigningIn(false);
     }
@@ -693,21 +711,34 @@ function EkoNailsWorkspace() {
     [applyRestoredBackupPayload]
   );
 
-  const ensureDriveAccessToken = async (): Promise<string | null> => {
+  const ensureDriveAccessToken = async (): Promise<{
+    token: string | null;
+    redirected?: boolean;
+    authError?: unknown;
+  }> => {
     const cached = getGoogleAccessToken();
-    if (cached) return cached;
+    if (cached) return { token: cached };
     try {
-      const { accessToken } = await signInWithGoogle(true, true);
-      return accessToken;
-    } catch {
-      return null;
+      const { accessToken, redirected } = await signInWithGoogle(true, true);
+      if (redirected) return { token: null, redirected: true };
+      return { token: accessToken };
+    } catch (err) {
+      return { token: null, authError: err };
     }
   };
 
   const handleBackupNowDrive = async () => {
     setBackupBusy('saving');
     try {
-      const token = await ensureDriveAccessToken();
+      const { token, redirected, authError } = await ensureDriveAccessToken();
+      if (redirected) {
+        showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
+        return;
+      }
+      if (authError) {
+        showToast(formatFirebaseAuthError(authError), 'error');
+        return;
+      }
       if (!token) {
         showToast(ka.settings.backupDriveAuthNeeded, 'error');
         return;
@@ -739,7 +770,15 @@ function EkoNailsWorkspace() {
   const handleRestoreDrive = async () => {
     setBackupBusy('restoring');
     try {
-      const token = await ensureDriveAccessToken();
+      const { token, redirected, authError } = await ensureDriveAccessToken();
+      if (redirected) {
+        showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
+        return;
+      }
+      if (authError) {
+        showToast(formatFirebaseAuthError(authError), 'error');
+        return;
+      }
       if (!token) {
         showToast(ka.settings.backupDriveAuthNeeded, 'error');
         return;
@@ -2291,7 +2330,7 @@ function EkoNailsWorkspace() {
           isSettingsOpen={isSettingsOpen}
         />
 
-        <main className="flex-1 min-w-0 px-4 py-4 pb-24 lg:px-8 lg:py-6 lg:pb-10">
+        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(6.75rem+var(--app-safe-bottom))] lg:px-8 lg:py-6 lg:pb-10">
           {!isSettingsOpen && (
             <GpsSmartBanner
               activeCheckIn={activeCheckIn}
@@ -2364,6 +2403,7 @@ function EkoNailsWorkspace() {
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
               appointments={appointments}
+              clients={clients}
               settings={settings}
               onEditAppointment={(apt) => {
                 setEditingAppointment(apt);
@@ -2410,22 +2450,21 @@ function EkoNailsWorkspace() {
         </main>
       </div>
 
-      {!isSettingsOpen && (
-        <MobileBottomNav
-          activeTab={activeTab}
-          onSelectTab={(tab) => {
-            setIsSettingsOpen(false);
-            setActiveTab(tab);
-          }}
-          onOpenNewBooking={() => {
-            setEditingAppointment(null);
-            setPrefillClient(null);
-            setGapStartMinutes(null);
-            setIsBookingOpen(true);
-          }}
-          isSettingsOpen={isSettingsOpen}
-        />
-      )}
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setIsSettingsOpen(false);
+          setActiveTab(tab);
+        }}
+        onOpenNewBooking={() => {
+          setIsSettingsOpen(false);
+          setEditingAppointment(null);
+          setPrefillClient(null);
+          setGapStartMinutes(null);
+          setIsBookingOpen(true);
+        }}
+        isSettingsOpen={isSettingsOpen}
+      />
 
       <BookingSheetModal
         isOpen={isBookingOpen}

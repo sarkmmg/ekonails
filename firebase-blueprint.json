@@ -97,6 +97,8 @@
         "customIntervalDays": { "type": "number" },
         "hasRegularServices": { "type": "boolean" },
         "regularServiceIds": { "type": "array" },
+        "avatar64": { "type": "string", "minLength": 0, "maxLength": 16000 },
+        "avatar128": { "type": "string", "minLength": 0, "maxLength": 32000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -158,5 +158,7 @@ export function mergeClientWithIncoming(
     lat: typeof incoming.lat === 'number' && !Number.isNaN(incoming.lat) ? incoming.lat : existing.lat,
     lng: typeof incoming.lng === 'number' && !Number.isNaN(incoming.lng) ? incoming.lng : existing.lng,
     status: incoming.status || existing.status,
+    avatar64: incoming.avatar64 !== undefined ? incoming.avatar64 : existing.avatar64,
+    avatar128: incoming.avatar128 !== undefined ? incoming.avatar128 : existing.avatar128,
   };
 }

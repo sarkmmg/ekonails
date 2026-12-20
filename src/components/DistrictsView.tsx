@@ -14,6 +14,9 @@ import {
   MapPin,
   X,
   Repeat,
+  Users,
+  List,
+  Building2,
 } from 'lucide-react';
 import { Client, ClientRecurringMode, ServiceItem, UserSettings } from '../types';
 import { ka } from '../locales/ka';
@@ -30,9 +33,15 @@ import {
   fetchPlaceAutocomplete,
 } from '../services/routing';
 import { getLocalIsoDate } from '../data/sampleData';
-import { LocationAutocompleteInput, NumericInput } from './CommonUI';
+import {
+  ClientAvatar,
+  ClientAvatarUploader,
+  LocationAutocompleteInput,
+  NumericInput,
+} from './CommonUI';
 
 type FilterChip = 'all' | 'scheduled' | 'waitlist' | 'regions' | 'overdue';
+type ClientViewMode = 'list' | 'districts';
 
 export interface ClientScheduleSlot {
   date: string;
@@ -65,6 +74,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterChip>('all');
+  const [viewMode, setViewMode] = useState<ClientViewMode>('list');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
@@ -145,8 +155,231 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
     { id: 'overdue', label: ka.districts.filterOverdue },
   ];
 
+  const sortedClients = useMemo(() => {
+    return [...filteredClients].sort((a, b) => a.name.localeCompare(b.name, 'ka'));
+  }, [filteredClients]);
+
+  const renderClientCard = (client: Client, showDistrictBadge: boolean) => {
+    const renewal = getClientRenewalStatus(client, settings, todayIso);
+    const daysAgo = renewal.daysSinceLastVisit;
+    const regularServiceNames =
+      client.hasRegularServices && client.regularServiceIds?.length
+        ? services
+            .filter((s) => client.regularServiceIds?.includes(s.id))
+            .map((s) => s.name)
+        : [];
+    const fullAddress = [client.city, client.district, client.street, client.apartment]
+      .filter(Boolean)
+      .join(', ');
+
+    return (
+      <div key={client.id} className="p-4 space-y-2.5">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => openEditClient(client)}
+              aria-label={`${ka.districts.editClient}: ${client.name}`}
+              className="shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-primary/50"
+            >
+              <ClientAvatar client={client} name={client.name} size="md" />
+            </button>
+
+            <div className="min-w-0 space-y-1 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h3 className="text-[15px] font-bold text-on-surface leading-snug">
+                  {client.name}
+                </h3>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                    client.status === 'scheduled'
+                      ? 'bg-fits-container text-on-fits-container'
+                      : client.status === 'waitlist'
+                        ? 'bg-tight-container text-on-tight-container'
+                        : 'bg-surface-variant text-on-surface-variant'
+                  }`}
+                >
+                  {client.status === 'scheduled'
+                    ? ka.districts.statusScheduled
+                    : client.status === 'waitlist'
+                      ? ka.districts.statusWaitlist
+                      : ka.districts.statusActive}
+                </span>
+                {showDistrictBadge && (client.district || client.city) && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-variant text-on-surface-variant">
+                    {client.city === 'თბილისი' && client.district
+                      ? client.district
+                      : client.city}
+                  </span>
+                )}
+                {renewal.isOverdue && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container text-on-primary-container">
+                    {ka.districts.overdueTag} ({daysAgo} {ka.units.daysAgo})
+                  </span>
+                )}
+                {!renewal.isOverdue && renewal.isDueNow && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-tight-container text-on-tight-container">
+                    {ka.districts.dueWindowTag} ({daysAgo} {ka.units.daysAgo})
+                  </span>
+                )}
+              </div>
+
+              {client.phone && (
+                <div className="text-xs font-medium text-on-surface-variant tabular-nums">
+                  {client.phone}
+                </div>
+              )}
+
+              <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="truncate">{fullAddress}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => openEditClient(client)}
+              aria-label={`${ka.districts.editClient}: ${client.name}`}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-variant"
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDeleteClient(client)}
+              aria-label={`${ka.districts.deleteClientTitle}: ${client.name}`}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {regularServiceNames.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-primary-container/60 text-on-primary-container text-[11px] font-semibold">
+              <Repeat className="w-3 h-3 shrink-0" />
+              <span>{regularServiceNames.join(' · ')}</span>
+            </span>
+          </div>
+        )}
+
+        {(client.accessNotes || client.nailNotes) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+            {client.accessNotes && (
+              <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-xl bg-surface-variant/70 text-on-surface-variant">
+                <KeyRound className="w-3.5 h-3.5 text-primary-deep shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">{client.accessNotes}</span>
+              </div>
+            )}
+            {client.nailNotes && (
+              <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-xl bg-primary-container/50 text-on-primary-container">
+                <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">{client.nailNotes}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-on-surface-variant tabular-nums">
+            <span>
+              {daysAgo !== null
+                ? `${ka.districts.lastVisit}: ${daysAgo} ${ka.units.daysAgo}`
+                : ka.districts.noLastVisit}
+            </span>
+            <span className="opacity-45">·</span>
+            <span className="inline-flex items-center gap-1 text-primary-deep font-semibold">
+              <Repeat className="w-3 h-3" />
+              {ka.districts.renewalWindowBadge(renewal.minDays, renewal.maxDays)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <a
+              href={buildTelUrl(client.phone)}
+              aria-label={`${ka.schedule.call}: ${client.name}`}
+              className="h-8 px-2.5 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <Phone className="w-3.5 h-3.5 text-primary-deep" />
+              <span>{ka.schedule.call}</span>
+            </a>
+            <a
+              href={buildGoogleMapsNavUrl(client.city, client.district, client.street)}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${ka.schedule.navigate}: ${client.name}`}
+              className="h-8 px-2.5 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <Navigation className="w-3.5 h-3.5 text-primary-deep" />
+              <span>{ka.schedule.navigate}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => onBookClient(client)}
+              className="h-8 px-3 rounded-xl bg-primary-deep text-on-primary-deep text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <CalendarPlus className="w-3.5 h-3.5" />
+              <span>{ka.districts.bookBtn}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
+      {/* Clients Header + View Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-on-surface leading-tight truncate">
+              {ka.districts.pageTitle}
+            </h1>
+            <p className="text-xs text-on-surface-variant">
+              {ka.districts.clientsCount(filteredClients.length)}
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="ჩვენების რეჟიმი"
+          className="inline-flex p-1 rounded-xl bg-surface-variant border border-outline/60 shrink-0"
+        >
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+              viewMode === 'list'
+                ? 'bg-surface-card text-on-surface shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>{ka.districts.viewList}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('districts')}
+            className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+              viewMode === 'districts'
+                ? 'bg-surface-card text-on-surface shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <span>{ka.districts.viewByDistrict}</span>
+          </button>
+        </div>
+      </div>
+
       {/* Search + Add Client Row */}
       <div className="flex flex-col sm:flex-row gap-2.5">
         <div className="relative flex-1 min-w-0">
@@ -191,11 +424,15 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
         })}
       </div>
 
-      {/* Collapsible District / Region Accordions */}
-      {grouped.length === 0 ? (
+      {/* Clients List OR Grouped by District / Region */}
+      {filteredClients.length === 0 ? (
         <div className="rounded-2xl bg-surface-card border border-outline p-8 text-center text-sm text-on-surface-variant">
           {ka.districts.emptySearch}
         </div>
+      ) : viewMode === 'list' ? (
+        <section className="rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)] divide-y divide-outline/70">
+          {sortedClients.map((client) => renderClientCard(client, true))}
+        </section>
       ) : (
         <div className="space-y-3">
           {grouped.map((group) => {
@@ -231,157 +468,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
 
                 {!isCollapsed && (
                   <div className="divide-y divide-outline/70 border-t border-outline/70">
-                    {group.items.map((client) => {
-                      const renewal = getClientRenewalStatus(client, settings, todayIso);
-                      const daysAgo = renewal.daysSinceLastVisit;
-                      const regularServiceNames =
-                        client.hasRegularServices && client.regularServiceIds?.length
-                          ? services
-                              .filter((s) => client.regularServiceIds?.includes(s.id))
-                              .map((s) => s.name)
-                          : [];
-                      const fullAddress = [
-                        client.city,
-                        client.district,
-                        client.street,
-                        client.apartment,
-                      ]
-                        .filter(Boolean)
-                        .join(', ');
-
-                      return (
-                        <div key={client.id} className="p-4 space-y-2.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="text-[15px] font-bold text-on-surface">
-                                  {client.name}
-                                </h3>
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                    client.status === 'scheduled'
-                                      ? 'bg-fits-container text-on-fits-container'
-                                      : client.status === 'waitlist'
-                                        ? 'bg-tight-container text-on-tight-container'
-                                        : 'bg-surface-variant text-on-surface-variant'
-                                  }`}
-                                >
-                                  {client.status === 'scheduled'
-                                    ? ka.districts.statusScheduled
-                                    : client.status === 'waitlist'
-                                      ? ka.districts.statusWaitlist
-                                      : ka.districts.statusActive}
-                                </span>
-                                {renewal.isOverdue && (
-                                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container text-on-primary-container">
-                                    {ka.districts.overdueTag} ({daysAgo} {ka.units.daysAgo})
-                                  </span>
-                                )}
-                                {!renewal.isOverdue && renewal.isDueNow && (
-                                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-tight-container text-on-tight-container">
-                                    {ka.districts.dueWindowTag} ({daysAgo} {ka.units.daysAgo})
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="text-xs text-on-surface-variant flex items-center gap-1.5">
-                                <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
-                                <span className="truncate">{fullAddress}</span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openEditClient(client)}
-                                aria-label={`${ka.districts.editClient}: ${client.name}`}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-variant"
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteClient(client)}
-                                aria-label={`${ka.districts.deleteClientTitle}: ${client.name}`}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {regularServiceNames.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-primary-container/60 text-on-primary-container text-[11px] font-semibold">
-                                <Repeat className="w-3 h-3 shrink-0" />
-                                <span>{regularServiceNames.join(' · ')}</span>
-                              </span>
-                            </div>
-                          )}
-
-                          {(client.accessNotes || client.nailNotes) && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-                              {client.accessNotes && (
-                                <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-xl bg-surface-variant/70 text-on-surface-variant">
-                                  <KeyRound className="w-3.5 h-3.5 text-primary-deep shrink-0 mt-0.5" />
-                                  <span className="min-w-0 break-words">{client.accessNotes}</span>
-                                </div>
-                              )}
-                              {client.nailNotes && (
-                                <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-xl bg-primary-container/50 text-on-primary-container">
-                                  <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                  <span className="min-w-0 break-words">{client.nailNotes}</span>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-on-surface-variant tabular-nums">
-                              <span>
-                                {daysAgo !== null
-                                  ? `${ka.districts.lastVisit}: ${daysAgo} ${ka.units.daysAgo}`
-                                  : ka.districts.noLastVisit}
-                              </span>
-                              <span className="opacity-45">·</span>
-                              <span className="inline-flex items-center gap-1 text-primary-deep font-semibold">
-                                <Repeat className="w-3 h-3" />
-                                {ka.districts.renewalWindowBadge(renewal.minDays, renewal.maxDays)}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <a
-                                href={buildTelUrl(client.phone)}
-                                aria-label={`${ka.schedule.call}: ${client.name}`}
-                                className="h-8 px-2.5 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center gap-1"
-                              >
-                                <Phone className="w-3.5 h-3.5 text-primary-deep" />
-                                <span>{ka.schedule.call}</span>
-                              </a>
-                              <a
-                                href={buildGoogleMapsNavUrl(client.city, client.district, client.street)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                aria-label={`${ka.schedule.navigate}: ${client.name}`}
-                                className="h-8 px-2.5 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center gap-1"
-                              >
-                                <Navigation className="w-3.5 h-3.5 text-primary-deep" />
-                                <span>{ka.schedule.navigate}</span>
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => onBookClient(client)}
-                                className="h-8 px-3 rounded-xl bg-primary-deep text-on-primary-deep text-xs font-semibold inline-flex items-center gap-1"
-                              >
-                                <CalendarPlus className="w-3.5 h-3.5" />
-                                <span>{ka.districts.bookBtn}</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {group.items.map((client) => renderClientCard(client, false))}
                   </div>
                 )}
               </section>
@@ -396,6 +483,15 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
           services={services}
           settings={settings}
           onClose={() => setIsClientModalOpen(false)}
+          onDelete={
+            editingClient
+              ? () => {
+                  const target = editingClient;
+                  setIsClientModalOpen(false);
+                  onDeleteClient(target);
+                }
+              : undefined
+          }
           onSave={(c, isNew, scheduleSlot) => {
             onSaveClient(c, isNew, () => setIsClientModalOpen(false), scheduleSlot);
           }}
@@ -410,6 +506,7 @@ interface ClientEditorModalProps {
   services: ServiceItem[];
   settings: UserSettings;
   onClose: () => void;
+  onDelete?: () => void;
   onSave: (client: Client, isNew: boolean, scheduleSlot?: ClientScheduleSlot) => void;
 }
 
@@ -418,11 +515,14 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
   services,
   settings,
   onClose,
+  onDelete,
   onSave,
 }) => {
   const sessionTokenRef = useRef(`cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [name, setName] = useState(initialClient?.name || '');
   const [phone, setPhone] = useState(initialClient?.phone || '');
+  const [avatar64, setAvatar64] = useState(initialClient?.avatar64 || '');
+  const [avatar128, setAvatar128] = useState(initialClient?.avatar128 || '');
   const [city, setCity] = useState(initialClient?.city || 'თბილისი');
   const [district, setDistrict] = useState(initialClient?.district || '');
   const [street, setStreet] = useState(initialClient?.street || '');
@@ -520,6 +620,8 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
         recurringMode === 'custom' ? Math.max(1, Math.min(365, Math.round(customIntervalDays))) : 0,
       hasRegularServices,
       regularServiceIds: hasRegularServices ? regularServiceIds : [],
+      avatar64,
+      avatar128,
     };
     const shouldCreateSlot =
       status === 'scheduled' && (!initialClient || initialClient.status !== 'scheduled') && Boolean(scheduleDate && scheduleTime);
@@ -560,6 +662,16 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
             {error}
           </div>
         )}
+
+        <ClientAvatarUploader
+          name={name}
+          avatar64={avatar64}
+          avatar128={avatar128}
+          onChange={({ avatar64: next64, avatar128: next128 }) => {
+            setAvatar64(next64);
+            setAvatar128(next128);
+          }}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -866,12 +978,24 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
           </div>
         </div>
 
-        <button
-          type="submit"
-          className="w-full h-12 rounded-2xl bg-primary-deep text-on-primary-deep font-bold text-sm hover:opacity-95 transition-opacity"
-        >
-          {ka.districts.saveClient}
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="h-12 px-4 rounded-2xl bg-conflict-container text-conflict font-bold text-sm inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity sm:shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{ka.districts.deleteClientTitle}</span>
+            </button>
+          )}
+          <button
+            type="submit"
+            className="flex-1 h-12 rounded-2xl bg-primary-deep text-on-primary-deep font-bold text-sm hover:opacity-95 transition-opacity"
+          >
+            {ka.districts.saveClient}
+          </button>
+        </div>
       </form>
     </div>
   );
