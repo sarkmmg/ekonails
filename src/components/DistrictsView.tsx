@@ -18,12 +18,13 @@ import {
   List,
   Building2,
 } from 'lucide-react';
-import { Client, ClientRecurringMode, ServiceItem, UserSettings } from '../types';
+import { Appointment, Client, ClientRecurringMode, ServiceItem, UserSettings } from '../types';
 import { ka } from '../locales/ka';
 import {
   filterCities,
   filterDistricts,
   filterStreets,
+  minutesToTime,
   resolveLocationCoords,
 } from '../utils/scheduling';
 import { getClientRenewalStatus } from '../utils/smartScheduling';
@@ -39,6 +40,7 @@ import {
   LocationAutocompleteInput,
   NumericInput,
 } from './CommonUI';
+import { normalizePhoneKey } from '../utils/phoneMatch';
 
 type FilterChip = 'all' | 'scheduled' | 'waitlist' | 'regions' | 'overdue';
 type ClientViewMode = 'list' | 'districts';
@@ -50,6 +52,7 @@ export interface ClientScheduleSlot {
 
 interface DistrictsViewProps {
   clients: Client[];
+  appointments?: Appointment[];
   services: ServiceItem[];
   settings: UserSettings;
   onSaveClient: (
@@ -65,6 +68,7 @@ interface DistrictsViewProps {
 
 export const DistrictsView: React.FC<DistrictsViewProps> = ({
   clients,
+  appointments = [],
   services,
   settings,
   onSaveClient,
@@ -158,6 +162,25 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
   const sortedClients = useMemo(() => {
     return [...filteredClients].sort((a, b) => a.name.localeCompare(b.name, 'ka'));
   }, [filteredClients]);
+
+  // Quick lookup for next scheduled appointment per client (for Stitch status pill like "დღეს 10:00")
+  const nextAppointmentByClient = useMemo(() => {
+    const map = new Map<string, Appointment>();
+    const upcoming = appointments
+      .filter((a) => a.status === 'scheduled' && a.date >= todayIso)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes);
+
+    for (const apt of upcoming) {
+      if (apt.clientId && !map.has(apt.clientId)) {
+        map.set(apt.clientId, apt);
+      }
+      const pKey = normalizePhoneKey(apt.clientPhone);
+      if (pKey && !map.has(`p:${pKey}`)) {
+        map.set(`p:${pKey}`, apt);
+      }
+    }
+    return map;
+  }, [appointments, todayIso]);
 
   const renderClientCard = (client: Client, showDistrictBadge: boolean) => {
     const renewal = getClientRenewalStatus(client, settings, todayIso);
@@ -331,151 +354,378 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Clients Header + View Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
-            <Users className="w-5 h-5" />
-          </div>
+    <div className="space-y-4 lg:space-y-5">
+      {/* DESKTOP (lg+): Stitch უბნები და რეგიონები — 2-Column District Cards Grid */}
+      <div className="hidden lg:block space-y-4">
+        {/* Top Header: უბნები და რეგიონები left | rounded search + + კლიენტის დამატება right */}
+        <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="text-lg font-bold text-on-surface leading-tight truncate">
-              {ka.districts.pageTitle}
+            <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
+              უბნები და რეგიონები
             </h1>
-            <p className="text-xs text-on-surface-variant">
-              {ka.districts.clientsCount(filteredClients.length)}
+            <p className="text-[13px] text-on-surface-variant mt-0.5 tabular-nums">
+              {ka.districts.clientsCount(filteredClients.length)} • {grouped.length} ზონა
             </p>
           </div>
-        </div>
 
-        <div
-          role="group"
-          aria-label="ჩვენების რეჟიმი"
-          className="inline-flex p-1 rounded-xl bg-surface-variant border border-outline/60 shrink-0"
-        >
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-              viewMode === 'list'
-                ? 'bg-surface-card text-on-surface shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <List className="w-3.5 h-3.5" />
-            <span>{ka.districts.viewList}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('districts')}
-            className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-              viewMode === 'districts'
-                ? 'bg-surface-card text-on-surface shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>{ka.districts.viewByDistrict}</span>
-          </button>
-        </div>
-      </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="relative w-72">
+              <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="კლიენტი, უბანი ან მისამართი..."
+                aria-label="კლიენტი, უბანი ან მისამართი"
+                className="w-full h-10 pl-10 pr-4 rounded-xl bg-surface-card border border-outline text-xs font-medium text-on-surface placeholder:text-on-surface-variant/70 focus:border-primary focus:outline-none"
+              />
+            </div>
 
-      {/* Search + Add Client Row */}
-      <div className="flex flex-col sm:flex-row gap-2.5">
-        <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={ka.districts.searchPlaceholder}
-            aria-label={ka.districts.searchPlaceholder}
-            className="w-full h-11 pl-10 pr-4 rounded-2xl bg-surface-card border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:border-primary focus:outline-none"
-          />
-        </div>
-        <button
-          type="button"
-          onClick={openNewClient}
-          className="h-11 px-4 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs hover:opacity-95 transition-opacity"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{ka.districts.addClient}</span>
-        </button>
-      </div>
-
-      {/* Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-        {filterChips.map((chip) => {
-          const active = filter === chip.id;
-          return (
             <button
-              key={chip.id}
               type="button"
-              onClick={() => setFilter(chip.id)}
-              className={`shrink-0 h-8 px-3.5 rounded-full text-xs font-semibold border transition-colors ${
-                active
-                  ? 'bg-primary-deep text-on-primary-deep border-primary-deep'
-                  : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant'
-              }`}
+              onClick={openNewClient}
+              className="h-10 px-4 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
             >
-              {chip.label}
+              <Plus className="w-4 h-4" />
+              <span>{ka.districts.addClient}</span>
             </button>
-          );
-        })}
-      </div>
-
-      {/* Clients List OR Grouped by District / Region */}
-      {filteredClients.length === 0 ? (
-        <div className="rounded-2xl bg-surface-card border border-outline p-8 text-center text-sm text-on-surface-variant">
-          {ka.districts.emptySearch}
+          </div>
         </div>
-      ) : viewMode === 'list' ? (
-        <section className="rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)] divide-y divide-outline/70">
-          {sortedClients.map((client) => renderClientCard(client, true))}
-        </section>
-      ) : (
-        <div className="space-y-3">
-          {grouped.map((group) => {
-            const isCollapsed = Boolean(collapsedGroups[group.key]);
-            return (
-              <section
-                key={group.key}
-                className="rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
-              >
-                <button
-                  type="button"
-                  aria-expanded={!isCollapsed}
-                  onClick={() => toggleGroup(group.key)}
-                  className="w-full px-4 py-3.5 flex items-center justify-between gap-2 hover:bg-surface-variant/50 transition-colors"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                        group.isRegion ? 'bg-tight' : 'bg-primary-deep'
-                      }`}
-                    />
-                    <h2 className="text-sm font-bold text-on-surface truncate">{group.label}</h2>
-                    <span className="px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant text-[11px] font-semibold shrink-0">
-                      {ka.districts.clientsCount(group.items.length)}
-                    </span>
-                  </div>
-                  {isCollapsed ? (
-                    <ChevronDown className="w-4 h-4 text-on-surface-variant shrink-0" />
-                  ) : (
-                    <ChevronUp className="w-4 h-4 text-on-surface-variant shrink-0" />
-                  )}
-                </button>
 
-                {!isCollapsed && (
-                  <div className="divide-y divide-outline/70 border-t border-outline/70">
-                    {group.items.map((client) => renderClientCard(client, false))}
-                  </div>
-                )}
-              </section>
+        {/* Filter Pills Row */}
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'all' as const, label: 'ყველა' },
+              { id: 'scheduled' as const, label: 'დაგეგმილი' },
+              { id: 'waitlist' as const, label: 'რიგში' },
+              { id: 'regions' as const, label: 'რეგიონები' },
+              { id: 'overdue' as const, label: 'განახლება' },
+            ]
+          ).map((chip) => {
+            const active = filter === chip.id;
+            return (
+              <button
+                key={`desk-chip-${chip.id}`}
+                type="button"
+                onClick={() => setFilter(chip.id)}
+                className={`h-8 px-3.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#9E5242] text-white border-[#9E5242]'
+                    : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {chip.label}
+              </button>
             );
           })}
         </div>
-      )}
+
+        {/* 2-Column District / Region Cards Grid */}
+        {grouped.length === 0 ? (
+          <div className="rounded-2xl bg-surface-card border border-outline p-12 text-center text-sm text-on-surface-variant">
+            {ka.districts.emptySearch}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 items-start">
+            {grouped.map((group) => (
+              <section
+                key={`desk-group-${group.key}`}
+                className="rounded-2xl bg-surface-card border border-outline overflow-hidden"
+              >
+                {/* District Card Header */}
+                <div className="px-4 py-3 border-b border-outline/80 bg-[#FAF7F4]/60 dark:bg-[#211B18]/70 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        group.isRegion ? 'bg-tight' : 'bg-[#9E5242]'
+                      }`}
+                    />
+                    <h2 className="text-sm font-bold text-on-surface truncate">{group.label}</h2>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-[11px] font-semibold tabular-nums shrink-0">
+                    {ka.districts.clientsCount(group.items.length)}
+                  </span>
+                </div>
+
+                {/* District Client Rows */}
+                <div className="divide-y divide-outline/70">
+                  {group.items.map((client) => {
+                    const renewal = getClientRenewalStatus(client, settings, todayIso);
+                    const daysAgo = renewal.daysSinceLastVisit;
+                    const pKey = normalizePhoneKey(client.phone);
+                    const nextApt =
+                      nextAppointmentByClient.get(client.id) ||
+                      (pKey ? nextAppointmentByClient.get(`p:${pKey}`) : undefined);
+                    const streetLine = [client.street, client.apartment].filter(Boolean).join(', ');
+                    const noteText = [client.nailNotes, client.accessNotes]
+                      .filter(Boolean)
+                      .join(' • ');
+
+                    let statusBadgeLabel =
+                      daysAgo !== null ? `${daysAgo} დღე გავიდა` : ka.districts.noLastVisit;
+                    let statusBadgeClass = 'bg-surface-variant text-on-surface-variant';
+
+                    if (nextApt) {
+                      const timeStr = minutesToTime(nextApt.startMinutes);
+                      const dayStr =
+                        nextApt.date === todayIso
+                          ? ka.days.today
+                          : `${Number(nextApt.date.slice(8, 10))} ${
+                              ka.days.monthsShort[Number(nextApt.date.slice(5, 7)) - 1]
+                            }`;
+                      statusBadgeLabel = `${dayStr} ${timeStr}`;
+                      statusBadgeClass = 'bg-fits-container text-on-fits-container';
+                    } else if (renewal.isOverdue) {
+                      statusBadgeLabel =
+                        daysAgo !== null ? `${daysAgo} დღე გავიდა` : ka.districts.overdueTag;
+                      statusBadgeClass = 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]';
+                    } else if (renewal.isDueNow && daysAgo !== null) {
+                      statusBadgeLabel = `${daysAgo} დღე გავიდა`;
+                      statusBadgeClass = 'bg-tight-container text-on-tight-container';
+                    }
+
+                    return (
+                      <div key={`desk-cli-${client.id}`} className="p-4 space-y-2.5">
+                        {/* Name, street, status pill + edit/delete icons */}
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <ClientAvatar client={client} name={client.name} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-[14.5px] font-bold text-on-surface leading-snug truncate">
+                                  {client.name}
+                                </h3>
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums shrink-0 ${statusBadgeClass}`}
+                                >
+                                  {statusBadgeLabel}
+                                </span>
+                              </div>
+                              <div className="text-xs text-on-surface-variant mt-0.5 flex items-center gap-1.5 min-w-0">
+                                <MapPin className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                                <span className="truncate">
+                                  {streetLine || client.district || client.city}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditClient(client)}
+                              aria-label={`${ka.districts.editClient}: ${client.name}`}
+                              title={ka.districts.editClient}
+                              className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteClient(client)}
+                              aria-label={`${ka.districts.deleteClientTitle}: ${client.name}`}
+                              title={ka.districts.deleteClientTitle}
+                              className="w-7 h-7 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Soft Cream Note Strip */}
+                        {noteText && (
+                          <div className="px-3 py-1.5 rounded-xl bg-[#FAF7F4] dark:bg-[#251F1C] border border-outline/60 text-xs text-on-surface-variant truncate">
+                            {noteText}
+                          </div>
+                        )}
+
+                        {/* 3 Equal-Width Action Buttons: ჩაწერა (terracotta) | ზარი | რუკა */}
+                        <div className="grid grid-cols-3 gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => onBookClient(client)}
+                            className="h-8 px-2.5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+                            <span>{ka.districts.bookBtn}</span>
+                          </button>
+                          <a
+                            href={buildTelUrl(client.phone)}
+                            aria-label={`ზარი: ${client.name}`}
+                            className="h-8 px-2.5 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <Phone className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                            <span>ზარი</span>
+                          </a>
+                          <a
+                            href={buildGoogleMapsNavUrl(client.city, client.district, client.street)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`${ka.schedule.navigate}: ${client.name}`}
+                            className="h-8 px-2.5 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <Navigation className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                            <span>{ka.schedule.navigate}</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* MOBILE / TABLET (< 1024px): Original Layout Completely Intact */}
+      <div className="lg:hidden space-y-4">
+        {/* Clients Header + View Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold text-on-surface leading-tight truncate">
+                {ka.districts.pageTitle}
+              </h1>
+              <p className="text-xs text-on-surface-variant">
+                {ka.districts.clientsCount(filteredClients.length)}
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="ჩვენების რეჟიმი"
+            className="inline-flex p-1 rounded-xl bg-surface-variant border border-outline/60 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'list'
+                  ? 'bg-surface-card text-on-surface shadow-xs'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>{ka.districts.viewList}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('districts')}
+              className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'districts'
+                  ? 'bg-surface-card text-on-surface shadow-xs'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>{ka.districts.viewByDistrict}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Search + Add Client Row */}
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={ka.districts.searchPlaceholder}
+              aria-label={ka.districts.searchPlaceholder}
+              className="w-full h-11 pl-10 pr-4 rounded-2xl bg-surface-card border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:border-primary focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={openNewClient}
+            className="h-11 px-4 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs hover:opacity-95 transition-opacity"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{ka.districts.addClient}</span>
+          </button>
+        </div>
+
+        {/* Filter Chips */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          {filterChips.map((chip) => {
+            const active = filter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setFilter(chip.id)}
+                className={`shrink-0 h-8 px-3.5 rounded-full text-xs font-semibold border transition-colors ${
+                  active
+                    ? 'bg-primary-deep text-on-primary-deep border-primary-deep'
+                    : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Clients List OR Grouped by District / Region */}
+        {filteredClients.length === 0 ? (
+          <div className="rounded-2xl bg-surface-card border border-outline p-8 text-center text-sm text-on-surface-variant">
+            {ka.districts.emptySearch}
+          </div>
+        ) : viewMode === 'list' ? (
+          <section className="rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)] divide-y divide-outline/70">
+            {sortedClients.map((client) => renderClientCard(client, true))}
+          </section>
+        ) : (
+          <div className="space-y-3">
+            {grouped.map((group) => {
+              const isCollapsed = Boolean(collapsedGroups[group.key]);
+              return (
+                <section
+                  key={group.key}
+                  className="rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleGroup(group.key)}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-2 hover:bg-surface-variant/50 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                          group.isRegion ? 'bg-tight' : 'bg-primary-deep'
+                        }`}
+                      />
+                      <h2 className="text-sm font-bold text-on-surface truncate">{group.label}</h2>
+                      <span className="px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant text-[11px] font-semibold shrink-0">
+                        {ka.districts.clientsCount(group.items.length)}
+                      </span>
+                    </div>
+                    {isCollapsed ? (
+                      <ChevronDown className="w-4 h-4 text-on-surface-variant shrink-0" />
+                    ) : (
+                      <ChevronUp className="w-4 h-4 text-on-surface-variant shrink-0" />
+                    )}
+                  </button>
+
+                  {!isCollapsed && (
+                    <div className="divide-y divide-outline/70 border-t border-outline/70">
+                      {group.items.map((client) => renderClientCard(client, false))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {isClientModalOpen && (
         <ClientEditorModal
@@ -874,13 +1124,13 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
             <button
               type="button"
               onClick={() => setRecurringMode('global')}
-              className={`py-2 px-2.5 rounded-xl border text-left transition-colors ${
+              className={`min-w-0 flex items-center justify-center text-center py-2.5 px-2 rounded-xl border transition-colors ${
                 recurringMode === 'global'
                   ? 'bg-primary-container text-on-primary-container border-primary font-bold'
                   : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant font-semibold'
               }`}
             >
-              <span className="block text-[11.5px] leading-snug">
+              <span className="block w-full text-xs sm:text-sm leading-tight break-words [overflow-wrap:anywhere]">
                 {ka.districts.recurringGlobalLabel(
                   settings.recurringMinDays,
                   settings.recurringMaxDays
@@ -890,13 +1140,13 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
             <button
               type="button"
               onClick={() => setRecurringMode('custom')}
-              className={`py-2 px-2.5 rounded-xl border text-left transition-colors ${
+              className={`min-w-0 flex items-center justify-center text-center py-2.5 px-2 rounded-xl border transition-colors ${
                 recurringMode === 'custom'
                   ? 'bg-primary-container text-on-primary-container border-primary font-bold'
                   : 'bg-surface-card text-on-surface-variant border-outline hover:bg-surface-variant font-semibold'
               }`}
             >
-              <span className="block text-[11.5px] leading-snug">
+              <span className="block w-full text-xs sm:text-sm leading-tight break-words [overflow-wrap:anywhere]">
                 {ka.districts.recurringCustomLabel}
               </span>
             </button>

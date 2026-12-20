@@ -7,6 +7,7 @@ import {
   ServiceItem,
   UserSettings,
 } from '../types';
+import { formatMonthYearKa } from './bookingsFilter';
 import { minutesToTime } from './scheduling';
 
 const VALID_ACTION_TYPES: ReadonlySet<AssistantActionType> = new Set([
@@ -32,6 +33,72 @@ function roundMoney(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function formatTbilisiDateTime(now: Date = new Date()): {
+  dateIso: string;
+  timeStr: string;
+  formatted: string;
+  monthKey: string;
+  monthYearKa: string;
+} {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tbilisi',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+
+    const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+    const year = get('year') || String(now.getFullYear());
+    const month = get('month') || String(now.getMonth() + 1).padStart(2, '0');
+    const day = get('day') || String(now.getDate()).padStart(2, '0');
+    const hourRaw = get('hour') || String(now.getHours()).padStart(2, '0');
+    const hour = hourRaw === '24' ? '00' : hourRaw;
+    const minute = get('minute') || String(now.getMinutes()).padStart(2, '0');
+
+    const dateIso = `${year}-${month}-${day}`;
+    const timeStr = `${hour}:${minute}`;
+    const monthKey = `${year}-${month}`;
+    return {
+      dateIso,
+      timeStr,
+      formatted: `${dateIso} ${timeStr} (Asia/Tbilisi)`,
+      monthKey,
+      monthYearKa: formatMonthYearKa(monthKey),
+    };
+  } catch {
+    const year = String(now.getFullYear());
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const dateIso = `${year}-${month}-${day}`;
+    const monthKey = `${year}-${month}`;
+    return {
+      dateIso,
+      timeStr,
+      formatted: `${dateIso} ${timeStr} (Asia/Tbilisi)`,
+      monthKey,
+      monthYearKa: formatMonthYearKa(monthKey),
+    };
+  }
+}
+
+export function resolveGeminiClientApiKey(
+  customGeminiApiKey?: string,
+  viteEnvApiKey?: string
+): string {
+  const custom = (customGeminiApiKey || '').trim();
+  if (custom && custom !== 'MY_GEMINI_API_KEY') return custom;
+
+  const envKey = (viteEnvApiKey || '').trim();
+  if (envKey && envKey !== 'MY_GEMINI_API_KEY') return envKey;
+
+  return '';
+}
+
 export function buildAssistantContextSnapshot(params: {
   appointments: Appointment[];
   clients: Client[];
@@ -39,11 +106,13 @@ export function buildAssistantContextSnapshot(params: {
   settings: UserSettings;
   todayIso: string;
   currentMinutes: number;
+  now?: Date;
 }): AssistantContextSnapshot {
   const { appointments, clients, services, settings, todayIso, currentMinutes } = params;
-  const weekAheadIso = addDaysIso(todayIso, 7);
   const weekAgoIso = addDaysIso(todayIso, -6);
   const monthAgoIso = addDaysIso(todayIso, -29);
+  const currentMonthKey = todayIso.slice(0, 7);
+  const tbilisi = formatTbilisiDateTime(params.now);
 
   const nonCancelled = appointments.filter((a) => a.status !== 'cancelled');
 
@@ -71,10 +140,16 @@ export function buildAssistantContextSnapshot(params: {
     .sort((a, b) => a.startMinutes - b.startMinutes)
     .map(toSummary);
 
-  const upcomingAppointments = nonCancelled
-    .filter((a) => a.date > todayIso && a.date <= weekAheadIso)
+  const thisMonthAppointments = nonCancelled
+    .filter((a) => a.date.startsWith(currentMonthKey))
     .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
-    .slice(0, 25)
+    .slice(0, 80)
+    .map(toSummary);
+
+  const upcomingAppointments = nonCancelled
+    .filter((a) => a.date > todayIso)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+    .slice(0, 40)
     .map(toSummary);
 
   const computeTotals = (list: Appointment[]) => {
@@ -89,12 +164,8 @@ export function buildAssistantContextSnapshot(params: {
   };
 
   const todayActive = nonCancelled.filter((a) => a.date === todayIso);
-  const last7Days = nonCancelled.filter(
-    (a) => a.date >= weekAgoIso && a.date <= todayIso
-  );
-  const last30Days = nonCancelled.filter(
-    (a) => a.date >= monthAgoIso && a.date <= todayIso
-  );
+  const last7Days = nonCancelled.filter((a) => a.date >= weekAgoIso && a.date <= todayIso);
+  const last30Days = nonCancelled.filter((a) => a.date >= monthAgoIso && a.date <= todayIso);
 
   const activeCar =
     settings.cars.find((c) => c.id === settings.activeCarId) || settings.cars[0] || null;
@@ -102,6 +173,9 @@ export function buildAssistantContextSnapshot(params: {
   return {
     todayIso,
     currentTime: minutesToTime(currentMinutes),
+    tbilisiDateTime: tbilisi.formatted,
+    currentMonthYear: formatMonthYearKa(currentMonthKey),
+    totalClientsCount: clients.length,
     workingHours: {
       start: settings.workStartTime,
       end: settings.workEndTime,
@@ -121,6 +195,7 @@ export function buildAssistantContextSnapshot(params: {
       max: settings.recurringMaxDays,
     },
     todayAppointments,
+    thisMonthAppointments,
     upcomingAppointments,
     services: services.map((s) => ({
       id: s.id,
@@ -145,6 +220,106 @@ export function buildAssistantContextSnapshot(params: {
       last30Days: computeTotals(last30Days),
     },
   };
+}
+
+export function buildAssistantSystemPrompt(context: AssistantContextSnapshot): string {
+  const formatAptLine = (a: AssistantContextSnapshot['todayAppointments'][number]) =>
+    `${a.date} ${a.startTime}-${a.endTime} | ${a.clientName} (${a.district || a.city}) | ${a.services.join(', ')} | ${a.price}₾ | ${a.status} | id:${a.id}`;
+
+  const monthLines = context.thisMonthAppointments.map(formatAptLine).join('\n') || 'ჩაწერები არ არის';
+  const upcomingLines = context.upcomingAppointments.map(formatAptLine).join('\n') || 'მომავალი ჩაწერები არ არის';
+  const serviceLines =
+    context.services
+      .map((s) => `${s.name}: ${s.price}₾ (${s.durationMinutes} წთ)`)
+      .join('; ') || 'არ არის';
+
+  return `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
+ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
+გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, კლიენტები ან ციფრები.
+
+მიმდინარე დრო და კონტექსტი:
+- ზუსტი თარიღი და დრო: ${context.tbilisiDateTime} (დღეს: ${context.todayIso}, დრო: ${context.currentTime})
+- მიმდინარე თვე/წელი: ${context.currentMonthYear}
+- სულ კლიენტების რაოდენობა: ${context.totalClientsCount}
+- სამუშაო საათები: ${context.workingHours.start} – ${context.workingHours.end}
+- სისტემატური ვიზიტის ინტერვალი: ${context.recurringIntervalDays.min}–${context.recurringIntervalDays.max} დღე
+- სერვისები: ${serviceLines}
+- სტატისტიკა: დღეს ${context.analytics.today.visitsCount} ვიზიტი (${context.analytics.today.grossGel}₾, წმინდა ${context.analytics.today.netProfitGel}₾) | ბოლო 7 დღე: ${context.analytics.last7Days.visitsCount} ვიზიტი (${context.analytics.last7Days.grossGel}₾) | ბოლო 30 დღე: ${context.analytics.last30Days.visitsCount} ვიზიტი (${context.analytics.last30Days.grossGel}₾)
+
+ამ თვის ჩაწერები (${context.currentMonthYear}):
+${monthLines}
+
+მომავალი ჩაწერები:
+${upcomingLines}
+
+პასუხი დააბრუნე JSON ობიექტის სახით:
+{
+  "reply": "მკაფიო, ლაკონური პასუხი ქართულ ენაზე",
+  "actions": []
+}
+
+actions მასივში დაამატე 0-დან 3-მდე სწრაფი მოქმედების ღილაკი მხოლოდ საჭიროების შემთხვევაში:
+- "shift_appointment" (appointmentId, shiftMinutes, label)
+- "open_whatsapp" (clientPhone, clientName, whatsappText, label)
+- "complete_appointment" (appointmentId, label)
+- "cancel_appointment" (appointmentId, label)
+- "open_booking" (date YYYY-MM-DD, startTime HH:MM, label)
+- "open_schedule" (date YYYY-MM-DD, label)
+- "open_districts" (label)`;
+}
+
+export function parseGeminiAssistantReply(
+  rawText: string
+): { reply: string; actions: AssistantAction[] } | null {
+  const cleaned = (rawText || '').trim();
+  if (!cleaned) return null;
+
+  const withoutFence = cleaned
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    const parsed = JSON.parse(withoutFence) as { reply?: unknown; actions?: unknown };
+    if (typeof parsed?.reply === 'string' && parsed.reply.trim()) {
+      return {
+        reply: parsed.reply.trim(),
+        actions: sanitizeAssistantActions(parsed.actions),
+      };
+    }
+  } catch {
+    // Plain text response — return cleanly as reply
+  }
+
+  return {
+    reply: withoutFence,
+    actions: [],
+  };
+}
+
+export function formatGeminiErrorKa(status: number | null, detail?: string): string {
+  const cleanDetail = (detail || '').trim().slice(0, 220);
+  const suffix = cleanDetail ? `: ${cleanDetail}` : '';
+
+  if (status === 0) {
+    return (
+      'Gemini API გასაღები არ არის მითითებული (VITE_GEMINI_API_KEY). ' +
+      'შეამოწმეთ გასაღების კონფიგურაცია.'
+    );
+  }
+  if (status === 400 || status === 401 || status === 403) {
+    return `Gemini API გასაღები არასწორია ან წვდომა აკრძალულია (HTTP ${status})${suffix}`;
+  }
+  if (status === 404) {
+    return `Gemini მოდელი ვერ მოიძებნა (HTTP 404)${suffix}`;
+  }
+  if (status === 429) {
+    return `Gemini API ლიმიტი ამოწურულია — სცადეთ ცოტა ხანში (HTTP 429)${suffix}`;
+  }
+  if (typeof status === 'number' && status > 0) {
+    return `Gemini API შეცდომა (HTTP ${status})${suffix}`;
+  }
+  return `ქსელის შეცდომა Gemini API-სთან დაკავშირებისას${suffix}`;
 }
 
 export function sanitizeAssistantActions(rawActions: unknown): AssistantAction[] {

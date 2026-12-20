@@ -2,8 +2,8 @@ import type { ParsedReleaseNotes } from './utils/changelogParser';
 
 export type TransportMode = 'car' | 'taxi' | 'transit';
 export type ThemeMode = 'light' | 'dark';
-export type TabId = 'schedule' | 'districts' | 'import' | 'analytics';
-export type SettingsSubPage = 'hub' | 'transport' | 'services' | 'changelog';
+export type TabId = 'schedule' | 'districts' | 'bookings' | 'analytics';
+export type SettingsSubPage = 'hub' | 'transport' | 'services' | 'changelog' | 'import';
 export type ClientStatus = 'scheduled' | 'waitlist' | 'active';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
 export type TravelSource = 'live' | 'offline';
@@ -37,6 +37,7 @@ export interface UserSettings {
   backupFrequency: BackupFrequency; // default '1m'
   lastBackupAt: string; // ISO string or ''
   gpsTrackingEnabled: boolean; // default false
+  customGeminiApiKey?: string;
   updatedAt?: string;
 }
 
@@ -262,6 +263,9 @@ export interface AssistantPeriodTotals {
 export interface AssistantContextSnapshot {
   todayIso: string;
   currentTime: string;
+  tbilisiDateTime: string;
+  currentMonthYear: string;
+  totalClientsCount: number;
   workingHours: { start: string; end: string };
   transport: {
     mode: TransportMode;
@@ -275,6 +279,7 @@ export interface AssistantContextSnapshot {
   };
   recurringIntervalDays: { min: number; max: number };
   todayAppointments: AssistantAppointmentSummary[];
+  thisMonthAppointments: AssistantAppointmentSummary[];
   upcomingAppointments: AssistantAppointmentSummary[];
   services: Array<{
     id: string;

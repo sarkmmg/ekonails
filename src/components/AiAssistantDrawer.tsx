@@ -89,6 +89,17 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   }, [open, isListening]);
 
   useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onOpenChange(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onOpenChange]);
+
+  useEffect(() => {
     return () => {
       recognitionHandleRef.current?.stop();
     };
@@ -137,13 +148,13 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
 
   return (
     <>
-      {/* Floating Launcher Button — cleanly positioned above MobileBottomNav */}
+      {/* Floating Launcher Button — Mobile / Tablet ONLY (Desktop toggles via Left Sidebar) */}
       {!open && !hideLauncher && (
         <button
           type="button"
           onClick={() => onOpenChange(true)}
           aria-label={ka.assistant.launcherAria}
-          className="fixed bottom-[calc(5.75rem+var(--app-safe-bottom))] right-4 lg:bottom-6 lg:right-6 z-30 h-12 px-3.5 rounded-full bg-primary-deep text-on-primary-deep shadow-lg shadow-primary/35 border border-white/20 flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all cursor-pointer"
+          className="lg:hidden fixed bottom-[calc(5.75rem+var(--app-safe-bottom))] right-4 z-30 h-12 px-3.5 rounded-full bg-primary-deep text-on-primary-deep shadow-lg shadow-primary/35 border border-white/20 flex items-center gap-1.5 hover:brightness-105 active:scale-95 transition-all cursor-pointer"
         >
           <Sparkles className="w-4 h-4 shrink-0" />
           <Mic className="w-3.5 h-3.5 shrink-0 opacity-90" />
@@ -151,10 +162,10 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
         </button>
       )}
 
-      {/* Assistant Chat Modal / Bottom Sheet */}
+      {/* Assistant Chat: Mobile Bottom Sheet (< 1024px) & Docked Right Slide-Over Drawer (lg: >= 1024px) */}
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-end bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center lg:items-stretch justify-end bg-black/50 lg:bg-black/20 backdrop-blur-[2px] lg:backdrop-blur-none p-0 sm:p-4 lg:p-0"
           onClick={() => onOpenChange(false)}
         >
           <div
@@ -162,7 +173,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
             aria-modal="true"
             aria-label={ka.assistant.title}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-[420px] h-[86dvh] sm:h-[640px] max-h-[90dvh] rounded-t-3xl sm:rounded-3xl bg-surface-card border border-outline shadow-2xl flex flex-col overflow-hidden"
+            className="w-full sm:w-[420px] lg:w-[400px] h-[86dvh] sm:h-[640px] lg:h-full max-h-[90dvh] lg:max-h-none rounded-t-3xl sm:rounded-3xl lg:rounded-none bg-surface-card border border-outline lg:border-y-0 lg:border-r-0 lg:border-l shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Header */}
             <div className="shrink-0 px-4 py-3.5 border-b border-outline bg-surface-variant/70 flex items-center justify-between gap-2">

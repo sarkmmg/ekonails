@@ -18,6 +18,7 @@ import {
   calculateTravelCost,
   daysBetweenIso,
 } from '../utils/scheduling';
+import { calculateProfitMarginPct } from '../utils/scheduleSummary';
 import { getNextSwipePeriod } from '../utils/uiHelpers';
 import { getLocalIsoDate } from '../data/sampleData';
 
@@ -182,6 +183,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
     return buckets;
   }, [period, periodAppointments, todayIso, settings]);
 
+  const profitMarginPct = useMemo(
+    () => calculateProfitMarginPct(metrics.grossRevenue, metrics.netProfit),
+    [metrics.grossRevenue, metrics.netProfit]
+  );
+
   // City / District revenue breakdown
   const districtBreakdown = useMemo(() => {
     const map = new Map<string, { label: string; revenue: number; isRegion: boolean }>();
@@ -189,7 +195,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
     for (const apt of periodAppointments) {
       const isTbilisi = apt.city === 'თბილისი';
       const label = isTbilisi
-        ? `${apt.city}${apt.district ? ` • ${apt.district}` : ''}`
+        ? `${apt.city}${apt.district ? ` · ${apt.district}` : ''}`
         : `${apt.city} (${ka.districts.regionTag})`;
       const current = map.get(label) || { label, revenue: 0, isRegion: !isTbilisi };
       current.revenue += apt.price;
@@ -214,15 +220,53 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
 
   return (
     <div
-      className="space-y-4 touch-pan-y"
+      className="space-y-4 lg:space-y-5 touch-pan-y"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Period Segmented Tabs */}
+      {/* Desktop Header + Period Selector (lg+ ONLY) */}
+      <div className="hidden lg:flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
+            ფინანსური სტატისტიკა
+          </h1>
+          <p className="text-[13px] text-on-surface-variant mt-0.5 tabular-nums">
+            {metrics.visits} {ka.schedule.kpiVisits} • {metrics.totalKm} {ka.units.km} •{' '}
+            {metrics.fuelLiters} {ka.units.liter}
+          </p>
+        </div>
+        <div
+          role="tablist"
+          aria-label="პერიოდის არჩევა"
+          className="p-1 rounded-xl bg-surface-card border border-outline grid grid-cols-3 gap-1 w-64"
+        >
+          {periods.map((p) => {
+            const active = period === p.id;
+            return (
+              <button
+                key={`desk-${p.id}`}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setPeriod(p.id)}
+                className={`h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#9E5242] text-white shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Mobile Period Segmented Tabs (< lg only — unchanged) */}
       <div
         role="tablist"
         aria-label="პერიოდის არჩევა"
-        className="p-1 rounded-2xl bg-surface-variant border border-outline/60 grid grid-cols-3 gap-1"
+        className="lg:hidden p-1 rounded-2xl bg-surface-variant border border-outline/60 grid grid-cols-3 gap-1"
       >
         {periods.map((p) => {
           const active = period === p.id;
@@ -245,8 +289,60 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         })}
       </div>
 
-      {/* Dark Boutique Gradient Net Profit Hero Card */}
-      <section className="eko-profit-hero rounded-3xl p-4 sm:p-5 text-[#FAF8F5] shadow-md space-y-4">
+      {/* DESKTOP Full-Width Dark Espresso Hero Card (lg+ ONLY) */}
+      <section
+        aria-label="ანალიტიკის მთავარი მაჩვენებლები"
+        className="hidden lg:flex items-center justify-between gap-8 rounded-2xl bg-[#33221C] text-white p-6 shadow-sm"
+      >
+        {/* Left: სუფთა მოგება ₾ + soft green % profit-margin pill */}
+        <div className="min-w-0">
+          <div className="text-xs font-medium text-white/70">{ka.analytics.netProfitTitle}</div>
+          <div className="flex items-baseline gap-3 mt-1.5">
+            <span className="text-4xl font-bold tabular-nums tracking-tight leading-none">
+              {metrics.netProfit.toLocaleString('ka-GE')} {ka.units.gel}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-[#EAF5EE] text-[#1E4A33] text-xs font-bold tabular-nums">
+              {profitMarginPct}% მარჟა
+            </span>
+          </div>
+        </div>
+
+        {/* Right: 3 crisp columns (შემოსავალი | საწვავი/გზა | პარკინგი) */}
+        <div className="grid grid-cols-3 gap-8 shrink-0 border-l border-white/15 pl-8">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs text-white/70">
+              <Banknote className="w-3.5 h-3.5 text-[#E8B4A6]" />
+              <span>{ka.analytics.grossRevenue}</span>
+            </div>
+            <div className="text-xl font-bold tabular-nums mt-1">
+              {metrics.grossRevenue.toLocaleString('ka-GE')} {ka.units.gel}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center gap-1.5 text-xs text-white/70">
+              <Fuel className="w-3.5 h-3.5 text-[#F2C79B]" />
+              <span>{ka.analytics.travelExpenses}</span>
+            </div>
+            <div className="text-xl font-bold tabular-nums mt-1">
+              {metrics.travelCost} {ka.units.gel}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center gap-1.5 text-xs text-white/70">
+              <ParkingCircle className="w-3.5 h-3.5 text-[#B9D8F5]" />
+              <span>{ka.analytics.parkingExpenses}</span>
+            </div>
+            <div className="text-xl font-bold tabular-nums mt-1">
+              {metrics.parkingCost} {ka.units.gel}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Mobile Dark Boutique Gradient Net Profit Hero Card (< lg only — unchanged) */}
+      <section className="lg:hidden eko-profit-hero rounded-3xl p-4 sm:p-5 text-[#FAF8F5] shadow-md space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-xs font-medium text-[#FAF8F5]/75">
@@ -300,8 +396,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </section>
 
-      {/* Secondary Travel & Fuel KPI Strip */}
-      <div className="grid grid-cols-3 gap-2.5">
+      {/* Mobile Secondary Travel & Fuel KPI Strip (< lg only — unchanged) */}
+      <div className="lg:hidden grid grid-cols-3 gap-2.5">
         <div className="rounded-2xl bg-surface-card border border-outline p-3">
           <div className="text-[11px] text-on-surface-variant">{ka.analytics.totalVisits}</div>
           <div className="text-lg font-bold text-on-surface tabular-nums mt-0.5">
@@ -322,100 +418,108 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </div>
 
-      {/* Recharts Revenue vs Expense Bar Chart */}
-      <section className="rounded-3xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-on-surface">{ka.analytics.chartTitle}</h2>
-          <div className="flex items-center gap-3 text-xs font-medium text-on-surface-variant">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-primary-deep" />
-              {ka.analytics.legendRevenue}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-on-surface-variant/60" />
-              {ka.analytics.legendExpense}
-            </span>
+      {/* 2-Column Grid Below on Desktop (lg:grid-cols-2 lg:gap-5): Left Revenue vs Expense Chart | Right District Progress Bars */}
+      <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-stretch">
+        {/* Left: Recharts Revenue vs Expense Bar Chart */}
+        <section className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-on-surface">{ka.analytics.chartTitle}</h2>
+            <div className="flex items-center gap-3 text-xs font-medium text-on-surface-variant">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#9E5242]" />
+                {ka.analytics.legendRevenue}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-on-surface-variant/60" />
+                {ka.analytics.legendExpense}
+              </span>
+            </div>
           </div>
-        </div>
 
-        <div className="h-56 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} barGap={4} margin={{ top: 8, right: 4, left: -24, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--eko-outline)" />
-              <XAxis
-                dataKey="name"
-                axisLine={false}
-                tickLine={false}
-                tick={{ fill: 'var(--eko-on-surface-variant)', fontSize: 12, fontWeight: 500 }}
-              />
-              <YAxis
-                axisLine={false}
-                tickLine={false}
-                tick={{ fill: 'var(--eko-on-surface-variant)', fontSize: 11 }}
-              />
-              <Tooltip
-                cursor={{ fill: 'var(--eko-surface-variant)', opacity: 0.5 }}
-                contentStyle={{
-                  backgroundColor: 'var(--eko-surface-card)',
-                  borderColor: 'var(--eko-outline)',
-                  borderRadius: '14px',
-                  fontSize: '12px',
-                  color: 'var(--eko-on-surface)',
-                }}
-                formatter={(value, name) => [
-                  `${Number(value ?? 0)} ₾`,
-                  name === 'revenue' ? ka.analytics.legendRevenue : ka.analytics.legendExpense,
-                ]}
-              />
-              <Bar
-                dataKey="revenue"
-                fill="var(--eko-primary-deep)"
-                radius={[8, 8, 2, 2]}
-                maxBarSize={22}
-              />
-              <Bar
-                dataKey="expense"
-                fill="var(--eko-on-surface-variant)"
-                fillOpacity={0.4}
-                radius={[8, 8, 2, 2]}
-                maxBarSize={14}
-              />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
-
-      {/* City & District Revenue Breakdown */}
-      <section className="rounded-3xl bg-surface-card border border-outline p-4 sm:p-5 space-y-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-        <h2 className="text-base font-bold text-on-surface">
-          {ka.analytics.districtBreakdownTitle}
-        </h2>
-
-        {districtBreakdown.length === 0 ? (
-          <p className="text-sm text-on-surface-variant">{ka.analytics.noDataPeriod}</p>
-        ) : (
-          <div className="space-y-3.5">
-            {districtBreakdown.map((row) => (
-              <div key={row.label} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-sm">
-                  <span className="font-medium text-on-surface truncate">{row.label}</span>
-                  <span className="font-bold text-on-surface tabular-nums shrink-0">
-                    {row.revenue} {ka.units.gel} ({row.pct}%)
-                  </span>
-                </div>
-                <div className="h-2.5 rounded-full bg-surface-variant overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      row.isRegion ? 'bg-tight' : 'bg-primary-deep'
-                    }`}
-                    style={{ width: `${Math.max(4, row.pct)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+          <div className="h-56 lg:h-[300px] w-full flex-1">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={chartData}
+                barGap={6}
+                margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--eko-outline)" />
+                <XAxis
+                  dataKey="name"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: 'var(--eko-on-surface-variant)', fontSize: 12, fontWeight: 500 }}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: 'var(--eko-on-surface-variant)', fontSize: 11 }}
+                />
+                <Tooltip
+                  cursor={{ fill: 'var(--eko-surface-variant)', opacity: 0.5 }}
+                  contentStyle={{
+                    backgroundColor: 'var(--eko-surface-card)',
+                    borderColor: 'var(--eko-outline)',
+                    borderRadius: '14px',
+                    fontSize: '12px',
+                    color: 'var(--eko-on-surface)',
+                  }}
+                  formatter={(value, name) => [
+                    `${Number(value ?? 0)} ₾`,
+                    name === 'revenue' ? ka.analytics.legendRevenue : ka.analytics.legendExpense,
+                  ]}
+                />
+                <Bar
+                  dataKey="revenue"
+                  fill="var(--eko-primary-deep)"
+                  radius={[8, 8, 2, 2]}
+                  maxBarSize={28}
+                />
+                <Bar
+                  dataKey="expense"
+                  fill="var(--eko-on-surface-variant)"
+                  fillOpacity={0.4}
+                  radius={[8, 8, 2, 2]}
+                  maxBarSize={18}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
-        )}
-      </section>
+        </section>
+
+        {/* Right: City & District Revenue Breakdown */}
+        <section className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4">
+          <h2 className="text-base font-bold text-on-surface">
+            {ka.analytics.districtBreakdownTitle}
+          </h2>
+
+          {districtBreakdown.length === 0 ? (
+            <p className="text-sm text-on-surface-variant">{ka.analytics.noDataPeriod}</p>
+          ) : (
+            <div className="space-y-3.5">
+              {districtBreakdown.map((row) => (
+                <div key={row.label} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+                    <span className="font-medium text-on-surface truncate">{row.label}</span>
+                    <span className="font-bold text-on-surface tabular-nums shrink-0">
+                      {row.revenue} {ka.units.gel}{' '}
+                      <span className="text-on-surface-variant font-semibold">({row.pct}%)</span>
+                    </span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-surface-variant overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        row.isRegion ? 'bg-tight' : 'bg-[#9E5242] dark:bg-[#C46F5C]'
+                      }`}
+                      style={{ width: `${Math.max(5, row.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 };

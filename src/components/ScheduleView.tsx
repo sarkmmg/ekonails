@@ -15,17 +15,21 @@ import {
   KeyRound,
   ParkingCircle,
   Send,
+  CalendarDays,
+  Banknote,
+  Fuel,
+  Route,
+  Sparkles,
+  Check,
 } from 'lucide-react';
 import { Appointment, Client, UserSettings } from '../types';
 import { ka } from '../locales/ka';
 import {
   addDaysToIso,
-  calculateHourlyParking,
-  calculateTravelCost,
-  estimateOfflineRoute,
   formatDurationKa,
   minutesToTime,
 } from '../utils/scheduling';
+import { buildDailyScheduleMetrics } from '../utils/scheduleSummary';
 import {
   buildGoogleMapsMiniEmbedUrl,
   buildGoogleMapsNavUrl,
@@ -50,6 +54,16 @@ interface ScheduleViewProps {
   onOpenNewBooking: () => void;
 }
 
+const WEEKDAYS_FULL_KA = [
+  'კვირა',
+  'ორშაბათი',
+  'სამშაბათი',
+  'ოთხშაბათი',
+  'ხუთშაბათი',
+  'პარასკევი',
+  'შაბათი',
+];
+
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   selectedDate,
   onSelectDate,
@@ -63,6 +77,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onOpenNewBooking,
 }) => {
   const [messageMenuAptId, setMessageMenuAptId] = useState<string | null>(null);
+
   const clientLookup = useMemo(() => {
     const byId = new Map<string, Client>();
     const byPhone = new Map<string, Client>();
@@ -73,6 +88,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     }
     return { byId, byPhone };
   }, [clients]);
+
   const todayIso = getLocalIsoDate(0);
 
   const datePills = useMemo(() => {
@@ -96,72 +112,109 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     });
   }, [todayIso, appointments]);
 
+  const desktopSegmentedDates = useMemo(() => {
+    return [0, 1, 2].map((offset) => {
+      const iso = addDaysToIso(todayIso, offset);
+      const dayCount = appointments.filter((a) => a.date === iso && a.status !== 'cancelled').length;
+      const label =
+        offset === 0
+          ? ka.days.today
+          : offset === 1
+            ? ka.days.tomorrow
+            : ka.days.dayAfterTomorrow;
+      return { iso, label, count: dayCount };
+    });
+  }, [todayIso, appointments]);
+
   const dayAppointments = useMemo(() => {
     return appointments
       .filter((a) => a.date === selectedDate && a.status !== 'cancelled')
       .sort((a, b) => a.startMinutes - b.startMinutes);
   }, [appointments, selectedDate]);
 
-  // Compute live leg metrics & day KPIs
-  const enriched = useMemo(() => {
-    return dayAppointments.map((apt, idx) => {
-      const prev = idx > 0 ? dayAppointments[idx - 1] : null;
-      const leg = prev
-        ? estimateOfflineRoute(
-            { lat: prev.lat, lng: prev.lng },
-            { lat: apt.lat, lng: apt.lng },
-            settings.transportMode
-          )
-        : {
-            distanceKm: apt.travelKm || 4.0,
-            durationMinutes: apt.travelMinutes || 14,
-            source: apt.travelSource || 'offline',
-          };
+  const { enriched, summary } = useMemo(
+    () => buildDailyScheduleMetrics(dayAppointments, settings),
+    [dayAppointments, settings]
+  );
 
-      const legCost = calculateTravelCost(leg.distanceKm, settings.transportMode, settings);
-      const parking = calculateHourlyParking(
-        apt.totalDurationMinutes,
-        settings.parkingRatePerHour,
-        settings.transportMode,
-        apt.paidParking
-      );
-
-      let gapMinutes = 0;
-      let gapSuggestedStart = 0;
-      if (prev) {
-        const prevEnd = prev.startMinutes + prev.totalDurationMinutes;
-        gapMinutes = apt.startMinutes - prevEnd - leg.durationMinutes - settings.setupBufferMinutes;
-        gapSuggestedStart = Math.ceil((prevEnd + leg.durationMinutes + settings.setupBufferMinutes) / 5) * 5;
-      }
-
-      return {
-        apt,
-        leg,
-        legCost,
-        parking,
-        gapMinutes,
-        gapSuggestedStart,
-      };
-    });
-  }, [dayAppointments, settings]);
-
-  const kpis = useMemo(() => {
-    const visits = enriched.length;
-    const revenue = enriched.reduce((sum, item) => sum + item.apt.price, 0);
-    const travel = enriched.reduce((sum, item) => sum + item.legCost, 0);
-    const parking = enriched.reduce((sum, item) => sum + item.parking, 0);
-    return {
-      visits,
-      revenue: Math.round(revenue),
-      travel: Math.round(travel * 10) / 10,
-      parking: Math.round(parking * 10) / 10,
-    };
-  }, [enriched]);
+  const selectedDateSubtitle = useMemo(() => {
+    const parts = selectedDate.split('-').map(Number);
+    if (parts.length !== 3) return `${selectedDate} • თბილისი და რეგიონები`;
+    const [y, m, d] = parts;
+    const dt = new Date(y, m - 1, d);
+    const weekday = WEEKDAYS_FULL_KA[dt.getDay()] || ka.days.weekdaysShort[dt.getDay()];
+    const monthName = ka.days.monthsFull[m - 1];
+    return `${weekday}, ${d} ${monthName} • თბილისი და რეგიონები`;
+  }, [selectedDate]);
 
   return (
-    <div className="space-y-4">
-      {/* Date Pills Strip */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1" role="tablist" aria-label="თარიღის არჩევა">
+    <div className="space-y-4 lg:space-y-5">
+      {/* DESKTOP Stitch Header Bar (lg+ ONLY) */}
+      <div className="hidden lg:flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
+            დღის განრიგი
+          </h1>
+          <p className="text-[13px] text-on-surface-variant mt-0.5 tabular-nums">
+            {selectedDateSubtitle}
+          </p>
+        </div>
+
+        {/* Right: segmented date pills (დღეს {n} | ხვალ {n} | ზეგ {n}) + date picker */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div
+            className="inline-flex items-center p-1 rounded-xl bg-surface-card border border-outline gap-1"
+            role="tablist"
+            aria-label="სწრაფი თარიღები"
+          >
+            {desktopSegmentedDates.map((pill) => {
+              const active = pill.iso === selectedDate;
+              return (
+                <button
+                  key={`seg-${pill.iso}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onSelectDate(pill.iso)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[#9E5242] text-white shadow-xs'
+                      : 'text-on-surface-variant hover:bg-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <span>{pill.label}</span>
+                  <span
+                    className={`min-w-[18px] h-[18px] px-1 rounded-md text-[11px] font-bold tabular-nums inline-flex items-center justify-center ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-surface-variant text-on-surface-variant'
+                    }`}
+                  >
+                    {pill.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <input
+            type="date"
+            aria-label="თარიღის არჩევა"
+            value={selectedDate}
+            onChange={(e) => {
+              if (e.target.value) onSelectDate(e.target.value);
+            }}
+            className="h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface tabular-nums focus:border-primary focus:outline-none cursor-pointer"
+          />
+        </div>
+      </div>
+
+      {/* MOBILE Date Pills Strip (< lg ONLY — completely unchanged) */}
+      <div
+        className="flex lg:hidden items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+        role="tablist"
+        aria-label="თარიღის არჩევა"
+      >
         {datePills.map((pill) => {
           const active = pill.iso === selectedDate;
           return (
@@ -203,336 +256,610 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         })}
       </div>
 
-      {/* 4 KPI Summary Cards */}
-      <section aria-label="დღის მაჩვენებლები" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-          <div className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiVisits}</div>
-          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1">{kpis.visits}</div>
-        </div>
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-          <div className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiRevenue}</div>
-          <div className="text-2xl font-bold text-primary-deep tabular-nums mt-1">
-            {kpis.revenue} {ka.units.gel}
+      {/* 4-Column Compact KPI Row (2x2 Mobile, 4-Column Stitch Row on Desktop with top-right muted icons) */}
+      <section
+        aria-label="დღის მაჩვენებლები"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3.5"
+      >
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiVisits}</span>
+            <CalendarDays className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+          </div>
+          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+            {summary.visits}
           </div>
         </div>
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-          <div className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiTravel}</div>
-          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1">
-            {kpis.travel.toFixed(1)} {ka.units.gel}
+
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-on-surface-variant">
+              {ka.schedule.kpiRevenue}
+            </span>
+            <Banknote className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+          </div>
+          <div className="text-2xl font-bold text-primary-deep tabular-nums mt-1.5 leading-none">
+            {summary.revenue} {ka.units.gel}
           </div>
         </div>
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
-          <div className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiParking}</div>
-          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1">
-            {kpis.parking} {ka.units.gel}
+
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-on-surface-variant">{ka.schedule.kpiTravel}</span>
+            <Fuel className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+          </div>
+          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+            {summary.travelCost.toFixed(1)} {ka.units.gel}
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 lg:px-4 lg:py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-on-surface-variant">
+              {ka.schedule.kpiParking}
+            </span>
+            <ParkingCircle className="hidden lg:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+          </div>
+          <div className="text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+            {summary.parkingCost} {ka.units.gel}
           </div>
         </div>
       </section>
 
-      {/* Daily Timeline */}
-      {enriched.length === 0 ? (
-        <div className="rounded-2xl bg-surface-card border border-outline p-8 text-center space-y-3">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
-            <Clock className="w-6 h-6" />
-          </div>
-          <h2 className="text-base font-bold text-on-surface">{ka.schedule.emptyTitle}</h2>
-          <p className="text-sm text-on-surface-variant max-w-sm mx-auto">
-            {ka.schedule.emptySubtitle}
-          </p>
-          <button
-            type="button"
-            onClick={onOpenNewBooking}
-            className="mt-2 h-11 px-5 rounded-xl bg-primary-deep text-on-primary-deep text-sm font-semibold inline-flex items-center gap-2"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{ka.schedule.addFirstVisit}</span>
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {enriched.map(({ apt, leg, legCost, parking, gapMinutes, gapSuggestedStart }, idx) => {
-            const startLabel = minutesToTime(apt.startMinutes);
-            const endLabel = minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
-            const fullAddress = [apt.city, apt.district, apt.street, apt.apartment]
-              .filter(Boolean)
-              .join(', ');
-            const mapsUrl = buildGoogleMapsNavUrl(apt.city, apt.district, apt.street);
-            const miniMapEmbedUrl = buildGoogleMapsMiniEmbedUrl(apt.city, apt.district, apt.street);
-            const isTransit = settings.transportMode === 'transit';
-            const isMsgOpen = messageMenuAptId === apt.id;
-            const matchedClient =
-              (apt.clientId ? clientLookup.byId.get(apt.clientId) : undefined) ||
-              clientLookup.byPhone.get(normalizePhoneKey(apt.clientPhone));
+      {/* Main Split Grid on Desktop: Left col-span-8 Horizontal Visit Cards + Right col-span-4 Sticky Summary */}
+      <div className="lg:grid lg:grid-cols-12 lg:gap-5 lg:mt-5 lg:items-start">
+        {/* Left: Visit Cards */}
+        <div className="lg:col-span-8">
+          {enriched.length === 0 ? (
+            <div className="rounded-2xl bg-surface-card border border-outline p-8 lg:p-12 text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
+                <Clock className="w-6 h-6" />
+              </div>
+              <h2 className="text-base font-bold text-on-surface">{ka.schedule.emptyTitle}</h2>
+              <p className="text-sm text-on-surface-variant max-w-sm mx-auto">
+                {ka.schedule.emptySubtitle}
+              </p>
+              <button
+                type="button"
+                onClick={onOpenNewBooking}
+                className="mt-2 h-10 px-5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{ka.schedule.addFirstVisit}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {enriched.map(
+                (
+                  {
+                    apt,
+                    leg,
+                    legCost,
+                    parking,
+                    gapMinutes,
+                    gapStartMinutes,
+                    gapEndMinutes,
+                    gapSuggestedStart,
+                    isTight,
+                  },
+                  idx
+                ) => {
+                  const startLabel = minutesToTime(apt.startMinutes);
+                  const endLabel = minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
+                  const districtText =
+                    apt.city === 'თბილისი' && apt.district
+                      ? `${apt.city} • ${apt.district}`
+                      : apt.city;
+                  const streetAddress = [apt.street, apt.apartment].filter(Boolean).join(', ');
+                  const fullAddress = [apt.city, apt.district, apt.street, apt.apartment]
+                    .filter(Boolean)
+                    .join(', ');
+                  const mapsUrl = buildGoogleMapsNavUrl(apt.city, apt.district, apt.street);
+                  const miniMapEmbedUrl = buildGoogleMapsMiniEmbedUrl(
+                    apt.city,
+                    apt.district,
+                    apt.street
+                  );
+                  const isTransit = settings.transportMode === 'transit';
+                  const isMsgOpen = messageMenuAptId === apt.id;
+                  const matchedClient =
+                    (apt.clientId ? clientLookup.byId.get(apt.clientId) : undefined) ||
+                    clientLookup.byPhone.get(normalizePhoneKey(apt.clientPhone));
 
-            return (
-              <React.Fragment key={apt.id}>
-                {/* Travel strip + squeeze-in gap button between visits */}
-                {idx > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-surface-variant/80 border border-outline/70 text-xs">
-                    <div className="flex items-center gap-2 text-on-surface-variant min-w-0">
-                      {isTransit ? (
-                        <Bus className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                      ) : (
-                        <Car className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                      )}
-                      <span className="tabular-nums font-semibold text-on-surface">
-                        {leg.distanceKm} {ka.units.km} · {leg.durationMinutes} {ka.units.min} ·{' '}
-                        {legCost.toFixed(2)} {ka.units.gel}
-                      </span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-surface-card text-on-surface-variant border border-outline/60">
-                        {leg.source === 'live'
-                          ? ka.schedule.liveRouteBadge
-                          : ka.schedule.offlineRouteBadge}
-                      </span>
-                    </div>
-
-                    {gapMinutes >= 35 && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenGapBooking(selectedDate, gapSuggestedStart)}
-                        className="h-7 px-2.5 rounded-full bg-fits-container text-on-fits-container border border-fits/25 font-semibold text-[11px] inline-flex items-center gap-1 hover:opacity-90 transition-opacity"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>
-                          {ka.schedule.squeezeInGap} ({formatDurationKa(gapMinutes)})
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* Appointment Card */}
-                <article
-                  className={`rounded-2xl bg-surface-card border p-4 shadow-[0_1px_3px_rgba(44,34,30,0.05)] space-y-3 transition-colors ${
-                    apt.status === 'completed' ? 'border-fits/40 opacity-90' : 'border-outline'
-                  }`}
-                >
-                  {/* Top row: time + badges + edit/delete */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="px-2.5 py-1 rounded-xl bg-primary-container text-on-primary-container text-sm font-bold tabular-nums">
-                        {startLabel} – {endLabel}
-                      </span>
-                      <span className="text-xs font-semibold text-on-surface-variant tabular-nums">
-                        {formatDurationKa(apt.totalDurationMinutes)}
-                      </span>
-                      {apt.status === 'completed' && (
-                        <span className="px-2 py-0.5 rounded-full bg-fits-container text-on-fits-container text-[11px] font-semibold inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" />
-                          {ka.schedule.completedBadge}
-                        </span>
-                      )}
-                      {apt.calendarEventId && (
-                        <span className="px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant text-[11px] font-semibold inline-flex items-center gap-1">
-                          <CalendarCheck2 className="w-3 h-3 text-fits" />
-                          {ka.schedule.calendarSynced}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="text-base font-bold text-primary-deep tabular-nums mr-1">
-                        {apt.price} {ka.units.gel}
-                      </span>
-                      {apt.status === 'scheduled' && (
-                        <button
-                          type="button"
-                          onClick={() => onCompleteAppointment(apt)}
-                          aria-label={`${ka.schedule.complete}: ${apt.clientName}`}
-                          title={ka.schedule.complete}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-fits hover:bg-fits-container transition-colors"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onEditAppointment(apt)}
-                        aria-label={`${ka.schedule.edit}: ${apt.clientName}`}
-                        title={ka.schedule.edit}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-variant hover:text-on-surface transition-colors"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteAppointment(apt)}
-                        aria-label={`${ka.schedule.delete}: ${apt.clientName}`}
-                        title={ka.schedule.delete}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Client name & address */}
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2.5">
-                      <ClientAvatar client={matchedClient} name={apt.clientName} size="sm" />
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <h3 className="text-base font-bold text-on-surface leading-snug">
-                          {apt.clientName}
-                        </h3>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant">
-                          {apt.city === 'თბილისი' && apt.district
-                            ? `${apt.city} • ${apt.district}`
-                            : apt.city}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-1.5 text-sm text-on-surface-variant">
-                      <MapPin className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                      <span className="min-w-0 break-words">{fullAddress}</span>
-                    </div>
-
-                    {apt.accessNotes && (
-                      <div className="flex items-start gap-1.5 text-xs text-on-surface-variant bg-surface-variant/60 px-2.5 py-1.5 rounded-xl">
-                        <KeyRound className="w-3.5 h-3.5 text-primary-deep shrink-0 mt-0.5" />
-                        <span className="min-w-0 break-words">{apt.accessNotes}</span>
-                      </div>
-                    )}
-
-                    {/* Compact Clickable Google Maps Mini-Map Preview */}
-                    {miniMapEmbedUrl && (
-                      <div className="relative h-[112px] rounded-2xl overflow-hidden border border-outline/80 bg-surface-variant/70 group">
-                        <iframe
-                          title={`${ka.schedule.navigate}: ${apt.clientName}`}
-                          src={miniMapEmbedUrl}
-                          loading="lazy"
-                          referrerPolicy="no-referrer-when-downgrade"
-                          tabIndex={-1}
-                          className="w-full h-full border-0 pointer-events-none select-none"
-                        />
-                        <a
-                          href={mapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`${ka.schedule.openMapPreview}: ${[apt.city, apt.district, apt.street].filter(Boolean).join(', ')}`}
-                          className="absolute inset-0 z-10 flex items-end justify-end p-2 bg-gradient-to-t from-black/30 via-transparent to-transparent transition-colors group-hover:from-black/40"
-                        >
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-card/95 text-on-surface border border-outline/80 shadow-sm text-[11px] font-semibold">
-                            <Navigation className="w-3 h-3 text-primary-deep shrink-0" />
-                            <span>{ka.schedule.openMapPreview}</span>
-                          </span>
-                        </a>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Services + Hourly Parking Chips */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {apt.serviceNames.map((srv, sIdx) => (
-                      <span
-                        key={`${apt.id}-srv-${sIdx}`}
-                        className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium"
-                      >
-                        {srv}
-                      </span>
-                    ))}
-                    <span
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 tabular-nums ${
-                        parking > 0
-                          ? 'bg-tight-container text-on-tight-container'
-                          : 'bg-fits-container text-on-fits-container'
-                      }`}
-                    >
-                      <ParkingCircle className="w-3.5 h-3.5" />
-                      {parking > 0
-                        ? `${ka.schedule.paidParkingBadge}: ${parking} ${ka.units.gel}`
-                        : ka.schedule.noParkingBadge}
-                    </span>
-                  </div>
-
-                  {/* 1-Tap Communication Bar */}
-                  <div className="pt-2 border-t border-outline/70 flex flex-wrap items-center gap-2">
-                    <a
-                      href={buildTelUrl(apt.clientPhone)}
-                      className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-outline/50 transition-colors"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-primary-deep" />
-                      <span>{ka.schedule.call}</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
-                      className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-fits-container text-on-fits-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>{ka.schedule.whatsapp}</span>
-                    </button>
-
-                    {!miniMapEmbedUrl && (
-                      <a
-                        href={mapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 min-w-[92px] h-9 px-3 rounded-xl bg-primary-container text-on-primary-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
-                      >
-                        <Navigation className="w-3.5 h-3.5" />
-                        <span>{ka.schedule.navigate}</span>
-                      </a>
-                    )}
-                  </div>
-
-                  {/* Pre-filled Georgian WhatsApp / SMS Quick Templates */}
-                  {isMsgOpen && (
-                    <div className="rounded-xl bg-surface-variant/80 border border-outline p-3 space-y-2">
-                      <div className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wide">
-                        {ka.schedule.quickMessageTitle}
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {[
-                          {
-                            label: ka.schedule.msgReminder,
-                            text: ka.schedule.buildReminderText(apt.clientName, startLabel),
-                          },
-                          {
-                            label: ka.schedule.msgOnWay,
-                            text: ka.schedule.buildOnWayText(apt.clientName, leg.durationMinutes),
-                          },
-                          {
-                            label: ka.schedule.msgDelay,
-                            text: ka.schedule.buildDelayText(apt.clientName),
-                          },
-                        ].map((tpl) => (
-                          <div
-                            key={tpl.label}
-                            className="rounded-xl bg-surface-card border border-outline p-2 flex items-center justify-between gap-2"
-                          >
-                            <span className="text-xs font-semibold text-on-surface truncate">
-                              {tpl.label}
+                  return (
+                    <React.Fragment key={apt.id}>
+                      {/* Slim Tinted Travel Strip between consecutive visits */}
+                      {idx > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#F4EFEA]/90 dark:bg-[#221C19] border border-outline/80 text-xs">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-on-surface-variant min-w-0">
+                            {isTransit ? (
+                              <Bus className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                            ) : (
+                              <Car className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                            )}
+                            <span className="tabular-nums font-semibold text-on-surface">
+                              {leg.distanceKm} {ka.units.km} · {leg.durationMinutes} {ka.units.min}{' '}
+                              გზა · {legCost.toFixed(1)} {ka.units.gel}
                             </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <a
-                                href={buildWhatsAppUrl(apt.clientPhone, tpl.text)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2 py-1 rounded-lg bg-fits-container text-on-fits-container text-[11px] font-semibold"
+                            {gapMinutes >= 35 && (
+                              <span className="hidden lg:inline text-on-surface-variant tabular-nums">
+                                · თავისუფალი ფანჯარა {minutesToTime(gapStartMinutes)} –{' '}
+                                {minutesToTime(gapEndMinutes)}
+                              </span>
+                            )}
+                          </div>
+
+                          {gapMinutes >= 35 ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenGapBooking(selectedDate, gapSuggestedStart)}
+                              className="h-7 px-2.5 rounded-lg bg-fits-container text-on-fits-container border border-fits/25 font-semibold text-[11px] inline-flex items-center gap-1 hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{ka.schedule.squeezeInGap}</span>
+                            </button>
+                          ) : isTight ? (
+                            <span className="px-2.5 py-0.5 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] font-semibold text-[11px] shrink-0">
+                              მჭიდროა
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {/* Visit Card: Clean Horizontal Stitch Layout on Desktop, Original Card on Mobile */}
+                      <article
+                        className={`rounded-2xl bg-surface-card border p-4 lg:px-5 lg:py-4 space-y-3 transition-colors ${
+                          apt.status === 'completed'
+                            ? 'border-fits/40 opacity-90'
+                            : 'border-outline hover:border-primary/40'
+                        }`}
+                      >
+                        {/* DESKTOP Top Row (lg+ ONLY): terracotta time + district left | P: X ₾, bold price, Edit/Complete/Delete right */}
+                        <div className="hidden lg:flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-[14px] font-bold text-[#9E5242] dark:text-[#F2B5A7] tabular-nums shrink-0">
+                              {startLabel} – {endLabel}
+                            </span>
+                            <span className="text-on-surface-variant/40">•</span>
+                            <span className="text-xs font-semibold text-on-surface-variant truncate">
+                              {districtText}
+                            </span>
+                            {apt.status === 'completed' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fits-container text-on-fits-container text-[11px] font-semibold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {ka.schedule.completedBadge}
+                              </span>
+                            )}
+                            {apt.calendarEventId && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-on-surface-variant">
+                                <CalendarCheck2 className="w-3.5 h-3.5 text-fits" />
+                                {ka.schedule.calendarSynced}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums ${
+                                parking > 0
+                                  ? 'bg-tight-container text-on-tight-container'
+                                  : 'bg-surface-variant text-on-surface-variant'
+                              }`}
+                            >
+                              P: {parking} {ka.units.gel}
+                            </span>
+                            <span className="text-[16px] font-bold text-on-surface tabular-nums mx-1.5">
+                              {apt.price} {ka.units.gel}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onEditAppointment(apt)}
+                              aria-label={`${ka.schedule.edit}: ${apt.clientName}`}
+                              title={ka.schedule.edit}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            {apt.status === 'scheduled' && (
+                              <button
+                                type="button"
+                                onClick={() => onCompleteAppointment(apt)}
+                                aria-label={`${ka.schedule.complete}: ${apt.clientName}`}
+                                title={ka.schedule.complete}
+                                className="w-8 h-8 rounded-lg flex items-center justify-center text-fits hover:bg-fits-container transition-colors cursor-pointer"
                               >
-                                WA
-                              </a>
-                              <a
-                                href={buildSmsUrl(apt.clientPhone, tpl.text)}
-                                className="px-2 py-1 rounded-lg bg-surface-variant text-on-surface text-[11px] font-semibold inline-flex items-center gap-0.5"
+                                <Check className="w-4 h-4 stroke-[2.5]" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteAppointment(apt)}
+                              aria-label={`${ka.schedule.delete}: ${apt.clientName}`}
+                              title={ka.schedule.delete}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* MOBILE Top Row (< lg ONLY — unchanged) */}
+                        <div className="flex lg:hidden items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="px-2.5 py-1 rounded-xl bg-primary-container text-on-primary-container text-sm font-bold tabular-nums">
+                              {startLabel} – {endLabel}
+                            </span>
+                            <span className="text-xs font-semibold text-on-surface-variant tabular-nums">
+                              {formatDurationKa(apt.totalDurationMinutes)}
+                            </span>
+                            {apt.status === 'completed' && (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-fits">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {ka.schedule.completedBadge}
+                              </span>
+                            )}
+                            {apt.calendarEventId && (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-on-surface-variant">
+                                <CalendarCheck2 className="w-3.5 h-3.5 text-fits" />
+                                {ka.schedule.calendarSynced}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-base font-bold text-primary-deep tabular-nums mr-1.5">
+                              {apt.price} {ka.units.gel}
+                            </span>
+                            {apt.status === 'scheduled' && (
+                              <button
+                                type="button"
+                                onClick={() => onCompleteAppointment(apt)}
+                                aria-label={`${ka.schedule.complete}: ${apt.clientName}`}
+                                title={ka.schedule.complete}
+                                className="w-8 h-8 rounded-lg flex items-center justify-center text-fits hover:bg-fits-container transition-colors"
                               >
-                                <Send className="w-2.5 h-2.5" />
-                                SMS
-                              </a>
+                                <CheckCircle2 className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onEditAppointment(apt)}
+                              aria-label={`${ka.schedule.edit}: ${apt.clientName}`}
+                              title={ka.schedule.edit}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-variant hover:text-on-surface transition-colors"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteAppointment(apt)}
+                              aria-label={`${ka.schedule.delete}: ${apt.clientName}`}
+                              title={ka.schedule.delete}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Client Name + Address + Entrance Note */}
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-2.5">
+                            <ClientAvatar client={matchedClient} name={apt.clientName} size="sm" />
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+                              <h3 className="text-[15px] lg:text-[16px] font-bold text-on-surface leading-snug">
+                                {apt.clientName}
+                              </h3>
+                              <span className="lg:hidden text-xs font-medium text-on-surface-variant">
+                                {districtText}
+                              </span>
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </article>
-              </React.Fragment>
-            );
-          })}
+
+                          {/* Desktop 1-line address + intercom note */}
+                          <div className="hidden lg:flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-on-surface-variant">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <MapPin className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                              <span className="truncate">{streetAddress || fullAddress}</span>
+                            </span>
+                            {apt.accessNotes && (
+                              <span className="inline-flex items-center gap-1.5 min-w-0 text-xs bg-surface-variant/75 px-2.5 py-0.5 rounded-lg">
+                                <KeyRound className="w-3 h-3 text-primary-deep shrink-0" />
+                                <span className="truncate">{apt.accessNotes}</span>
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Mobile Address + Intercom + Mini-Map (< lg ONLY) */}
+                          <div className="lg:hidden space-y-1.5">
+                            <div className="flex items-start gap-1.5 text-sm text-on-surface-variant">
+                              <MapPin className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                              <span className="min-w-0 break-words">{fullAddress}</span>
+                            </div>
+
+                            {apt.accessNotes && (
+                              <div className="flex items-start gap-1.5 text-xs text-on-surface-variant bg-surface-variant/60 px-2.5 py-1.5 rounded-xl">
+                                <KeyRound className="w-3.5 h-3.5 text-primary-deep shrink-0 mt-0.5" />
+                                <span className="min-w-0 break-words">{apt.accessNotes}</span>
+                              </div>
+                            )}
+
+                            {miniMapEmbedUrl && (
+                              <div className="relative h-[112px] rounded-2xl overflow-hidden border border-outline/80 bg-surface-variant/70 group">
+                                <iframe
+                                  title={`${ka.schedule.navigate}: ${apt.clientName}`}
+                                  src={miniMapEmbedUrl}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer-when-downgrade"
+                                  tabIndex={-1}
+                                  className="w-full h-full border-0 pointer-events-none select-none"
+                                />
+                                <a
+                                  href={mapsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={`${ka.schedule.openMapPreview}: ${[apt.city, apt.district, apt.street].filter(Boolean).join(', ')}`}
+                                  className="absolute inset-0 z-10 flex items-end justify-end p-2 bg-gradient-to-t from-black/30 via-transparent to-transparent transition-colors group-hover:from-black/40"
+                                >
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-card/95 text-on-surface border border-outline/80 shadow-sm text-[11px] font-semibold">
+                                    <Navigation className="w-3 h-3 text-primary-deep shrink-0" />
+                                    <span>{ka.schedule.openMapPreview}</span>
+                                  </span>
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* DESKTOP Bottom Row (lg+ ONLY): soft service chips left | ზარი, WhatsApp, რუკა pills right */}
+                        <div className="hidden lg:flex items-center justify-between gap-3 pt-2 border-t border-outline/60">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            {apt.serviceNames.map((srv, sIdx) => (
+                              <span
+                                key={`${apt.id}-dsrv-${sIdx}`}
+                                className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium"
+                              >
+                                {srv}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <a
+                              href={buildTelUrl(apt.clientPhone)}
+                              aria-label={`ზარი: ${apt.clientName}`}
+                              className="h-8 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
+                              <span>ზარი</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
+                              aria-label={`${ka.schedule.whatsapp}: ${apt.clientName}`}
+                              className="h-8 px-3 rounded-xl bg-fits-container text-on-fits-container hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{ka.schedule.whatsapp}</span>
+                            </button>
+                            <a
+                              href={mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`${ka.schedule.navigate}: ${apt.clientName}`}
+                              className="h-8 px-3 rounded-xl bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity"
+                            >
+                              <Navigation className="w-3.5 h-3.5" />
+                              <span>{ka.schedule.navigate}</span>
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* MOBILE Services + Parking + Communication Bar (< lg ONLY) */}
+                        <div className="lg:hidden space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-on-surface-variant font-medium">
+                              {apt.serviceNames.map((srv, sIdx) => (
+                                <React.Fragment key={`${apt.id}-srv-${sIdx}`}>
+                                  {sIdx > 0 && <span aria-hidden="true">·</span>}
+                                  <span className="text-on-surface">{srv}</span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                            <span
+                              className={`text-xs font-semibold inline-flex items-center gap-1 tabular-nums ${
+                                parking > 0 ? 'text-tight' : 'text-fits'
+                              }`}
+                            >
+                              <ParkingCircle className="w-3.5 h-3.5" />
+                              {parking > 0
+                                ? `${ka.schedule.paidParkingBadge}: ${parking} ${ka.units.gel}`
+                                : ka.schedule.noParkingBadge}
+                            </span>
+                          </div>
+
+                          <div className="pt-2 border-t border-outline/70 flex flex-wrap items-center gap-2">
+                            <a
+                              href={buildTelUrl(apt.clientPhone)}
+                              className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-outline/50 transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-primary-deep" />
+                              <span>{ka.schedule.call}</span>
+                            </a>
+
+                            <button
+                              type="button"
+                              onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
+                              className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-fits-container text-on-fits-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{ka.schedule.whatsapp}</span>
+                            </button>
+
+                            {!miniMapEmbedUrl && (
+                              <a
+                                href={mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 min-w-[92px] h-9 px-3 rounded-xl bg-primary-container text-on-primary-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                              >
+                                <Navigation className="w-3.5 h-3.5" />
+                                <span>{ka.schedule.navigate}</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Pre-filled Georgian WhatsApp / SMS Quick Templates */}
+                        {isMsgOpen && (
+                          <div className="rounded-xl bg-surface-variant/80 border border-outline p-3 space-y-2">
+                            <div className="text-[11px] font-bold text-on-surface-variant">
+                              {ka.schedule.quickMessageTitle}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {[
+                                {
+                                  label: ka.schedule.msgReminder,
+                                  text: ka.schedule.buildReminderText(apt.clientName, startLabel),
+                                },
+                                {
+                                  label: ka.schedule.msgOnWay,
+                                  text: ka.schedule.buildOnWayText(
+                                    apt.clientName,
+                                    leg.durationMinutes
+                                  ),
+                                },
+                                {
+                                  label: ka.schedule.msgDelay,
+                                  text: ka.schedule.buildDelayText(apt.clientName),
+                                },
+                              ].map((tpl) => (
+                                <div
+                                  key={tpl.label}
+                                  className="rounded-xl bg-surface-card border border-outline p-2 flex items-center justify-between gap-2"
+                                >
+                                  <span className="text-xs font-semibold text-on-surface truncate">
+                                    {tpl.label}
+                                  </span>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <a
+                                      href={buildWhatsAppUrl(apt.clientPhone, tpl.text)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2 py-1 rounded-lg bg-fits-container text-on-fits-container text-[11px] font-semibold"
+                                    >
+                                      WA
+                                    </a>
+                                    <a
+                                      href={buildSmsUrl(apt.clientPhone, tpl.text)}
+                                      className="px-2 py-1 rounded-lg bg-surface-variant text-on-surface text-[11px] font-semibold inline-flex items-center gap-0.5"
+                                    >
+                                      <Send className="w-2.5 h-2.5" />
+                                      SMS
+                                    </a>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    </React.Fragment>
+                  );
+                }
+              )}
+            </div>
+          )}
         </div>
-      )}
+
+        {/* Right Sticky Column (lg+ ONLY): მარშრუტის შეჯამება + თავისუფალი ფანჯარა */}
+        <aside
+          aria-label="მარშრუტის შეჯამება"
+          className="hidden lg:block lg:col-span-4 lg:sticky lg:top-6 space-y-4"
+        >
+          {/* Card 1: მარშრუტის შეჯამება */}
+          <section className="rounded-2xl bg-surface-card border border-outline p-5 space-y-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
+              <Route className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+              <span>მარშრუტის შეჯამება</span>
+            </div>
+
+            <div className="space-y-2.5 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-on-surface-variant">სულ მანძილი</span>
+                <span className="font-semibold text-on-surface tabular-nums">
+                  {summary.totalDistanceKm} {ka.units.km}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-on-surface-variant">გზის დრო</span>
+                <span className="font-semibold text-on-surface tabular-nums">
+                  {summary.totalTravelMinutes} {ka.units.min}
+                </span>
+              </div>
+            </div>
+
+            <div className="pt-3.5 border-t border-outline flex items-baseline justify-between gap-2">
+              <span className="text-sm font-semibold text-on-surface">სუფთა მოგება</span>
+              <span className="text-xl font-bold text-fits tabular-nums">
+                {summary.netProfit} {ka.units.gel}
+              </span>
+            </div>
+          </section>
+
+          {/* Card 2: თავისუფალი ფანჯარა */}
+          <section className="rounded-2xl bg-surface-card border border-outline p-5 space-y-3.5">
+            <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
+              <Sparkles className="w-4 h-4 text-fits shrink-0" />
+              <span>თავისუფალი ფანჯარა</span>
+            </div>
+
+            {summary.bestGap ? (
+              <>
+                <p className="text-[13px] text-on-surface-variant leading-relaxed">
+                  <strong className="text-on-surface">
+                    {summary.bestGap.fromDistrict} — {summary.bestGap.toDistrict}
+                  </strong>{' '}
+                  მონაკვეთზე გაქვთ{' '}
+                  <strong className="text-fits tabular-nums">
+                    {summary.bestGap.gapMinutes} წთ
+                  </strong>{' '}
+                  თავისუფალი დრო ({summary.bestGap.startLabel} – {summary.bestGap.endLabel}).
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenGapBooking(selectedDate, summary.bestGap!.suggestedStartMinutes)
+                  }
+                  className="w-full h-10 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>შუალედში ჩასმა</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-[13px] text-on-surface-variant leading-relaxed">
+                  {summary.visits === 0
+                    ? 'ამ დღეს განრიგი სრულად თავისუფალია — შეგიძლიათ დაამატოთ პირველი ვიზიტი.'
+                    : 'დღის განრიგი მჭიდროდ არის დაგეგმილი — ახალი ვიზიტი შეგიძლიათ დაამატოთ დღის დასაწყისში ან ბოლოს.'}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={onOpenNewBooking}
+                  className="w-full h-10 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{ka.nav.addBooking}</span>
+                </button>
+              </>
+            )}
+          </section>
+        </aside>
+      </div>
     </div>
   );
 };

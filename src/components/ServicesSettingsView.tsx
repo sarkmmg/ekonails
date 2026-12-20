@@ -10,6 +10,7 @@ interface ServicesSettingsViewProps {
   onAddServiceAtTop: (service: ServiceItem) => void;
   onUpdateService: (service: ServiceItem) => void;
   onDeleteService: (serviceId: string) => void;
+  embeddedDesktop?: boolean;
 }
 
 export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
@@ -18,6 +19,7 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
   onAddServiceAtTop,
   onUpdateService,
   onDeleteService,
+  embeddedDesktop = false,
 }) => {
   const [focusId, setFocusId] = useState<string | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -47,15 +49,24 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 max-w-2xl mx-auto">
+    <div className={embeddedDesktop ? 'space-y-3.5' : 'space-y-4 max-w-2xl mx-auto'}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold text-on-surface-variant">
-          {ka.settings.servicesActiveCount(services.length)}
-        </span>
+        {embeddedDesktop ? (
+          <div>
+            <h2 className="text-base font-bold text-on-surface">{ka.services.title}</h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              {ka.settings.servicesActiveCount(services.length)}
+            </p>
+          </div>
+        ) : (
+          <span className="text-sm font-semibold text-on-surface-variant">
+            {ka.settings.servicesActiveCount(services.length)}
+          </span>
+        )}
         <button
           type="button"
           onClick={handleAddTop}
-          className="h-10 px-4 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-bold inline-flex items-center gap-1.5 shadow-xs hover:opacity-95 transition-opacity"
+          className="h-10 px-4 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>{ka.services.addServiceBtn}</span>
@@ -66,7 +77,7 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
         {services.map((srv) => (
           <div
             key={srv.id}
-            className="rounded-3xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+            className="rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
           >
             <div className="flex items-center gap-2">
               <div className="flex-1 min-w-0">

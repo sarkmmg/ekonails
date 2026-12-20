@@ -20,11 +20,13 @@ import {
   Navigation,
   Bell,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import {
   BackupFrequency,
   GpsPermissionsState,
   GpsPermissionStatus,
+  ServiceItem,
   SettingsSubPage,
   UserSettings,
 } from '../types';
@@ -34,9 +36,12 @@ import { formatBackupDateKa } from '../utils/backupUtils';
 import { getPlatformUpdatePolicy, isNativePlatformSafe } from '../utils/platform';
 import { CURRENT_APP_VERSION, LATEST_RELEASE_URL } from '../services/updater';
 import { NumericInput } from './CommonUI';
+import { ServicesSettingsView } from './ServicesSettingsView';
 
 interface SettingsHubViewProps {
   settings: UserSettings;
+  services: ServiceItem[];
+  ownerId: string;
   servicesCount: number;
   userEmail: string | null;
   isSigningIn: boolean;
@@ -46,6 +51,9 @@ interface SettingsHubViewProps {
   backupBusy: 'idle' | 'saving' | 'restoring';
   gpsPermissions: GpsPermissionsState;
   onNavigateSubPage: (page: SettingsSubPage) => void;
+  onAddServiceAtTop: (service: ServiceItem) => void;
+  onUpdateService: (service: ServiceItem) => void;
+  onDeleteService: (serviceId: string) => void;
   onSignInGoogle: () => void;
   onSignOutGoogle: () => void;
   onToggleCalendarSync: (nextVal: boolean) => void;
@@ -86,6 +94,8 @@ function getPermBadgeClass(status: GpsPermissionStatus): string {
 
 export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   settings,
+  services,
+  ownerId,
   servicesCount,
   userEmail,
   isSigningIn,
@@ -95,6 +105,9 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   backupBusy,
   gpsPermissions,
   onNavigateSubPage,
+  onAddServiceAtTop,
+  onUpdateService,
+  onDeleteService,
   onSignInGoogle,
   onSignOutGoogle,
   onToggleCalendarSync,
@@ -133,45 +146,69 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 max-w-2xl mx-auto">
-      {/* Compact Sub-page Navigation Card 1: Transport & Costs */}
-      <button
-        type="button"
-        onClick={() => onNavigateSubPage('transport')}
-        className="w-full rounded-3xl bg-surface-card border border-outline p-4 flex items-center justify-between gap-3 text-left shadow-[0_1px_2px_rgba(44,34,30,0.04)] hover:bg-surface-variant/40 transition-colors"
-      >
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
-            <Car className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[15px] font-bold text-on-surface">
-              {ka.settings.transportCardTitle}
+    <div className="space-y-4 max-w-2xl mx-auto lg:max-w-none lg:mx-0 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
+      {/* LEFT COLUMN (and Full Stack on Mobile): Transport, Recurring, Hours, GPS, Backup, Integrations & AI Importer */}
+      <div className="space-y-4">
+        {/* Compact Sub-page Navigation Card 1: Transport & Costs */}
+        <button
+          type="button"
+          onClick={() => onNavigateSubPage('transport')}
+          className="w-full rounded-3xl lg:rounded-2xl bg-surface-card border border-outline p-4 flex items-center justify-between gap-3 text-left shadow-[0_1px_2px_rgba(44,34,30,0.04)] hover:bg-surface-variant/40 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Car className="w-5 h-5" />
             </div>
-            <div className="text-xs text-on-surface-variant mt-0.5 truncate tabular-nums">
-              {transportSummary}
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold text-on-surface">
+                {ka.settings.transportCardTitle}
+              </div>
+              <div className="text-xs text-on-surface-variant mt-0.5 truncate tabular-nums">
+                {transportSummary}
+              </div>
             </div>
           </div>
-        </div>
-        <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
-      </button>
+          <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
+        </button>
 
-      {/* Compact Sub-page Navigation Card 2: Services & Pricing */}
+        {/* Compact Sub-page Navigation Card 2: Services & Pricing (Mobile ONLY — Desktop renders inline on Right) */}
+        <button
+          type="button"
+          onClick={() => onNavigateSubPage('services')}
+          className="lg:hidden w-full rounded-3xl bg-surface-card border border-outline p-4 flex items-center justify-between gap-3 text-left shadow-[0_1px_2px_rgba(44,34,30,0.04)] hover:bg-surface-variant/40 transition-colors"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Flower2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold text-on-surface">
+                {ka.settings.servicesCardTitle}
+              </div>
+              <div className="text-xs text-on-surface-variant mt-0.5">
+                {ka.settings.servicesActiveCount(servicesCount)}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
+        </button>
+
+      {/* Compact Sub-page Navigation Card 3: AI Notes Importer */}
       <button
         type="button"
-        onClick={() => onNavigateSubPage('services')}
+        onClick={() => onNavigateSubPage('import')}
         className="w-full rounded-3xl bg-surface-card border border-outline p-4 flex items-center justify-between gap-3 text-left shadow-[0_1px_2px_rgba(44,34,30,0.04)] hover:bg-surface-variant/40 transition-colors"
       >
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-12 h-12 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
-            <Flower2 className="w-5 h-5" />
+            <Sparkles className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <div className="text-[15px] font-bold text-on-surface">
-              {ka.settings.servicesCardTitle}
+            <div className="text-[15px] font-bold text-on-surface leading-snug">
+              {ka.settings.importCardTitle}
             </div>
-            <div className="text-xs text-on-surface-variant mt-0.5">
-              {ka.settings.servicesActiveCount(servicesCount)}
+            <div className="text-xs text-on-surface-variant mt-0.5 line-clamp-2">
+              {ka.settings.importCardHint}
             </div>
           </div>
         </div>
@@ -204,6 +241,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               value={settings.recurringMinDays}
               onChange={(val) => {
                 const nextMin = Math.max(1, Math.min(365, Math.round(val)));
+                if (nextMin <= settings.recurringMaxDays) {
+                  onUpdateRecurringInterval(nextMin, settings.recurringMaxDays);
+                }
+              }}
+              onCommit={(val) => {
+                const nextMin = Math.max(1, Math.min(365, Math.round(val)));
                 const nextMax = Math.max(nextMin, settings.recurringMaxDays);
                 onUpdateRecurringInterval(nextMin, nextMax);
               }}
@@ -224,6 +267,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               fallback={25}
               value={settings.recurringMaxDays}
               onChange={(val) => {
+                const nextMax = Math.max(1, Math.min(365, Math.round(val)));
+                if (nextMax >= settings.recurringMinDays) {
+                  onUpdateRecurringInterval(settings.recurringMinDays, nextMax);
+                }
+              }}
+              onCommit={(val) => {
                 const nextMax = Math.max(1, Math.min(365, Math.round(val)));
                 const nextMin = Math.min(settings.recurringMinDays, nextMax);
                 onUpdateRecurringInterval(nextMin, nextMax);
@@ -650,12 +699,25 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         <button
           type="button"
           onClick={onResetSampleData}
-          className="w-full h-10 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-variant/60 flex items-center justify-center gap-1.5 transition-colors"
+          className="w-full h-10 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-variant/60 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>{ka.settings.resetSampleData}</span>
         </button>
       </section>
+      </div>
+
+      {/* RIGHT COLUMN (Desktop lg+ ONLY): Inline Services & Pricing Catalog */}
+      <div className="hidden lg:block rounded-2xl bg-surface-card border border-outline p-5">
+        <ServicesSettingsView
+          embeddedDesktop
+          services={services}
+          ownerId={ownerId}
+          onAddServiceAtTop={onAddServiceAtTop}
+          onUpdateService={onUpdateService}
+          onDeleteService={onDeleteService}
+        />
+      </div>
     </div>
   );
 };

@@ -320,6 +320,7 @@ export interface NumericInputProps {
   id?: string;
   value: number | null;
   onChange: (value: number) => void;
+  onCommit?: (value: number) => void;
   onChangeNullable?: (value: number | null) => void;
   min?: number;
   max?: number;
@@ -335,6 +336,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   id,
   value,
   onChange,
+  onCommit,
   onChangeNullable,
   min = 0,
   max = 100000,
@@ -400,7 +402,11 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       allowDecimal,
     });
     setDraft(String(committed));
-    onChange(committed);
+    if (onCommit) {
+      onCommit(committed);
+    } else {
+      onChange(committed);
+    }
     onChangeNullable?.(committed);
   };
 

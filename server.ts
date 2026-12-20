@@ -14,8 +14,14 @@ const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const apiKey =
+    (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+      ? process.env.GEMINI_API_KEY
+      : '') ||
+    (process.env.VITE_GEMINI_API_KEY && process.env.VITE_GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+      ? process.env.VITE_GEMINI_API_KEY
+      : '');
+  if (!apiKey) {
     throw new Error('MISSING_GEMINI_API_KEY');
   }
   return new GoogleGenAI({
@@ -360,7 +366,7 @@ app.post('/api/assistant/chat', async (req, res) => {
   const systemInstruction = `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
 გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, კლიენტები ან ციფრები.
-ყურადღება მიაქციე დროს, უბნებს (საბურთალო, ვაკე, ვერა, რუსთავი და ა.შ.), სერვისების ფასებს, სამუშაო საათებს, ტრანსპორტისა და პარკინგის ხარჯებს და წმინდა მოგებას.
+ყურადღება მიაქციე ზუსტ თბილისის თარიღსა და დროს (tbilisiDateTime), მიმდინარე თვეს (currentMonthYear), კლიენტების რაოდენობას (totalClientsCount), ამ თვისა და მომავალ ჩაწერებს (thisMonthAppointments, upcomingAppointments), უბნებს, სერვისების ფასებს, სამუშაო საათებს, ტრანსპორტისა და პარკინგის ხარჯებს და წმინდა მოგებას.
 
 მოქმედების ღილაკები (actions) დაამატე მხოლოდ მაშინ, როცა ისინი პირდაპირ გამოადგება მომხმარებელს (მაქსიმუმ 3 ღილაკი):
 - "shift_appointment": თუ ეკო აგვიანებს ან ითხოვს ვიზიტის გადაწევას (მიუთითე ზუსტი appointmentId კონტექსტიდან და shiftMinutes მაგ. 15 ან 30)
@@ -369,7 +375,7 @@ app.post('/api/assistant/chat', async (req, res) => {
 - "cancel_appointment": თუ მომხმარებელი ითხოვს ვიზიტის გაუქმებას (მიუთითე appointmentId)
 - "open_booking": თუ იპოვე თავისუფალი დრო ახალი ჩაწერისთვის (შეგიძლია მიუთითო date YYYY-MM-DD და startTime HH:MM)
 - "open_schedule": განრიგის კონკრეტულ დღეზე გადასვლისთვის (მიუთითე date YYYY-MM-DD)
-- "open_districts": უბნებისა და რიგში მყოფი კლიენტების სანახავად
+- "open_districts": კლიენტებისა და უბნების სანახავად
 
 აპლიკაციის მიმდინარე რეალური მონაცემები (JSON):
 ${contextJson}`;
@@ -442,9 +448,17 @@ ${contextJson}`;
     });
   } catch (err: unknown) {
     console.error('Gemini assistant chat error:', err);
+    const statusCandidate =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: unknown }).status)
+        : NaN;
+    const httpStatus =
+      Number.isFinite(statusCandidate) && statusCandidate >= 400 && statusCandidate <= 599
+        ? statusCandidate
+        : 502;
     const msg = err instanceof Error ? err.message : 'უცნობი შეცდომა';
-    return res.status(502).json({
-      error: `AI ასისტენტის შეცდომა: ${msg}`,
+    return res.status(httpStatus).json({
+      error: `AI ასისტენტის შეცდომა (HTTP ${httpStatus}): ${msg}`,
     });
   }
 });

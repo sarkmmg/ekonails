@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { App as CapApp } from '@capacitor/app';
+import { ArrowLeft } from 'lucide-react';
 import {
   Appointment,
   AssistantAction,
@@ -111,6 +112,7 @@ import {
 import { DesktopSidebar, MobileBottomNav, TopBar } from './components/HeaderAndNav';
 import { ScheduleView } from './components/ScheduleView';
 import { ClientScheduleSlot, DistrictsView } from './components/DistrictsView';
+import { BookingsListView } from './components/BookingsListView';
 import { BookingResolutionPayload, BookingSheetModal } from './components/BookingSheetModal';
 import { AiImporterView } from './components/AiImporterView';
 import { AnalyticsView } from './components/AnalyticsView';
@@ -1619,6 +1621,7 @@ function EkoNailsWorkspace() {
           message: text,
           history: prevHistory,
           context: snapshot,
+          customGeminiApiKey: settingsRef.current.customGeminiApiKey,
         });
 
         const assistantMsg: AssistantMessage = {
@@ -2296,7 +2299,29 @@ function EkoNailsWorkspace() {
         ? ka.services.title
         : settingsSubPage === 'changelog'
           ? ka.changelog.historyTitle
-          : ka.settings.title;
+          : settingsSubPage === 'import'
+            ? ka.settings.importSubpageTitle
+            : ka.settings.title;
+
+  const sidebarCounts = useMemo(() => {
+    const todayIso = getLocalIsoDate(0);
+    let todayVisits = 0;
+    let upcomingBookings = 0;
+    for (const apt of appointments) {
+      if (apt.status === 'cancelled') continue;
+      if (apt.date === todayIso) {
+        todayVisits += 1;
+      }
+      if (apt.status === 'scheduled' && apt.date >= todayIso) {
+        upcomingBookings += 1;
+      }
+    }
+    return {
+      todayVisits,
+      upcomingBookings,
+      clientsCount: clients.length,
+    };
+  }, [appointments, clients.length]);
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
@@ -2325,7 +2350,7 @@ function EkoNailsWorkspace() {
         onSyncClick={openSettings}
       />
 
-      <div className="flex-1 flex max-w-6xl w-full mx-auto">
+      <div className="flex-1 flex w-full">
         <DesktopSidebar
           activeTab={activeTab}
           onSelectTab={(tab) => {
@@ -2340,9 +2365,42 @@ function EkoNailsWorkspace() {
           }}
           onOpenSettings={openSettings}
           isSettingsOpen={isSettingsOpen}
+          isAssistantOpen={isAssistantOpen}
+          onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          userEmail={firebaseUser?.email || null}
+          isOnline={isOnline}
+          counts={sidebarCounts}
         />
 
-        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(6.75rem+var(--app-safe-bottom))] lg:px-8 lg:py-6 lg:pb-10">
+        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(6.75rem+var(--app-safe-bottom))] lg:px-6 lg:py-5 lg:pb-10">
+          <div className="lg:max-w-[1440px] lg:mx-auto">
+          {isSettingsOpen && (
+            <div className="hidden lg:flex items-center gap-3 mb-5">
+              {settingsSubPage !== 'hub' && (
+                <button
+                  type="button"
+                  onClick={handleSettingsBack}
+                  aria-label={ka.nav.back}
+                  className="w-9 h-9 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <div>
+                <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight truncate">
+                  {settingsHeaderTitle}
+                </h1>
+                {settingsSubPage === 'hub' && (
+                  <p className="text-[13px] text-on-surface-variant mt-0.5">
+                    ტრანსპორტი, ინტერვალები, რეზერვი და სერვისების კატალოგი
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {!isSettingsOpen && (
             <GpsSmartBanner
               activeCheckIn={activeCheckIn}
@@ -2364,6 +2422,8 @@ function EkoNailsWorkspace() {
             settingsSubPage === 'hub' ? (
               <SettingsHubView
                 settings={settings}
+                services={services}
+                ownerId={firebaseUser?.uid || settings.ownerId}
                 servicesCount={services.length}
                 userEmail={firebaseUser?.email || null}
                 isSigningIn={isSigningIn}
@@ -2373,6 +2433,9 @@ function EkoNailsWorkspace() {
                 backupBusy={backupBusy}
                 gpsPermissions={gpsPermissions}
                 onNavigateSubPage={handleNavigateSettingsSubPage}
+                onAddServiceAtTop={handleAddServiceAtTop}
+                onUpdateService={handleUpdateService}
+                onDeleteService={handleDeleteService}
                 onSignInGoogle={handleSignInGoogle}
                 onSignOutGoogle={handleSignOutGoogle}
                 onToggleCalendarSync={handleToggleCalendarSync}
@@ -2402,6 +2465,8 @@ function EkoNailsWorkspace() {
                 loading={loadingHistory}
                 onRefresh={() => void handleRefreshReleaseHistory()}
               />
+            ) : settingsSubPage === 'import' ? (
+              <AiImporterView services={services} onImportItems={handleImportAiItems} />
             ) : (
               <ServicesSettingsView
                 services={services}
@@ -2443,6 +2508,7 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'districts' ? (
             <DistrictsView
               clients={clients}
+              appointments={appointments}
               services={services}
               settings={settings}
               onSaveClient={handleSaveClient}
@@ -2455,11 +2521,22 @@ function EkoNailsWorkspace() {
               }}
               closeModalRef={closeDistrictsModalRef}
             />
-          ) : activeTab === 'import' ? (
-            <AiImporterView services={services} onImportItems={handleImportAiItems} />
+          ) : activeTab === 'bookings' ? (
+            <BookingsListView
+              appointments={appointments}
+              clients={clients}
+              onEditAppointment={(apt) => {
+                setEditingAppointment(apt);
+                setPrefillClient(null);
+                setGapStartMinutes(null);
+                setIsBookingOpen(true);
+              }}
+              onDeleteAppointment={handleDeleteAppointment}
+            />
           ) : (
             <AnalyticsView appointments={appointments} settings={settings} />
           )}
+          </div>
         </main>
       </div>
 

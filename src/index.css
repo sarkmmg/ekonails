@@ -34,28 +34,28 @@
 
 :root {
   color-scheme: light;
-  --eko-surface: #FAF8F5;
+  --eko-surface: #FAF7F4;
   --eko-surface-card: #FFFFFF;
-  --eko-surface-variant: #F3EDE6;
-  --eko-outline: #E9E2DA;
-  --eko-on-surface: #2C221E;
-  --eko-on-surface-variant: #66554F;
+  --eko-surface-variant: #F4EFEA;
+  --eko-outline: #ECE4DC;
+  --eko-on-surface: #261D19;
+  --eko-on-surface-variant: #6D5D55;
 
   --eko-primary: #C87D6B;
-  --eko-primary-deep: #9E5645;
+  --eko-primary-deep: #9E5242;
   --eko-on-primary-deep: #FFFFFF;
-  --eko-primary-container: #FFEDE9;
-  --eko-on-primary-container: #542014;
+  --eko-primary-container: #F9EDE9;
+  --eko-on-primary-container: #8A4436;
 
-  --eko-fits: #2E6B4B;
+  --eko-fits: #2B6D4B;
   --eko-fits-container: #EAF5EE;
   --eko-on-fits-container: #1E4A33;
 
-  --eko-tight: #9E5A14;
+  --eko-tight: #A45D14;
   --eko-tight-container: #FDF3E6;
   --eko-on-tight-container: #6B3C0A;
 
-  --eko-conflict: #B33636;
+  --eko-conflict: #B83A3A;
   --eko-conflict-container: #FCECEC;
   --eko-on-conflict-container: #781D1D;
 
@@ -66,21 +66,21 @@
 
 .dark {
   color-scheme: dark;
-  --eko-surface: #161311;
-  --eko-surface-card: #211C19;
-  --eko-surface-variant: #2B2420;
-  --eko-outline: #382F2B;
+  --eko-surface: #110E0D;
+  --eko-surface-card: #1B1614;
+  --eko-surface-variant: #251F1C;
+  --eko-outline: #322A26;
   --eko-on-surface: #F5EFEA;
-  --eko-on-surface-variant: #C7B8B0;
+  --eko-on-surface-variant: #C2B3AA;
 
   --eko-primary: #D68A77;
-  --eko-primary-deep: #D68A77;
-  --eko-on-primary-deep: #211410;
-  --eko-primary-container: #4A261E;
-  --eko-on-primary-container: #FFDAD2;
+  --eko-primary-deep: #C46F5C;
+  --eko-on-primary-deep: #FFFFFF;
+  --eko-primary-container: #2B1F1B;
+  --eko-on-primary-container: #F2B5A7;
 
   --eko-fits: #76C89B;
-  --eko-fits-container: #183325;
+  --eko-fits-container: #163022;
   --eko-on-fits-container: #B9EBD0;
 
   --eko-tight: #F0AE5B;
