@@ -79,6 +79,19 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Ensure Android GPS, Notification & Mic permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          for PERM in \
+            "android.permission.ACCESS_FINE_LOCATION" \
+            "android.permission.ACCESS_COARSE_LOCATION" \
+            "android.permission.POST_NOTIFICATIONS" \
+            "android.permission.RECORD_AUDIO"; do
+            if ! grep -q "$PERM" "$MANIFEST"; then
+              sed -i "s|<application|<uses-permission android:name=\"$PERM\" />\n    <application|" "$MANIFEST"
+            fi
+          done
+
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
