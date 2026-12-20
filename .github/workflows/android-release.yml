@@ -81,9 +81,21 @@ jobs:
 
       - name: Generate EkoNails Android App Icon
         run: |
+          ICON_SRC=""
           if [ -f "assets/icon.png" ]; then
+            ICON_SRC="assets/icon.png"
+          elif [ -d "assets" ]; then
+            ICON_SRC=$(find assets -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
+          fi
+          if [ -n "$ICON_SRC" ]; then
+            echo "Generating Android icon from: $ICON_SRC"
+            if [ "$ICON_SRC" != "assets/icon.png" ]; then
+              cp "$ICON_SRC" assets/icon.png
+            fi
             cp assets/icon.png assets/icon-only.png
             npx --yes @capacitor/assets generate --android --iconBackgroundColor '#1A0D17' --iconBackgroundColorDark '#1A0D17' --splashBackgroundColor '#1A0D17' --splashBackgroundColorDark '#1A0D17'
+          else
+            echo "No icon image found in assets/"
           fi
 
       - name: Ensure Android GPS, Notification & Mic permissions
