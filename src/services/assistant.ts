@@ -9,14 +9,15 @@ import {
   parseGeminiAssistantReply,
   resolveGeminiClientApiKey,
 } from '../utils/assistantContext';
+import {
+  GEMINI_MODEL_FALLBACK_CHAIN,
+  runWithGeminiModelFallback,
+} from '../utils/geminiFallback';
 
 export interface AssistantChatResponse {
   reply: string;
   actions: AssistantAction[];
 }
-
-const PRIMARY_GEMINI_MODEL = 'gemini-2.5-flash';
-const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash-lite';
 
 interface GeminiRestResponse {
   candidates?: Array<{
@@ -128,31 +129,21 @@ export async function sendAssistantMessage(params: {
     throw new Error(formatGeminiErrorKa(0));
   }
 
-  const primaryRes = await callGeminiDirectRest({
-    apiKey: clientApiKey,
-    model: PRIMARY_GEMINI_MODEL,
-    message,
-    history,
-    context,
-  });
+  const result = await runWithGeminiModelFallback(
+    (model) =>
+      callGeminiDirectRest({
+        apiKey: clientApiKey,
+        model,
+        message,
+        history,
+        context,
+      }),
+    GEMINI_MODEL_FALLBACK_CHAIN
+  );
 
-  if (primaryRes.ok) {
-    return primaryRes.data;
+  if (result.ok) {
+    return result.data;
   }
 
-  if (primaryRes.status === 404) {
-    const fallbackRes = await callGeminiDirectRest({
-      apiKey: clientApiKey,
-      model: FALLBACK_GEMINI_MODEL,
-      message,
-      history,
-      context,
-    });
-    if (fallbackRes.ok) {
-      return fallbackRes.data;
-    }
-    throw new Error(formatGeminiErrorKa(fallbackRes.status, fallbackRes.detail));
-  }
-
-  throw new Error(formatGeminiErrorKa(primaryRes.status, primaryRes.detail));
+  throw new Error(formatGeminiErrorKa(result.status, result.detail));
 }

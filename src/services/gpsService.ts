@@ -128,8 +128,6 @@ export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissio
 }
 
 export async function requestGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
-  const microphone = await checkMicrophonePermission();
-
   if (Capacitor.isNativePlatform()) {
     let location: GpsPermissionStatus = 'denied';
     let notifications: GpsPermissionStatus = 'denied';
@@ -152,6 +150,7 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     } catch {
       notifications = 'denied';
     }
+    const microphone = await requestMicrophonePermission();
     return { location, notifications, microphone };
   }
 
@@ -178,6 +177,7 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     }
   }
 
+  const microphone = await requestMicrophonePermission();
   return { location, notifications, microphone };
 }
 

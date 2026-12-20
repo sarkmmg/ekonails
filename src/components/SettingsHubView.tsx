@@ -23,6 +23,8 @@ import {
   Mic,
   ExternalLink,
   Sparkles,
+  Pencil,
+  X,
 } from 'lucide-react';
 import {
   BackupFrequency,
@@ -143,8 +145,66 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     integrations: false,
   });
 
+  // Desktop right-column Services panel is strictly on-demand (closed by default)
+  const [desktopServicesOpen, setDesktopServicesOpen] = useState(false);
+
+  // Read-only by default protection for Recurring Interval & Working Hours
+  const [editingRecurring, setEditingRecurring] = useState(false);
+  const [draftMinDays, setDraftMinDays] = useState(settings.recurringMinDays);
+  const [draftMaxDays, setDraftMaxDays] = useState(settings.recurringMaxDays);
+
+  const [editingWorkingHours, setEditingWorkingHours] = useState(false);
+  const [draftWorkStart, setDraftWorkStart] = useState(settings.workStartTime);
+  const [draftWorkEnd, setDraftWorkEnd] = useState(settings.workEndTime);
+
   const togglePanel = (key: CollapsiblePanelKey) => {
     setExpandedPanels((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleOpenServices = () => {
+    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches) {
+      setDesktopServicesOpen((v) => !v);
+    } else {
+      onNavigateSubPage('services');
+    }
+  };
+
+  const handleStartEditRecurring = () => {
+    setDraftMinDays(settings.recurringMinDays);
+    setDraftMaxDays(settings.recurringMaxDays);
+    setEditingRecurring(true);
+  };
+
+  const handleSaveRecurring = () => {
+    const nextMin = Math.max(1, Math.min(365, Math.round(draftMinDays || 20)));
+    const nextMax = Math.max(nextMin, Math.min(365, Math.round(draftMaxDays || 25)));
+    onUpdateRecurringInterval(nextMin, nextMax);
+    setEditingRecurring(false);
+  };
+
+  const handleCancelRecurring = () => {
+    setDraftMinDays(settings.recurringMinDays);
+    setDraftMaxDays(settings.recurringMaxDays);
+    setEditingRecurring(false);
+  };
+
+  const handleStartEditWorkingHours = () => {
+    setDraftWorkStart(settings.workStartTime);
+    setDraftWorkEnd(settings.workEndTime);
+    setEditingWorkingHours(true);
+  };
+
+  const handleSaveWorkingHours = () => {
+    const nextStart = draftWorkStart || settings.workStartTime || '09:00';
+    const nextEnd = draftWorkEnd || settings.workEndTime || '21:00';
+    onUpdateWorkingHours(nextStart, nextEnd);
+    setEditingWorkingHours(false);
+  };
+
+  const handleCancelWorkingHours = () => {
+    setDraftWorkStart(settings.workStartTime);
+    setDraftWorkEnd(settings.workEndTime);
+    setEditingWorkingHours(false);
   };
 
   const activeCar = getActiveCar(settings);
@@ -238,11 +298,16 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
         </button>
 
-        {/* Compact Sub-page Navigation Card 2: Services & Pricing (Mobile ONLY — Desktop renders inline on Right) */}
+        {/* Compact Navigation Card 2: Services & Pricing (On-Demand on BOTH Desktop & Mobile) */}
         <button
           type="button"
-          onClick={() => onNavigateSubPage('services')}
-          className="md:hidden w-full rounded-3xl bg-surface-card border border-outline p-4 flex items-center justify-between gap-3 text-left shadow-[0_1px_2px_rgba(44,34,30,0.04)] hover:bg-surface-variant/40 transition-colors cursor-pointer"
+          onClick={handleOpenServices}
+          aria-expanded={desktopServicesOpen}
+          className={`w-full rounded-3xl md:rounded-2xl border p-4 flex items-center justify-between gap-3 text-left shadow-[0_1px_2px_rgba(44,34,30,0.04)] transition-colors cursor-pointer ${
+            desktopServicesOpen
+              ? 'bg-surface-card border-outline md:bg-[#F9EDE9]/70 dark:md:bg-[#2B1F1B]/70 md:border-[#9E5242]'
+              : 'bg-surface-card border-outline hover:bg-surface-variant/40'
+          }`}
         >
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
@@ -257,7 +322,11 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               </div>
             </div>
           </div>
-          <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
+          <ChevronRight
+            className={`w-5 h-5 shrink-0 transition-transform ${
+              desktopServicesOpen ? 'text-[#9E5242] dark:text-[#F2B5A7]' : 'text-on-surface-variant'
+            }`}
+          />
         </button>
 
         {/* Compact Sub-page Navigation Card 3: AI Notes Importer */}
@@ -296,74 +365,110 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               expandedPanels.recurring ? 'block border-t border-outline/60' : 'hidden'
             } md:block md:border-t-0 p-4 md:p-5 space-y-3.5`}
           >
-            <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm">
-              <Repeat className="w-4 h-4 shrink-0" />
-              <span>{ka.settings.recurringCardTitle}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm min-w-0">
+                <Repeat className="w-4 h-4 shrink-0" />
+                <span className="leading-snug">{ka.settings.recurringCardTitle}</span>
+              </div>
+              <span className="md:hidden text-xs font-semibold text-on-surface-variant">
+                მიმდინარე პარამეტრები
+              </span>
+              {!editingRecurring && (
+                <button
+                  type="button"
+                  onClick={handleStartEditRecurring}
+                  className="h-8 px-2.5 rounded-xl bg-surface-variant hover:bg-primary-container hover:text-primary-deep text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <Pencil className="w-3.5 h-3.5 shrink-0" />
+                  <span>{ka.common.edit}</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-on-surface-variant leading-relaxed">
               {ka.settings.recurringCardHint}
             </p>
 
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div className="min-w-0">
-                <label
-                  htmlFor="settings-recurring-min"
-                  className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
-                >
-                  {ka.settings.recurringMinDaysLabel}
-                </label>
-                <NumericInput
-                  id="settings-recurring-min"
-                  min={1}
-                  max={365}
-                  fallback={20}
-                  value={settings.recurringMinDays}
-                  onChange={(val) => {
-                    const nextMin = Math.max(1, Math.min(365, Math.round(val)));
-                    if (nextMin <= settings.recurringMaxDays) {
-                      onUpdateRecurringInterval(nextMin, settings.recurringMaxDays);
-                    }
-                  }}
-                  onCommit={(val) => {
-                    const nextMin = Math.max(1, Math.min(365, Math.round(val)));
-                    const nextMax = Math.max(nextMin, settings.recurringMaxDays);
-                    onUpdateRecurringInterval(nextMin, nextMax);
-                  }}
-                  className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
-                />
+            {editingRecurring ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3 items-end">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="settings-recurring-min"
+                      className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
+                    >
+                      {ka.settings.recurringMinDaysLabel}
+                    </label>
+                    <NumericInput
+                      id="settings-recurring-min"
+                      min={1}
+                      max={365}
+                      fallback={20}
+                      value={draftMinDays}
+                      onChange={setDraftMinDays}
+                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="settings-recurring-max"
+                      className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
+                    >
+                      {ka.settings.recurringMaxDaysLabel}
+                    </label>
+                    <NumericInput
+                      id="settings-recurring-max"
+                      min={1}
+                      max={365}
+                      fallback={25}
+                      value={draftMaxDays}
+                      onChange={setDraftMaxDays}
+                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveRecurring}
+                    className="h-10 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{ka.common.save}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelRecurring}
+                    className="h-10 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline/70 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{ka.common.cancel}</span>
+                  </button>
+                </div>
               </div>
-              <div className="min-w-0">
-                <label
-                  htmlFor="settings-recurring-max"
-                  className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
-                >
-                  {ka.settings.recurringMaxDaysLabel}
-                </label>
-                <NumericInput
-                  id="settings-recurring-max"
-                  min={1}
-                  max={365}
-                  fallback={25}
-                  value={settings.recurringMaxDays}
-                  onChange={(val) => {
-                    const nextMax = Math.max(1, Math.min(365, Math.round(val)));
-                    if (nextMax >= settings.recurringMinDays) {
-                      onUpdateRecurringInterval(settings.recurringMinDays, nextMax);
-                    }
-                  }}
-                  onCommit={(val) => {
-                    const nextMax = Math.max(1, Math.min(365, Math.round(val)));
-                    const nextMin = Math.min(settings.recurringMinDays, nextMax);
-                    onUpdateRecurringInterval(nextMin, nextMax);
-                  }}
-                  className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
-                />
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5">
+                  <div className="text-[11px] font-semibold text-on-surface-variant">
+                    {ka.settings.recurringMinDaysLabel}
+                  </div>
+                  <div className="text-base font-bold text-on-surface tabular-nums mt-0.5">
+                    {settings.recurringMinDays} დღე
+                  </div>
+                </div>
+                <div className="rounded-xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5">
+                  <div className="text-[11px] font-semibold text-on-surface-variant">
+                    {ka.settings.recurringMaxDaysLabel}
+                  </div>
+                  <div className="text-base font-bold text-on-surface tabular-nums mt-0.5">
+                    {settings.recurringMaxDays} დღე
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </section>
 
-        {/* Panel 2: Working Hours (Collapsible on Mobile < 768px, Expanded on md+) */}
+        {/* Panel 2: Working Hours (Collapsible on Mobile < 768px, Expanded on md+, Read-Only by default) */}
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
           {renderMobileAccordionHeader(
             'workingHours',
@@ -377,54 +482,102 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               expandedPanels.workingHours ? 'block border-t border-outline/60' : 'hidden'
             } md:block md:border-t-0 p-4 md:p-5 space-y-3.5`}
           >
-            <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm">
-              <Clock className="w-4 h-4 shrink-0" />
-              <span>{ka.settings.workingHoursCardTitle}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm min-w-0">
+                <Clock className="w-4 h-4 shrink-0" />
+                <span className="leading-snug">{ka.settings.workingHoursCardTitle}</span>
+              </div>
+              <span className="md:hidden text-xs font-semibold text-on-surface-variant">
+                მიმდინარე საათები
+              </span>
+              {!editingWorkingHours && (
+                <button
+                  type="button"
+                  onClick={handleStartEditWorkingHours}
+                  className="h-8 px-2.5 rounded-xl bg-surface-variant hover:bg-primary-container hover:text-primary-deep text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <Pencil className="w-3.5 h-3.5 shrink-0" />
+                  <span>{ka.common.edit}</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-on-surface-variant leading-relaxed">
               {ka.settings.workingHoursHint}
             </p>
 
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div className="min-w-0">
-                <label
-                  htmlFor="settings-work-start"
-                  className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
-                >
-                  {ka.settings.workStartLabel}
-                </label>
-                <input
-                  id="settings-work-start"
-                  type="time"
-                  value={settings.workStartTime}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      onUpdateWorkingHours(e.target.value, settings.workEndTime);
-                    }
-                  }}
-                  className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
-                />
+            {editingWorkingHours ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3 items-end">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="settings-work-start"
+                      className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
+                    >
+                      {ka.settings.workStartLabel}
+                    </label>
+                    <input
+                      id="settings-work-start"
+                      type="time"
+                      value={draftWorkStart}
+                      onChange={(e) => setDraftWorkStart(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="settings-work-end"
+                      className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
+                    >
+                      {ka.settings.workEndLabel}
+                    </label>
+                    <input
+                      id="settings-work-end"
+                      type="time"
+                      value={draftWorkEnd}
+                      onChange={(e) => setDraftWorkEnd(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveWorkingHours}
+                    className="h-10 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{ka.common.save}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelWorkingHours}
+                    className="h-10 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline/70 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{ka.common.cancel}</span>
+                  </button>
+                </div>
               </div>
-              <div className="min-w-0">
-                <label
-                  htmlFor="settings-work-end"
-                  className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
-                >
-                  {ka.settings.workEndLabel}
-                </label>
-                <input
-                  id="settings-work-end"
-                  type="time"
-                  value={settings.workEndTime}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      onUpdateWorkingHours(settings.workStartTime, e.target.value);
-                    }
-                  }}
-                  className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
-                />
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5">
+                  <div className="text-[11px] font-semibold text-on-surface-variant">
+                    {ka.settings.workStartLabel}
+                  </div>
+                  <div className="text-base font-bold text-on-surface tabular-nums mt-0.5">
+                    {settings.workStartTime}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5">
+                  <div className="text-[11px] font-semibold text-on-surface-variant">
+                    {ka.settings.workEndLabel}
+                  </div>
+                  <div className="text-base font-bold text-on-surface tabular-nums mt-0.5">
+                    {settings.workEndTime}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </section>
 
@@ -470,13 +623,13 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               </div>
 
               <div className="space-y-2.5 pt-2 border-t border-outline/70">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-on-surface min-w-0">
-                    <MapPin className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                    <span className="truncate">{ka.gps.locationPermLabel}</span>
+                <div className="flex items-center justify-between gap-2.5 text-xs sm:text-sm">
+                  <span className="flex items-center gap-2 font-medium text-on-surface min-w-0 leading-snug">
+                    <MapPin className="w-4 h-4 text-primary-deep shrink-0" />
+                    <span>{ka.gps.locationPermLabel}</span>
                   </span>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${getPermBadgeClass(
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
                       gpsPermissions.location
                     )}`}
                   >
@@ -484,13 +637,13 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-on-surface min-w-0">
-                    <Bell className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                    <span className="truncate">{ka.gps.notificationsPermLabel}</span>
+                <div className="flex items-center justify-between gap-2.5 text-xs sm:text-sm">
+                  <span className="flex items-center gap-2 font-medium text-on-surface min-w-0 leading-snug">
+                    <Bell className="w-4 h-4 text-primary-deep shrink-0" />
+                    <span>{ka.gps.notificationsPermLabel}</span>
                   </span>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${getPermBadgeClass(
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
                       gpsPermissions.notifications
                     )}`}
                   >
@@ -498,31 +651,23 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-on-surface min-w-0">
-                    <Mic className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                    <span className="truncate">{ka.gps.microphonePermLabel}</span>
+                <button
+                  type="button"
+                  onClick={onRequestMicrophonePermission}
+                  className="w-full flex items-center justify-between gap-2.5 text-xs sm:text-sm text-left rounded-xl py-1 -mx-1 px-1 hover:bg-surface-variant/60 active:scale-[0.99] transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 font-medium text-on-surface min-w-0 leading-snug">
+                    <Mic className="w-4 h-4 text-primary-deep shrink-0" />
+                    <span>{ka.gps.microphonePermLabel}</span>
                   </span>
-                  {gpsPermissions.microphone !== 'granted' ? (
-                    <button
-                      type="button"
-                      onClick={onRequestMicrophonePermission}
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer hover:opacity-85 transition-opacity ${getPermBadgeClass(
-                        gpsPermissions.microphone
-                      )}`}
-                    >
-                      {formatPermLabel(gpsPermissions.microphone)}
-                    </button>
-                  ) : (
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${getPermBadgeClass(
-                        gpsPermissions.microphone
-                      )}`}
-                    >
-                      {formatPermLabel(gpsPermissions.microphone)}
-                    </span>
-                  )}
-                </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
+                      gpsPermissions.microphone
+                    )}`}
+                  >
+                    {formatPermLabel(gpsPermissions.microphone)}
+                  </span>
+                </button>
 
                 {(gpsPermissions.location !== 'granted' ||
                   gpsPermissions.notifications !== 'granted' ||
@@ -538,7 +683,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                     </button>
                     {gpsPermissions.location === 'denied' && (
                       <p className="text-[11px] text-on-surface-variant leading-relaxed">
-                        თუ სისტემა აღარ გიჩვენებთ მოთხოვნას, გახსენით ტელეფონის პარამეტრები → EkoNails → უფლებები → ლოკაცია და დაუშვით წვდომა.
+                        თუ სისტემა აღარ გიჩვენებთ მოთხოვნას, გახსენით: პარამეტრები → EkoNails → უფლებები → ლოკაცია.
+                      </p>
+                    )}
+                    {gpsPermissions.microphone === 'denied' && (
+                      <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                        მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → EkoNails → უფლებები → მიკროფონი.
                       </p>
                     )}
                   </div>
@@ -547,7 +697,25 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             </div>
           </section>
         )}
+      </div>
 
+      {/* RIGHT COLUMN (Desktop md+ shows Backup & Integrations by default, or On-Demand Services when clicked; Mobile flows directly below) */}
+      <div className="space-y-3 md:space-y-4 min-w-0">
+        {desktopServicesOpen && (
+          <div className="hidden md:block rounded-2xl bg-surface-card border border-outline p-5 min-w-0">
+            <ServicesSettingsView
+              embeddedDesktop
+              services={services}
+              ownerId={ownerId}
+              onAddServiceAtTop={onAddServiceAtTop}
+              onUpdateService={onUpdateService}
+              onDeleteService={onDeleteService}
+              onCloseDesktopPanel={() => setDesktopServicesOpen(false)}
+            />
+          </div>
+        )}
+
+        <div className={desktopServicesOpen ? 'space-y-3 md:hidden' : 'space-y-3 md:space-y-4'}>
         {/* Panel 4: Cloud / Google Drive & Offline JSON Backup (Collapsible on Mobile < 768px, Expanded on md+) */}
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
           {renderMobileAccordionHeader(
@@ -868,18 +1036,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             </button>
           </div>
         </section>
-      </div>
-
-      {/* RIGHT COLUMN (Desktop md+ ONLY): Inline Services & Pricing Catalog */}
-      <div className="hidden md:block rounded-2xl bg-surface-card border border-outline p-5 min-w-0">
-        <ServicesSettingsView
-          embeddedDesktop
-          services={services}
-          ownerId={ownerId}
-          onAddServiceAtTop={onAddServiceAtTop}
-          onUpdateService={onUpdateService}
-          onDeleteService={onDeleteService}
-        />
+        </div>
       </div>
     </div>
   );

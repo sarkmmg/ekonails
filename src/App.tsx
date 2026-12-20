@@ -918,7 +918,6 @@ function EkoNailsWorkspace() {
       theme: settingsRef.current.theme,
     });
     showToast(ka.transport.savedToast);
-    setSettingsSubPage('hub');
   };
 
   const handleAddServiceAtTop = (item: ServiceItem) => {
@@ -1466,6 +1465,13 @@ function EkoNailsWorkspace() {
     setGpsPermissions(nextPerms);
     if (nextPerms.location === 'denied') {
       showToast(ka.gps.permissionDeniedToast, 'error');
+    } else if (nextPerms.microphone === 'denied') {
+      showToast(
+        'მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → EkoNails → უფლებები → მიკროფონი',
+        'error'
+      );
+    } else if (nextPerms.microphone === 'granted' && nextPerms.location === 'granted') {
+      showToast('ყველა უფლება დაშვებულია ✓');
     }
     return nextPerms;
   }, [showToast]);
@@ -1474,9 +1480,12 @@ function EkoNailsWorkspace() {
     const micStatus = await requestMicrophonePermission();
     setGpsPermissions((prev) => ({ ...prev, microphone: micStatus }));
     if (micStatus === 'granted') {
-      showToast('მიკროფონის წვდომა ჩართულია');
+      showToast('მიკროფონი დაშვებულია ✓');
     } else if (micStatus === 'denied') {
-      showToast('მიკროფონის წვდომა აკრძალულია — გახსენით აპის პარამეტრები', 'error');
+      showToast(
+        'მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → EkoNails → უფლებები → მიკროფონი',
+        'error'
+      );
     }
   }, [showToast]);
 
@@ -2370,6 +2379,18 @@ function EkoNailsWorkspace() {
     }
   };
 
+  const handleGoHome = () => {
+    setIsSettingsOpen(false);
+    setSettingsSubPage('hub');
+    setIsAssistantOpen(false);
+    setIsBookingOpen(false);
+    closeDistrictsModalRef.current?.();
+    setActiveTab('schedule');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const settingsHeaderTitle =
     settingsSubPage === 'transport'
       ? ka.transport.title
@@ -2419,6 +2440,7 @@ function EkoNailsWorkspace() {
       <TopBar
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        onGoHome={handleGoHome}
         onOpenSettings={openSettings}
         isSettingsOpen={isSettingsOpen}
         settingsTitle={settingsHeaderTitle}
@@ -2435,6 +2457,7 @@ function EkoNailsWorkspace() {
             setIsSettingsOpen(false);
             setActiveTab(tab);
           }}
+          onGoHome={handleGoHome}
           onOpenNewBooking={() => {
             setEditingAppointment(null);
             setPrefillClient(null);
@@ -2452,7 +2475,7 @@ function EkoNailsWorkspace() {
           counts={sidebarCounts}
         />
 
-        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(6.75rem+var(--app-safe-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10">
+        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10">
           <div className="md:max-w-[1440px] md:mx-auto">
           {isSettingsOpen && (
             <div className="hidden md:flex items-center gap-3 mb-5">

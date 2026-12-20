@@ -438,7 +438,10 @@ export const ka = {
     durationLabel: 'დრო (წთ)',
     bufferLabel: '± ბუფ. (წთ)',
     priceLabel: 'ფასი (₾)',
+    editServiceAria: (name: string) => `რედაქტირება: ${name}`,
     deleteServiceAria: (name: string) => `წაშლა: ${name}`,
+    deleteConfirmMsg: (name: string) => `ნამდვილად გსურს სერვისის „${name}“ წაშლა?`,
+    nameRequired: 'შეიყვანეთ სერვისის დასახელება',
     savedToast: 'სერვისების კატალოგი განახლდა',
     minOneService: 'კატალოგში მინიმუმ ერთი სერვისი უნდა დარჩეს',
   },
@@ -512,7 +515,7 @@ export const ka = {
     toggleLabel: 'GPS მონიტორინგის ჩართვა',
     locationPermLabel: 'ლოკაცია (GPS)',
     notificationsPermLabel: 'შეტყობინებები',
-    microphonePermLabel: 'მიკროფონი (ხმოვანი ასისტენტი)',
+    microphonePermLabel: 'მიკროფონი',
     permGranted: 'დაშვებულია',
     permDenied: 'აკრძალულია',
     permPrompt: 'დასადასტურებელია',
@@ -556,6 +559,7 @@ export const ka = {
   },
 
   common: {
+    edit: 'რედაქტირება',
     save: 'შენახვა',
     cancel: 'გაუქმება',
     confirm: 'დადასტურება',

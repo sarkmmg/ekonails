@@ -1,9 +1,10 @@
 import { ParsedNoteItem } from '../types';
 import { formatGeminiErrorKa, resolveGeminiClientApiKey } from '../utils/assistantContext';
 import { buildImporterSystemPrompt, parseGeminiImporterItems } from '../utils/importerParser';
-
-const PRIMARY_GEMINI_MODEL = 'gemini-2.5-flash';
-const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+import {
+  GEMINI_MODEL_FALLBACK_CHAIN,
+  runWithGeminiModelFallback,
+} from '../utils/geminiFallback';
 
 interface GeminiRestResponse {
   candidates?: Array<{
@@ -26,7 +27,7 @@ async function callImporterGeminiRest(params: {
   todayIso: string;
   serviceCatalog: string[];
 }): Promise<
-  | { ok: true; items: ParsedNoteItem[] }
+  | { ok: true; data: ParsedNoteItem[] }
   | { ok: false; status: number; detail: string }
 > {
   const { apiKey, model, text, todayIso, serviceCatalog } = params;
@@ -95,7 +96,7 @@ async function callImporterGeminiRest(params: {
     combinedText,
     serviceCatalog[0] || 'გელ-ლაქი + მოხსნა'
   );
-  return { ok: true, items };
+  return { ok: true, data: items };
 }
 
 /**
@@ -119,31 +120,21 @@ export async function parseNotesDirectWithGemini(params: {
     throw new Error(formatGeminiErrorKa(0));
   }
 
-  const primary = await callImporterGeminiRest({
-    apiKey,
-    model: PRIMARY_GEMINI_MODEL,
-    text,
-    todayIso,
-    serviceCatalog,
-  });
+  const result = await runWithGeminiModelFallback(
+    (model) =>
+      callImporterGeminiRest({
+        apiKey,
+        model,
+        text,
+        todayIso,
+        serviceCatalog,
+      }),
+    GEMINI_MODEL_FALLBACK_CHAIN
+  );
 
-  if (primary.ok) {
-    return primary.items;
+  if (result.ok) {
+    return result.data;
   }
 
-  if (primary.status === 404) {
-    const fallback = await callImporterGeminiRest({
-      apiKey,
-      model: FALLBACK_GEMINI_MODEL,
-      text,
-      todayIso,
-      serviceCatalog,
-    });
-    if (fallback.ok) {
-      return fallback.items;
-    }
-    throw new Error(formatGeminiErrorKa(fallback.status, fallback.detail));
-  }
-
-  throw new Error(formatGeminiErrorKa(primary.status, primary.detail));
+  throw new Error(formatGeminiErrorKa(result.status, result.detail));
 }

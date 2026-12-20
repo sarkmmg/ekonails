@@ -20,6 +20,7 @@ import { EkoLogo } from './EkoLogo';
 interface TopBarProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onGoHome: () => void;
   onOpenSettings: () => void;
   isSettingsOpen: boolean;
   settingsTitle?: string;
@@ -36,6 +37,7 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   theme,
   onToggleTheme,
+  onGoHome,
   onOpenSettings,
   isSettingsOpen,
   settingsTitle,
@@ -74,7 +76,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             </h1>
           </div>
         ) : (
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={onGoHome}
+            aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-xl py-1 pr-2 -ml-1 pl-1 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all"
+          >
             <EkoLogo className="w-9 h-9 sm:w-10 sm:h-10 shrink-0" />
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[20px] sm:text-[22px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
@@ -84,7 +91,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {ka.app.subtitle}
               </span>
             </div>
-          </div>
+          </button>
         )}
 
         <div className="flex items-center gap-2 shrink-0">
@@ -121,6 +128,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 interface DesktopSidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
+  onGoHome: () => void;
   onOpenNewBooking: () => void;
   onOpenSettings: () => void;
   isSettingsOpen: boolean;
@@ -158,6 +166,7 @@ const MOBILE_NAV_ITEMS: Array<{
 export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   activeTab,
   onSelectTab,
+  onGoHome,
   onOpenNewBooking,
   onOpenSettings,
   isSettingsOpen,
@@ -223,8 +232,13 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     <aside className="hidden md:flex flex-col w-[224px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3.5 py-5 justify-between select-none">
       {/* Top: Brand + Primary CTA + Vertical Nav */}
       <div className="space-y-5 overflow-y-auto no-scrollbar">
-        {/* Top brand row: miniature EkoNails rose-gold icon + EkoNails + soft blush pill ეკო */}
-        <div className="flex items-center gap-2.5 px-1.5">
+        {/* Top brand row: clickable miniature EkoNails rose-gold icon + EkoNails + soft blush pill ეკო */}
+        <button
+          type="button"
+          onClick={onGoHome}
+          aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
+          className="w-full flex items-center gap-2.5 px-1.5 py-1 rounded-xl text-left cursor-pointer hover:bg-surface-variant/70 active:scale-[0.98] transition-all"
+        >
           <EkoLogo className="w-8 h-8 shrink-0" />
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[17px] font-extrabold tracking-[-0.02em] leading-none text-on-surface truncate">
@@ -234,7 +248,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               {ka.app.subtitle}
             </span>
           </div>
-        </div>
+        </button>
 
         {/* Prominent full-width terracotta CTA button: + ახალი ჩაწერა */}
         <button
@@ -349,9 +363,9 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
   return (
     <nav
       aria-label="ქვედა ნავიგაცია"
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pb-[var(--app-safe-bottom)]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))]"
     >
-      <div className="max-w-md mx-auto min-h-[68px] py-1 px-1.5 flex items-center justify-between gap-0.5">
+      <div className="max-w-md mx-auto h-12 px-1 flex items-center justify-between gap-0.5">
         <div className="flex-1 min-w-0 flex items-center">
           {leftItems.map((item) => {
             const Icon = item.icon;
@@ -361,12 +375,12 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex-1 min-w-0 px-0.5 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors ${
+                className={`flex-1 min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className="text-[10px] leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                <Icon className="w-[19px] h-[19px] shrink-0" />
+                <span className="text-[10px] tracking-tight leading-tight font-semibold whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>
@@ -374,15 +388,15 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
           })}
         </div>
 
-        {/* Elevated Center + FAB — fixed px dimensions prevent oval distortion under enlarged OS fonts */}
-        <div className="w-[60px] shrink-0 flex items-center justify-center">
+        {/* Elevated Center + FAB — neatly proportioned for the compact bar */}
+        <div className="w-[56px] shrink-0 flex items-center justify-center">
           <button
             type="button"
             onClick={onOpenNewBooking}
             aria-label={ka.nav.addBooking}
-            className="-mt-6 w-[52px] h-[52px] shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_18px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform"
+            className="-mt-3 w-12 h-12 shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_16px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform"
           >
-            <Plus className="w-[24px] h-[24px] stroke-[2.5]" />
+            <Plus className="w-[22px] h-[22px] stroke-[2.5]" />
           </button>
         </div>
 
@@ -396,12 +410,12 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex-1 min-w-0 px-0.5 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-colors ${
+                className={`flex-1 min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className="text-[10px] leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                <Icon className="w-[19px] h-[19px] shrink-0" />
+                <span className="text-[10px] tracking-tight leading-tight font-semibold whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>
