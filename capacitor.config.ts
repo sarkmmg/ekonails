@@ -48,7 +48,7 @@ const config: CapacitorConfig = {
     },
     CapacitorUpdater: {
       autoUpdate: false,
-      resetWhenUpdate: true,
+      resetWhenUpdate: false,
     },
     SocialLogin: {
       providers: {

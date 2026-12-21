@@ -40,6 +40,14 @@ import {
 import { getLocalIsoDate } from '../data/sampleData';
 import { ClientAvatar } from './CommonUI';
 import { normalizePhoneKey } from '../utils/phoneMatch';
+import {
+  DEFAULT_DAYS_OFF,
+  isDayOffDate,
+  isDurationUnknown,
+  isPriceUnknown,
+  isServiceUnknown,
+  TBD_BADGE_LABELS,
+} from '../utils/flexibleBooking';
 
 interface ScheduleViewProps {
   selectedDate: string;
@@ -90,6 +98,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   }, [clients]);
 
   const todayIso = getLocalIsoDate(0);
+  const daysOff = settings.daysOff || DEFAULT_DAYS_OFF;
+  const isSelectedDayOff = isDayOffDate(selectedDate, daysOff);
 
   const datePills = useMemo(() => {
     const offsets = [-1, 0, 1, 2, 3, 4, 5];
@@ -98,6 +108,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       const [y, m, d] = iso.split('-').map(Number);
       const dt = new Date(y, m - 1, d);
       const dayCount = appointments.filter((a) => a.date === iso && a.status !== 'cancelled').length;
+      const isOff = isDayOffDate(iso, daysOff);
       let label = `${d} ${ka.days.monthsShort[m - 1]}`;
       if (offset === 0) label = ka.days.today;
       else if (offset === 1) label = ka.days.tomorrow;
@@ -108,31 +119,31 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         weekday: ka.days.weekdaysShort[dt.getDay()],
         dayNum: d,
         count: dayCount,
+        isOff,
       };
     });
-  }, [todayIso, appointments]);
+  }, [todayIso, appointments, daysOff]);
 
   const desktopSegmentedDates = useMemo(() => {
     return [0, 1, 2].map((offset) => {
       const iso = addDaysToIso(todayIso, offset);
       const dayCount = appointments.filter((a) => a.date === iso && a.status !== 'cancelled').length;
+      const isOff = isDayOffDate(iso, daysOff);
       const label =
         offset === 0
           ? ka.days.today
           : offset === 1
             ? ka.days.tomorrow
             : ka.days.dayAfterTomorrow;
-      return { iso, label, count: dayCount };
+      return { iso, label, count: dayCount, isOff };
     });
-  }, [todayIso, appointments]);
+  }, [todayIso, appointments, daysOff]);
 
   const dayAppointments = useMemo(() => {
-    return appointments
-      .filter((a) => a.date === selectedDate && a.status !== 'cancelled')
-      .sort((a, b) => a.startMinutes - b.startMinutes);
+    return appointments.filter((a) => a.date === selectedDate && a.status !== 'cancelled');
   }, [appointments, selectedDate]);
 
-  const { enriched, summary } = useMemo(
+  const { enriched, tbdTimeItems, summary } = useMemo(
     () => buildDailyScheduleMetrics(dayAppointments, settings),
     [dayAppointments, settings]
   );
@@ -183,15 +194,27 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   }`}
                 >
                   <span>{pill.label}</span>
-                  <span
-                    className={`min-w-[18px] h-[18px] px-1 rounded-md text-[11px] font-bold tabular-nums inline-flex items-center justify-center ${
-                      active
-                        ? 'bg-white/20 text-white'
-                        : 'bg-surface-variant text-on-surface-variant'
-                    }`}
-                  >
-                    {pill.count}
-                  </span>
+                  {pill.isOff ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-tight-container text-on-tight-container'
+                      }`}
+                    >
+                      დასვენება
+                    </span>
+                  ) : (
+                    <span
+                      className={`min-w-[18px] h-[18px] px-1 rounded-md text-[11px] font-bold tabular-nums inline-flex items-center justify-center ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-surface-variant text-on-surface-variant'
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -209,7 +232,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       </div>
 
-      {/* MOBILE Date Pills Strip (< md ONLY — completely unchanged) */}
+      {/* MOBILE Date Pills Strip (< md ONLY) */}
       <div
         className="flex md:hidden items-center gap-2 overflow-x-auto no-scrollbar pb-1"
         role="tablist"
@@ -227,7 +250,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               className={`shrink-0 px-3.5 py-2 rounded-2xl border text-left transition-all flex items-center gap-2 ${
                 active
                   ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-xs'
-                  : 'bg-surface-card text-on-surface border-outline hover:bg-surface-variant'
+                  : pill.isOff
+                    ? 'bg-tight-container/45 text-on-surface border-tight/35 hover:bg-tight-container/70'
+                    : 'bg-surface-card text-on-surface border-outline hover:bg-surface-variant'
               }`}
             >
               <div>
@@ -237,7 +262,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     active ? 'text-on-primary-deep/80' : 'text-on-surface-variant'
                   }`}
                 >
-                  {pill.weekday}, {pill.dayNum}
+                  {pill.isOff ? TBD_BADGE_LABELS.dayOff : `${pill.weekday}, ${pill.dayNum}`}
                 </div>
               </div>
               {pill.count > 0 && (
@@ -256,6 +281,20 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         })}
       </div>
 
+      {/* Rest Day Banner when selected date is in daysOff */}
+      {isSelectedDayOff && (
+        <div className="rounded-2xl bg-tight-container/55 border border-tight/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-on-tight-container">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="px-2.5 py-1 rounded-lg bg-surface-card text-primary-deep text-xs font-bold shrink-0">
+              {TBD_BADGE_LABELS.dayOff}
+            </span>
+            <span className="text-xs font-medium opacity-90">
+              ამ თარიღზე მონიშნულია დასვენების დღე. სურვილის შემთხვევაში მაინც შეგიძლია ჩაწერის დამატება.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* 4-Column Compact KPI Row (2x2 Mobile, 4-Column Stitch Row on md+ with top-right muted icons) */}
       <section
         aria-label="დღის მაჩვენებლები"
@@ -269,6 +308,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
             {summary.visits}
           </div>
+          {summary.tbdCount > 0 && (
+            <div className="text-[11px] font-semibold text-tight mt-1 truncate">
+              +{summary.tbdCount} დასაზუსტებელი
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
@@ -278,9 +322,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </span>
             <Banknote className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
           </div>
-          <div className="text-xl lg:text-2xl font-bold text-primary-deep tabular-nums mt-1.5 leading-none truncate">
-            {summary.revenue} {ka.units.gel}
+          <div
+            className={`${
+              summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0
+                ? 'text-[15px] sm:text-lg lg:text-xl'
+                : 'text-xl lg:text-2xl'
+            } font-bold text-primary-deep tabular-nums mt-1.5 leading-none truncate`}
+          >
+            {summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0
+              ? 'დასაზუსტებელი'
+              : `${summary.revenue} ${ka.units.gel}`}
           </div>
+          {summary.revenue > 0 && summary.tbdPriceCount > 0 && (
+            <div className="text-[11px] font-semibold text-tight mt-1 truncate">
+              +{summary.tbdPriceCount} დასაზუსტებელი
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
@@ -310,14 +367,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       <div className="md:grid md:grid-cols-12 md:gap-4 lg:gap-5 md:mt-5 md:items-start">
         {/* Left: Visit Cards */}
         <div className="md:col-span-8 min-w-0">
-          {enriched.length === 0 ? (
+          {enriched.length === 0 && tbdTimeItems.length === 0 ? (
             <div className="rounded-2xl bg-surface-card border border-outline p-8 md:p-12 text-center space-y-3">
               <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
                 <Clock className="w-6 h-6" />
               </div>
-              <h2 className="text-base font-bold text-on-surface">{ka.schedule.emptyTitle}</h2>
+              <h2 className="text-base font-bold text-on-surface">
+                {isSelectedDayOff ? TBD_BADGE_LABELS.dayOff : ka.schedule.emptyTitle}
+              </h2>
               <p className="text-sm text-on-surface-variant max-w-sm mx-auto">
-                {ka.schedule.emptySubtitle}
+                {isSelectedDayOff
+                  ? 'ამ თარიღზე ვიზიტები არ არის დაგეგმილი — დასვენების დღეა.'
+                  : ka.schedule.emptySubtitle}
               </p>
               <button
                 type="button"
@@ -346,11 +407,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   idx
                 ) => {
                   const startLabel = minutesToTime(apt.startMinutes);
-                  const endLabel = minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
+                  const durationUnknown = isDurationUnknown(apt);
+                  const serviceUnknown = isServiceUnknown(apt);
+                  const priceUnknown = isPriceUnknown(apt);
+                  const endLabel = durationUnknown
+                    ? ''
+                    : minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
+                  const timeDisplay = endLabel ? `${startLabel} – ${endLabel}` : startLabel;
                   const districtText =
                     apt.city === 'თბილისი' && apt.district
                       ? `${apt.city} • ${apt.district}`
-                      : apt.city;
+                      : apt.city || 'თბილისი';
                   const streetAddress = [apt.street, apt.apartment].filter(Boolean).join(', ');
                   const fullAddress = [apt.city, apt.district, apt.street, apt.apartment]
                     .filter(Boolean)
@@ -419,7 +486,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="text-[14px] font-bold text-[#9E5242] dark:text-[#F2B5A7] tabular-nums shrink-0">
-                              {startLabel} – {endLabel}
+                              {timeDisplay}
                             </span>
                             <span className="text-on-surface-variant/40">•</span>
                             <span className="text-xs font-semibold text-on-surface-variant truncate">
@@ -440,18 +507,26 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span
-                              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums ${
-                                parking > 0
-                                  ? 'bg-tight-container text-on-tight-container'
-                                  : 'bg-surface-variant text-on-surface-variant'
-                              }`}
-                            >
-                              P: {parking} {ka.units.gel}
-                            </span>
-                            <span className="text-[16px] font-bold text-on-surface tabular-nums mx-1.5">
-                              {apt.price} {ka.units.gel}
-                            </span>
+                            {!durationUnknown && (
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums ${
+                                  parking > 0
+                                    ? 'bg-tight-container text-on-tight-container'
+                                    : 'bg-surface-variant text-on-surface-variant'
+                                }`}
+                              >
+                                P: {parking} {ka.units.gel}
+                              </span>
+                            )}
+                            {priceUnknown ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-tight-container/75 text-on-tight-container text-[11px] font-bold mx-1">
+                                {TBD_BADGE_LABELS.price}
+                              </span>
+                            ) : (
+                              <span className="text-[16px] font-bold text-on-surface tabular-nums mx-1.5">
+                                {apt.price} {ka.units.gel}
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => onEditAppointment(apt)}
@@ -484,15 +559,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
                         </div>
 
-                        {/* MOBILE Top Row (< md ONLY — unchanged) */}
+                        {/* MOBILE Top Row (< md ONLY) */}
                         <div className="flex md:hidden items-start justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <span className="px-2.5 py-1 rounded-xl bg-primary-container text-on-primary-container text-sm font-bold tabular-nums">
-                              {startLabel} – {endLabel}
+                              {timeDisplay}
                             </span>
-                            <span className="text-xs font-semibold text-on-surface-variant tabular-nums">
-                              {formatDurationKa(apt.totalDurationMinutes)}
-                            </span>
+                            {!durationUnknown && (
+                              <span className="text-xs font-semibold text-on-surface-variant tabular-nums">
+                                {formatDurationKa(apt.totalDurationMinutes)}
+                              </span>
+                            )}
                             {apt.status === 'completed' && (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-fits">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -508,9 +585,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            <span className="text-base font-bold text-primary-deep tabular-nums mr-1.5">
-                              {apt.price} {ka.units.gel}
-                            </span>
+                            {priceUnknown ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-tight-container/80 text-on-tight-container text-[11px] font-bold mr-1">
+                                {TBD_BADGE_LABELS.price}
+                              </span>
+                            ) : (
+                              <span className="text-base font-bold text-primary-deep tabular-nums mr-1.5">
+                                {apt.price} {ka.units.gel}
+                              </span>
+                            )}
                             {apt.status === 'scheduled' && (
                               <button
                                 type="button"
@@ -615,34 +698,44 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         {/* DESKTOP Bottom Row (md+ ONLY): soft service chips left | ზარი, WhatsApp, რუკა pills right */}
                         <div className="hidden md:flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-outline/60">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {apt.serviceNames.map((srv, sIdx) => (
-                              <span
-                                key={`${apt.id}-dsrv-${sIdx}`}
-                                className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium"
-                              >
-                                {srv}
+                            {serviceUnknown ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-tight-container/70 text-on-tight-container text-xs font-semibold">
+                                {TBD_BADGE_LABELS.service}
                               </span>
-                            ))}
+                            ) : (
+                              apt.serviceNames.map((srv, sIdx) => (
+                                <span
+                                  key={`${apt.id}-dsrv-${sIdx}`}
+                                  className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium"
+                                >
+                                  {srv}
+                                </span>
+                              ))
+                            )}
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <a
-                              href={buildTelUrl(apt.clientPhone)}
-                              aria-label={`ზარი: ${apt.clientName}`}
-                              className="h-8 px-2.5 lg:px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                            >
-                              <Phone className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
-                              <span>ზარი</span>
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
-                              aria-label={`${ka.schedule.whatsapp}: ${apt.clientName}`}
-                              className="h-8 px-2.5 lg:px-3 rounded-xl bg-fits-container text-on-fits-container hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer whitespace-nowrap"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>{ka.schedule.whatsapp}</span>
-                            </button>
+                            {apt.clientPhone && (
+                              <a
+                                href={buildTelUrl(apt.clientPhone)}
+                                aria-label={`ზარი: ${apt.clientName}`}
+                                className="h-8 px-2.5 lg:px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                              >
+                                <Phone className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
+                                <span>ზარი</span>
+                              </a>
+                            )}
+                            {apt.clientPhone && (
+                              <button
+                                type="button"
+                                onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
+                                aria-label={`${ka.schedule.whatsapp}: ${apt.clientName}`}
+                                className="h-8 px-2.5 lg:px-3 rounded-xl bg-fits-container text-on-fits-container hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>{ka.schedule.whatsapp}</span>
+                              </button>
+                            )}
                             <a
                               href={mapsUrl}
                               target="_blank"
@@ -660,23 +753,31 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         <div className="md:hidden space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-on-surface-variant font-medium">
-                              {apt.serviceNames.map((srv, sIdx) => (
-                                <React.Fragment key={`${apt.id}-srv-${sIdx}`}>
-                                  {sIdx > 0 && <span aria-hidden="true">·</span>}
-                                  <span className="text-on-surface">{srv}</span>
-                                </React.Fragment>
-                              ))}
+                              {serviceUnknown ? (
+                                <span className="px-2 py-0.5 rounded-lg bg-tight-container/75 text-on-tight-container text-[11.5px] font-semibold">
+                                  {TBD_BADGE_LABELS.service}
+                                </span>
+                              ) : (
+                                apt.serviceNames.map((srv, sIdx) => (
+                                  <React.Fragment key={`${apt.id}-srv-${sIdx}`}>
+                                    {sIdx > 0 && <span aria-hidden="true">·</span>}
+                                    <span className="text-on-surface">{srv}</span>
+                                  </React.Fragment>
+                                ))
+                              )}
                             </div>
-                            <span
-                              className={`text-xs font-semibold inline-flex items-center gap-1 tabular-nums ${
-                                parking > 0 ? 'text-tight' : 'text-fits'
-                              }`}
-                            >
-                              <ParkingCircle className="w-3.5 h-3.5" />
-                              {parking > 0
-                                ? `${ka.schedule.paidParkingBadge}: ${parking} ${ka.units.gel}`
-                                : ka.schedule.noParkingBadge}
-                            </span>
+                            {!durationUnknown && (
+                              <span
+                                className={`text-xs font-semibold inline-flex items-center gap-1 tabular-nums ${
+                                  parking > 0 ? 'text-tight' : 'text-fits'
+                                }`}
+                              >
+                                <ParkingCircle className="w-3.5 h-3.5" />
+                                {parking > 0
+                                  ? `${ka.schedule.paidParkingBadge}: ${parking} ${ka.units.gel}`
+                                  : ka.schedule.noParkingBadge}
+                              </span>
+                            )}
                           </div>
 
                           <div className="pt-2 border-t border-outline/70 flex flex-wrap items-center gap-2">
@@ -769,6 +870,143 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   );
                 }
               )}
+              {/* Flexible / TBD-Time Visits Section below chronological visits */}
+              {tbdTimeItems.length > 0 && (
+                <div className="space-y-3 pt-2">
+                  <div className="flex items-center gap-2 px-1">
+                    <Clock className="w-3.5 h-3.5 text-tight shrink-0" />
+                    <h2 className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
+                      {TBD_BADGE_LABELS.sectionHeader} ({tbdTimeItems.length})
+                    </h2>
+                    <div className="flex-1 h-px bg-outline/70" />
+                  </div>
+
+                  {tbdTimeItems.map((apt) => {
+                    const serviceUnknown = isServiceUnknown(apt);
+                    const priceUnknown = isPriceUnknown(apt);
+                    const districtText =
+                      apt.city === 'თბილისი' && apt.district
+                        ? `${apt.city} • ${apt.district}`
+                        : apt.city || 'თბილისი';
+                    const fullAddress = [apt.city, apt.district, apt.street, apt.apartment]
+                      .filter(Boolean)
+                      .join(', ');
+                    const matchedClient =
+                      (apt.clientId ? clientLookup.byId.get(apt.clientId) : undefined) ||
+                      clientLookup.byPhone.get(normalizePhoneKey(apt.clientPhone));
+
+                    return (
+                      <article
+                        key={apt.id}
+                        className={`rounded-2xl bg-surface-card border border-dashed p-4 md:px-4 lg:px-5 md:py-4 space-y-3 transition-colors ${
+                          apt.status === 'completed'
+                            ? 'border-fits/45 opacity-90'
+                            : 'border-tight/45 hover:border-primary/50'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="px-2.5 py-1 rounded-xl bg-tight-container text-on-tight-container text-xs font-bold">
+                              {TBD_BADGE_LABELS.time}
+                            </span>
+                            <span className="text-xs font-semibold text-on-surface-variant truncate">
+                              {districtText}
+                            </span>
+                            {apt.status === 'completed' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fits-container text-on-fits-container text-[11px] font-semibold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {ka.schedule.completedBadge}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+                            {priceUnknown ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-[11px] font-semibold">
+                                {TBD_BADGE_LABELS.price}
+                              </span>
+                            ) : (
+                              <span className="text-[15px] font-bold text-on-surface tabular-nums mx-1">
+                                {apt.price} {ka.units.gel}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onEditAppointment(apt)}
+                              aria-label={`${ka.schedule.edit}: ${apt.clientName}`}
+                              title={ka.schedule.edit}
+                              className="h-8 px-2.5 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1 transition-opacity cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>დაზუსტება</span>
+                            </button>
+                            {apt.status === 'scheduled' && (
+                              <button
+                                type="button"
+                                onClick={() => onCompleteAppointment(apt)}
+                                aria-label={`${ka.schedule.complete}: ${apt.clientName}`}
+                                title={ka.schedule.complete}
+                                className="w-8 h-8 rounded-lg flex items-center justify-center text-fits hover:bg-fits-container transition-colors cursor-pointer"
+                              >
+                                <Check className="w-4 h-4 stroke-[2.5]" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteAppointment(apt)}
+                              aria-label={`${ka.schedule.delete}: ${apt.clientName}`}
+                              title={ka.schedule.delete}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <ClientAvatar client={matchedClient} name={apt.clientName} size="sm" />
+                          <div className="min-w-0">
+                            <h3 className="text-[15px] md:text-[16px] font-bold text-on-surface leading-snug">
+                              {apt.clientName}
+                            </h3>
+                            {fullAddress && (
+                              <div className="flex items-center gap-1 text-xs text-on-surface-variant mt-0.5">
+                                <MapPin className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                                <span className="truncate">{fullAddress}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline/60">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            {serviceUnknown ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold">
+                                {TBD_BADGE_LABELS.service}
+                              </span>
+                            ) : (
+                              apt.serviceNames.map((srv, sIdx) => (
+                                <span
+                                  key={`${apt.id}-tsrv-${sIdx}`}
+                                  className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium"
+                                >
+                                  {srv}
+                                </span>
+                              ))
+                            )}
+                          </div>
+
+                          {apt.notes && (
+                            <span className="text-xs text-on-surface-variant italic truncate max-w-[240px]">
+                              {apt.notes}
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -780,9 +1018,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         >
           {/* Card 1: მარშრუტის შეჯამება */}
           <section className="rounded-2xl bg-surface-card border border-outline p-5 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
-              <Route className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
-              <span>მარშრუტის შეჯამება</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
+                <Route className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                <span>მარშრუტის შეჯამება</span>
+              </div>
+              {summary.tbdCount > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-tight-container text-on-tight-container text-[11px] font-bold">
+                  +{summary.tbdCount} დასაზუსტებელი
+                </span>
+              )}
             </div>
 
             <div className="space-y-2.5 text-sm">
@@ -803,7 +1048,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <div className="pt-3.5 border-t border-outline flex items-baseline justify-between gap-2">
               <span className="text-sm font-semibold text-on-surface">სუფთა მოგება</span>
               <span className="text-xl font-bold text-fits tabular-nums">
-                {summary.netProfit} {ka.units.gel}
+                {summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0
+                  ? 'დასაზუსტებელი'
+                  : `${summary.netProfit} ${ka.units.gel}`}
               </span>
             </div>
           </section>

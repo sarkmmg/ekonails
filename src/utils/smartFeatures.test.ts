@@ -70,8 +70,27 @@ describe('Working hours enforcement', () => {
 describe('District-aware smart time suggestions', () => {
   it('proposes 1-3 conflict-free slots near same/neighboring district strictly within working hours', () => {
     const settings = createDefaultSettings();
-    const appointments = createDefaultAppointments();
-    const today = appointments[0].date;
+    const baseDate = '2026-12-22';
+    const appointments = [
+      {
+        ...createDefaultAppointments()[0],
+        id: 'apt-anchor-1',
+        date: baseDate,
+        time: '12:00',
+        timeUnknown: false,
+        serviceUnknown: false,
+        priceUnknown: false,
+        startMinutes: 12 * 60,
+        totalDurationMinutes: 75,
+        baseDurationMinutes: 75,
+        price: 65,
+        city: 'თბილისი',
+        district: 'საბურთალო',
+        lat: 41.7278,
+        lng: 44.7495,
+        status: 'scheduled' as const,
+      },
+    ];
 
     const suggestions = findDistrictSmartSuggestions({
       city: 'თბილისი',
@@ -80,7 +99,7 @@ describe('District-aware smart time suggestions', () => {
       totalDurationMinutes: 60,
       appointments,
       settings,
-      baseDateIso: today,
+      baseDateIso: baseDate,
     });
 
     assert.ok(suggestions.length >= 1 && suggestions.length <= 3);
@@ -99,8 +118,8 @@ describe('District-aware smart time suggestions', () => {
       workStartTime: '11:00',
       workEndTime: '14:00',
     };
+    const baseDate = '2026-12-22';
     const appointments = createDefaultAppointments();
-    const today = appointments[0].date;
 
     const suggestions = findDistrictSmartSuggestions({
       city: 'თბილისი',
@@ -109,7 +128,7 @@ describe('District-aware smart time suggestions', () => {
       totalDurationMinutes: 60,
       appointments,
       settings,
-      baseDateIso: today,
+      baseDateIso: baseDate,
     });
 
     for (const s of suggestions) {
@@ -124,7 +143,9 @@ describe('Backup payload & auto-backup frequency', () => {
     const settings = { ...createDefaultSettings(), theme: 'dark' as const };
     const services = createDefaultServices();
     const clients = createDefaultClients();
-    const appointments = createDefaultAppointments();
+    const appointments = createDefaultAppointments().map((a, idx) =>
+      idx === 0 ? { ...a, price: 80, priceUnknown: false, serviceUnknown: false } : a
+    );
 
     const payload = buildFullBackupPayload({ settings, services, clients, appointments });
     assert.equal(payload.app, 'EkoNails');

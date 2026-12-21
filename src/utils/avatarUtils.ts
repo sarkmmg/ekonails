@@ -1,7 +1,9 @@
 export const AVATAR_SIZE_SMALL = 64;
 export const AVATAR_SIZE_LARGE = 128;
+export const AVATAR_SIZE_UPLOAD = 200;
 export const MAX_AVATAR_64_LENGTH = 16000;
 export const MAX_AVATAR_128_LENGTH = 32000;
+export const MAX_AVATAR_DATA_URL_LENGTH = 64000;
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
 
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/;
@@ -45,14 +47,16 @@ export function sanitizeAvatarDataUrl(
 }
 
 /**
- * Picks the optimal avatar variant (64px for list thumbnails, 128px for detail/editor views)
- * with graceful fallback between the two.
+ * Picks the optimal avatar variant: prioritizes `avatarDataUrl` (200x200 JPEG / WhatsApp API),
+ * then falls back smoothly to legacy `avatar64` / `avatar128`.
  */
 export function getClientAvatarSrc(
-  client: { avatar64?: string; avatar128?: string } | null | undefined,
+  client: { avatarDataUrl?: string; avatar64?: string; avatar128?: string } | null | undefined,
   preferredSize: 64 | 128 = 64
 ): string {
   if (!client) return '';
+  const direct = sanitizeAvatarDataUrl(client.avatarDataUrl, MAX_AVATAR_DATA_URL_LENGTH);
+  if (direct) return direct;
   const small = sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH);
   const large = sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
   if (preferredSize === 128) {
@@ -206,3 +210,77 @@ export async function generateClientAvatars(file: File): Promise<GeneratedAvatar
     bitmapToClose?.close();
   }
 }
+
+/**
+ * Resizes and square-crops a user-selected image File on an HTML <canvas> to max 200x200
+ * JPEG at 0.8 quality (~10-15 KB) and returns a compact base64 data URL.
+ */
+export async function compressImageToAvatarDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('გთხოვთ აირჩიოთ მხოლოდ სურათის ფაილი (JPG, PNG, WebP).');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('სურათი ძალიან დიდია (მაქს. 15 MB).');
+  }
+
+  let source: CanvasImageSource;
+  let width: number;
+  let height: number;
+  let bitmapToClose: ImageBitmap | null = null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      bitmapToClose = bitmap;
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } catch {
+      const img = await loadImageElement(file);
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+    }
+  } else {
+    const img = await loadImageElement(file);
+    source = img;
+    width = img.naturalWidth || img.width;
+    height = img.naturalHeight || img.height;
+  }
+
+  try {
+    const crop = computeCenterSquareCrop(width, height);
+    const targetSize = Math.min(AVATAR_SIZE_UPLOAD, Math.max(64, crop.size));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('ფოტოს დამუშავება ვერ მოხერხდა ამ ბრაუზერში.');
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#F7EFEA';
+    ctx.fillRect(0, 0, targetSize, targetSize);
+    ctx.drawImage(source, crop.sx, crop.sy, crop.size, crop.size, 0, 0, targetSize, targetSize);
+
+    // Primary target: max 200x200 JPEG at 0.8 quality (~10-15 KB)
+    const primary = canvas.toDataURL('image/jpeg', 0.8);
+    const validPrimary = sanitizeAvatarDataUrl(primary, MAX_AVATAR_DATA_URL_LENGTH);
+    if (validPrimary) return validPrimary;
+
+    // Progressive step-down fallback only if image is unusually noisy/large
+    for (const q of [0.7, 0.6, 0.5]) {
+      const candidate = sanitizeAvatarDataUrl(
+        canvas.toDataURL('image/jpeg', q),
+        MAX_AVATAR_DATA_URL_LENGTH
+      );
+      if (candidate) return candidate;
+    }
+
+    throw new Error('ფოტოს შეკუმშვა ვერ შესრულდა — სცადეთ სხვა სურათი.');
+  } finally {
+    bitmapToClose?.close();
+  }
+}
+

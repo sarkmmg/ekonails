@@ -38,6 +38,9 @@ export interface UserSettings {
   lastBackupAt: string; // ISO string or ''
   gpsTrackingEnabled: boolean; // default false
   customGeminiApiKey?: string;
+  waAvatarApiUrl?: string;
+  waAvatarApiKey?: string;
+  daysOff?: string[];
   updatedAt?: string;
 }
 
@@ -74,6 +77,8 @@ export interface Client {
   regularServiceIds?: string[];
   avatar64?: string; // 64x64 optimized thumbnail data URL
   avatar128?: string; // 128x128 optimized detail avatar data URL
+  avatarDataUrl?: string; // 200x200 JPEG (~10-15KB) or WhatsApp Avatar API base64 data URL
+  avatarUpdatedAt?: number; // epoch ms timestamp for 14-day cache TTL
   createdAt?: string;
   updatedAt?: string;
 }
@@ -92,9 +97,13 @@ export interface Appointment {
   lat: number;
   lng: number;
   date: string; // YYYY-MM-DD
-  startMinutes: number; // minutes from midnight (0..1439)
+  time?: string; // HH:MM or '' when timeUnknown
+  timeUnknown?: boolean;
+  startMinutes: number; // minutes from midnight (0..1439); 0 when timeUnknown
   serviceIds: string[];
   serviceNames: string[];
+  serviceUnknown?: boolean;
+  priceUnknown?: boolean;
   baseDurationMinutes: number;
   bufferMinutes: number;
   useBuffer: boolean;
@@ -192,6 +201,7 @@ export interface UpdateCheckResult {
   parsedNotes: ParsedReleaseNotes;
   apkDownloadUrl: string;
   otaBundleUrl: string | null;
+  otaChecksum?: string | null;
   checkedAt: string;
   error?: string;
 }
@@ -228,6 +238,8 @@ export interface AssistantActionPayload {
   clientName?: string;
   district?: string;
   serviceIds?: string[];
+  timeUnknown?: boolean;
+  serviceUnknown?: boolean;
   allowOutsideHours?: boolean;
   appointmentId?: string;
   search?: string;
@@ -246,6 +258,8 @@ export interface AssistantAction {
   clientPhone?: string;
   district?: string;
   serviceIds?: string[];
+  timeUnknown?: boolean;
+  serviceUnknown?: boolean;
   allowOutsideHours?: boolean;
   search?: string;
   section?: AssistantSettingsSection;
@@ -259,6 +273,8 @@ export interface AiBookingPrefill {
   clientName?: string;
   district?: string;
   serviceIds?: string[];
+  timeUnknown?: boolean;
+  serviceUnknown?: boolean;
   allowOutsideHours?: boolean;
 }
 
@@ -295,6 +311,9 @@ export interface AssistantAppointmentSummary {
   travelCost: number;
   parkingCost: number;
   status: AppointmentStatus;
+  timeUnknown?: boolean;
+  serviceUnknown?: boolean;
+  priceUnknown?: boolean;
   timeState?: AssistantVisitTimeState;
   timeStateLabelKa?: string;
 }
@@ -313,6 +332,7 @@ export interface AssistantContextSnapshot {
   tbilisiDateTime: string;
   currentMonthYear: string;
   totalClientsCount: number;
+  daysOff: string[];
   workingHours: { start: string; end: string };
   remainingWorkMinutes: number;
   remainingWorkFormattedKa: string;

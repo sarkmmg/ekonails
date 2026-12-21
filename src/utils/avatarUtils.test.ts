@@ -36,10 +36,13 @@ test('sanitizeAvatarDataUrl allows valid image base64 data URLs and blocks unsaf
   );
 });
 
-test('getClientAvatarSrc selects 64px for thumbnails and 128px for detail views with fallback', () => {
+test('getClientAvatarSrc prioritizes avatarDataUrl and falls back to 64px/128px cleanly', () => {
   const a64 = 'data:image/webp;base64,AAAA';
   const a128 = 'data:image/webp;base64,BBBB';
+  const direct = 'data:image/jpeg;base64,CCCC';
 
+  assert.equal(getClientAvatarSrc({ avatarDataUrl: direct, avatar64: a64, avatar128: a128 }, 64), direct);
+  assert.equal(getClientAvatarSrc({ avatarDataUrl: direct, avatar64: a64, avatar128: a128 }, 128), direct);
   assert.equal(getClientAvatarSrc({ avatar64: a64, avatar128: a128 }, 64), a64);
   assert.equal(getClientAvatarSrc({ avatar64: a64, avatar128: a128 }, 128), a128);
   assert.equal(getClientAvatarSrc({ avatar64: '', avatar128: a128 }, 64), a128);

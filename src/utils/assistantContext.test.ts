@@ -18,9 +18,119 @@ import {
   getLocalIsoDate,
 } from '../data/sampleData';
 
+function makeTodayTestAppointments(today: string) {
+  return [
+    {
+      id: 'apt-test-1',
+      ownerId: 'u1',
+      clientId: 'c1',
+      clientName: 'დიკა',
+      clientPhone: '',
+      city: 'თბილისი',
+      district: 'საბურთალო',
+      street: '',
+      apartment: '',
+      accessNotes: '',
+      lat: 41.7278,
+      lng: 44.7495,
+      date: today,
+      time: '10:00',
+      startMinutes: 10 * 60,
+      serviceIds: ['srv-1'],
+      serviceNames: ['გელ-ლაქი + მოხსნა'],
+      baseDurationMinutes: 80,
+      bufferMinutes: 15,
+      useBuffer: false,
+      totalDurationMinutes: 80,
+      paidParking: false,
+      parkingCost: 2,
+      price: 65,
+      travelKm: 4,
+      travelMinutes: 15,
+      travelCost: 1.5,
+      travelSource: 'offline' as const,
+      transportMode: 'car' as const,
+      calendarEventId: '',
+      notes: '',
+      status: 'scheduled' as const,
+    },
+    {
+      id: 'apt-test-2',
+      ownerId: 'u1',
+      clientId: 'c2',
+      clientName: 'მარინკა',
+      clientPhone: '',
+      city: 'თბილისი',
+      district: 'ვაკე',
+      street: '',
+      apartment: '',
+      accessNotes: '',
+      lat: 41.7095,
+      lng: 44.7568,
+      date: today,
+      time: '13:30',
+      startMinutes: 13 * 60 + 30,
+      serviceIds: ['srv-2'],
+      serviceNames: ['დაგრძელება'],
+      baseDurationMinutes: 135,
+      bufferMinutes: 15,
+      useBuffer: false,
+      totalDurationMinutes: 135,
+      paidParking: false,
+      parkingCost: 2,
+      price: 120,
+      travelKm: 5,
+      travelMinutes: 18,
+      travelCost: 1.69,
+      travelSource: 'offline' as const,
+      transportMode: 'car' as const,
+      calendarEventId: '',
+      notes: '',
+      status: 'scheduled' as const,
+    },
+    {
+      id: 'apt-test-3',
+      ownerId: 'u1',
+      clientId: 'c3',
+      clientName: 'ვიტა',
+      clientPhone: '',
+      city: 'თბილისი',
+      district: 'ვერა',
+      street: '',
+      apartment: '',
+      accessNotes: '',
+      lat: 41.7042,
+      lng: 44.7826,
+      date: today,
+      time: '16:30',
+      startMinutes: 16 * 60 + 30,
+      serviceIds: ['srv-3'],
+      serviceNames: ['პედიკური'],
+      baseDurationMinutes: 90,
+      bufferMinutes: 15,
+      useBuffer: false,
+      totalDurationMinutes: 90,
+      paidParking: false,
+      parkingCost: 0,
+      price: 85,
+      travelKm: 4.5,
+      travelMinutes: 16,
+      travelCost: 1.5,
+      travelSource: 'offline' as const,
+      transportMode: 'car' as const,
+      calendarEventId: '',
+      notes: '',
+      status: 'scheduled' as const,
+    },
+  ];
+}
+
 test('buildAssistantContextSnapshot summarizes today, real-time visit states, remaining work minutes, and free slots', () => {
   const today = getLocalIsoDate(0);
-  const appointments = createDefaultAppointments('u1');
+  const futureApts = createDefaultAppointments('u1')
+    .filter((a) => a.date > today && a.status === 'scheduled')
+    .slice(0, 3);
+  const appointments = [...makeTodayTestAppointments(today), ...futureApts];
   const clients = createDefaultClients('u1');
   const services = createDefaultServices('u1');
   const settings = createDefaultSettings('u1');
@@ -80,7 +190,7 @@ test('buildAssistantContextSnapshot summarizes today, real-time visit states, re
 
 test('18:35 with workHours.end 21:00 marks all earlier visits completed and computes exact 145 min (2 სთ 25 წთ) remaining', () => {
   const today = getLocalIsoDate(0);
-  const appointments = createDefaultAppointments('u1');
+  const appointments = makeTodayTestAppointments(today);
   const clients = createDefaultClients('u1');
   const services = createDefaultServices('u1');
   const settings = createDefaultSettings('u1');

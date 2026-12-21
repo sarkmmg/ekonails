@@ -21,6 +21,7 @@ import {
 import { calculateProfitMarginPct } from '../utils/scheduleSummary';
 import { getNextSwipePeriod } from '../utils/uiHelpers';
 import { getLocalIsoDate } from '../data/sampleData';
+import { isDurationUnknown, isPriceUnknown, isTimeUnknown } from '../utils/flexibleBooking';
 
 interface AnalyticsViewProps {
   appointments: Appointment[];
@@ -66,25 +67,34 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
     let travelCost = 0;
     let parkingCost = 0;
     let totalKm = 0;
+    let tbdPriceVisits = 0;
 
     for (const apt of periodAppointments) {
-      grossRevenue += apt.price;
-      const km = apt.travelKm || 0;
-      totalKm += km;
-      travelCost += calculateTravelCost(km, settings.transportMode, settings);
-      parkingCost += calculateHourlyParking(
-        apt.totalDurationMinutes,
-        settings.parkingRatePerHour,
-        settings.transportMode,
-        apt.paidParking
-      );
+      if (isPriceUnknown(apt)) {
+        tbdPriceVisits += 1;
+      } else {
+        grossRevenue += Number(apt.price) || 0;
+      }
+      if (!isTimeUnknown(apt) && Number.isFinite(apt.travelKm) && apt.travelKm > 0) {
+        totalKm += apt.travelKm;
+        travelCost += calculateTravelCost(apt.travelKm, settings.transportMode, settings);
+      }
+      if (!isTimeUnknown(apt) && !isDurationUnknown(apt)) {
+        parkingCost += calculateHourlyParking(
+          apt.totalDurationMinutes,
+          settings.parkingRatePerHour,
+          settings.transportMode,
+          apt.paidParking
+        );
+      }
     }
 
-    const netProfit = grossRevenue - travelCost - parkingCost;
+    const netProfit = grossRevenue > 0 ? grossRevenue - travelCost - parkingCost : 0;
     const fuelLiters = calculateFuelLiters(totalKm, settings);
 
     return {
       visits: periodAppointments.length,
+      tbdPriceVisits,
       grossRevenue: Math.round(grossRevenue),
       travelCost: Math.round(travelCost),
       parkingCost: Math.round(parkingCost),
@@ -93,6 +103,27 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
       fuelLiters,
     };
   }, [periodAppointments, settings]);
+
+  const sumSafeRevenue = (items: Appointment[]) =>
+    items.reduce((s, a) => s + (isPriceUnknown(a) ? 0 : Number(a.price) || 0), 0);
+
+  const sumSafeExpense = (items: Appointment[]) =>
+    items.reduce((s, a) => {
+      if (isTimeUnknown(a)) return s;
+      const travel =
+        Number.isFinite(a.travelKm) && a.travelKm > 0
+          ? calculateTravelCost(a.travelKm, settings.transportMode, settings)
+          : 0;
+      const park = isDurationUnknown(a)
+        ? 0
+        : calculateHourlyParking(
+            a.totalDurationMinutes,
+            settings.parkingRatePerHour,
+            settings.transportMode,
+            a.paidParking
+          );
+      return s + travel + park;
+    }, 0);
 
   // Chart buckets matching Week (6-7 days), Month (4 weeks), or Year (6 recent months)
   const chartData = useMemo(() => {
@@ -103,23 +134,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         const [y, m, d] = iso.split('-').map(Number);
         const dt = new Date(y, m - 1, d);
         const dayItems = periodAppointments.filter((a) => a.date === iso);
-        const rev = dayItems.reduce((s, a) => s + a.price, 0);
-        const exp = dayItems.reduce(
-          (s, a) =>
-            s +
-            calculateTravelCost(a.travelKm || 0, settings.transportMode, settings) +
-            calculateHourlyParking(
-              a.totalDurationMinutes,
-              settings.parkingRatePerHour,
-              settings.transportMode,
-              a.paidParking
-            ),
-          0
-        );
         buckets.push({
           name: ka.days.weekdaysShort[dt.getDay()],
-          revenue: Math.round(rev),
-          expense: Math.round(exp),
+          revenue: Math.round(sumSafeRevenue(dayItems)),
+          expense: Math.round(sumSafeExpense(dayItems)),
         });
       }
       return buckets;
@@ -133,23 +151,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
           const diff = daysBetweenIso(a.date, todayIso);
           return diff >= startDay - 2 && diff < endDay;
         });
-        const rev = items.reduce((s, a) => s + a.price, 0);
-        const exp = items.reduce(
-          (s, a) =>
-            s +
-            calculateTravelCost(a.travelKm || 0, settings.transportMode, settings) +
-            calculateHourlyParking(
-              a.totalDurationMinutes,
-              settings.parkingRatePerHour,
-              settings.transportMode,
-              a.paidParking
-            ),
-          0
-        );
         return {
           name: `კვ. ${idx + 1}`,
-          revenue: Math.round(rev),
-          expense: Math.round(exp),
+          revenue: Math.round(sumSafeRevenue(items)),
+          expense: Math.round(sumSafeExpense(items)),
         };
       });
     }
@@ -161,23 +166,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
       const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
       const items = periodAppointments.filter((a) => a.date.startsWith(ym));
-      const rev = items.reduce((s, a) => s + a.price, 0);
-      const exp = items.reduce(
-        (s, a) =>
-          s +
-          calculateTravelCost(a.travelKm || 0, settings.transportMode, settings) +
-          calculateHourlyParking(
-            a.totalDurationMinutes,
-            settings.parkingRatePerHour,
-            settings.transportMode,
-            a.paidParking
-          ),
-        0
-      );
       buckets.push({
         name: ka.days.monthsShort[dt.getMonth()],
-        revenue: Math.round(rev),
-        expense: Math.round(exp),
+        revenue: Math.round(sumSafeRevenue(items)),
+        expense: Math.round(sumSafeExpense(items)),
       });
     }
     return buckets;
@@ -190,21 +182,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
 
   // City / District revenue breakdown
   const districtBreakdown = useMemo(() => {
-    const map = new Map<string, { label: string; revenue: number; isRegion: boolean }>();
+    const map = new Map<string, { label: string; revenue: number; visits: number; isRegion: boolean }>();
     let total = 0;
     for (const apt of periodAppointments) {
       const isTbilisi = apt.city === 'თბილისი';
       const label = isTbilisi
         ? `${apt.city}${apt.district ? ` · ${apt.district}` : ''}`
         : `${apt.city} (${ka.districts.regionTag})`;
-      const current = map.get(label) || { label, revenue: 0, isRegion: !isTbilisi };
-      current.revenue += apt.price;
-      total += apt.price;
+      const current = map.get(label) || { label, revenue: 0, visits: 0, isRegion: !isTbilisi };
+      current.visits += 1;
+      if (!isPriceUnknown(apt)) {
+        const p = Number(apt.price) || 0;
+        current.revenue += p;
+        total += p;
+      }
       map.set(label, current);
     }
 
     return Array.from(map.values())
-      .sort((a, b) => b.revenue - a.revenue)
+      .sort((a, b) => b.revenue - a.revenue || b.visits - a.visits)
       .map((item) => ({
         ...item,
         revenue: Math.round(item.revenue),
@@ -231,8 +227,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
             ფინანსური სტატისტიკა
           </h1>
           <p className="text-[13px] text-on-surface-variant mt-0.5 tabular-nums">
-            {metrics.visits} {ka.schedule.kpiVisits} • {metrics.totalKm} {ka.units.km} •{' '}
-            {metrics.fuelLiters} {ka.units.liter}
+            {metrics.visits} {ka.schedule.kpiVisits}
+            {metrics.tbdPriceVisits > 0 ? ` (+${metrics.tbdPriceVisits} დასაზუსტებელი)` : ''} •{' '}
+            {metrics.totalKm} {ka.units.km} • {metrics.fuelLiters} {ka.units.liter}
           </p>
         </div>
         <div
@@ -304,6 +301,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
             <span className="px-2.5 py-1 rounded-full bg-[#EAF5EE] text-[#1E4A33] text-xs font-bold tabular-nums">
               {profitMarginPct}% მარჟა
             </span>
+            {metrics.tbdPriceVisits > 0 && (
+              <span className="px-2.5 py-1 rounded-full bg-white/15 text-white/90 text-xs font-semibold tabular-nums">
+                +{metrics.tbdPriceVisits} დასაზუსტებელი
+              </span>
+            )}
           </div>
         </div>
 
@@ -502,8 +504,16 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
                   <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
                     <span className="font-medium text-on-surface truncate">{row.label}</span>
                     <span className="font-bold text-on-surface tabular-nums shrink-0">
-                      {row.revenue} {ka.units.gel}{' '}
-                      <span className="text-on-surface-variant font-semibold">({row.pct}%)</span>
+                      {row.revenue > 0 ? (
+                        <>
+                          {row.revenue} {ka.units.gel}{' '}
+                          <span className="text-on-surface-variant font-semibold">({row.pct}%)</span>
+                        </>
+                      ) : (
+                        <span className="text-on-surface-variant font-semibold">
+                          {row.visits} ვიზიტი · დასაზუსტებელი
+                        </span>
+                      )}
                     </span>
                   </div>
                   <div className="h-2.5 rounded-full bg-surface-variant overflow-hidden">

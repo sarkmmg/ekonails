@@ -365,7 +365,7 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
     <div className="space-y-4 md:space-y-5">
       {/* DESKTOP (md+): Stitch უბნები და რეგიონები — 2-Column District Cards Grid */}
       <div className="hidden md:block space-y-4">
-        {/* Top Header: უბნები და რეგიონები left | rounded search + + კლიენტის დამატება right */}
+        {/* Top Header: უბნები და რეგიონები left | rounded search + + მომხმარებლის დამატება right */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-[22px] font-bold tracking-tight text-on-surface leading-tight">
@@ -383,8 +383,8 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="კლიენტი, უბანი ან მისამართი..."
-                aria-label="კლიენტი, უბანი ან მისამართი"
+                placeholder="მომხმარებელი, უბანი ან მისამართი..."
+                aria-label="მომხმარებელი, უბანი ან მისამართი"
                 className="w-full h-10 pl-10 pr-4 rounded-xl bg-surface-card border border-outline text-xs font-medium text-on-surface placeholder:text-on-surface-variant/70 focus:border-primary focus:outline-none"
               />
             </div>

@@ -11,7 +11,7 @@ function buildEventPayload(apt: Appointment, autoReminders: boolean) {
   const location = addressParts.join(', ');
 
   const descriptionLines = [
-    `კლიენტი: ${apt.clientName}`,
+    `მომხმარებელი: ${apt.clientName}`,
     apt.clientPhone ? `ტელეფონი: ${apt.clientPhone}` : '',
     `სერვისები: ${apt.serviceNames.join(', ')}`,
     `ფასი: ${apt.price} ₾`,

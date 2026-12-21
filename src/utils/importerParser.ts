@@ -17,14 +17,14 @@ export function stripJsonFences(rawText: string): string {
 export function buildImporterSystemPrompt(todayIso: string, serviceCatalog: string[]): string {
   const catalogList = serviceCatalog.filter(Boolean).join(', ');
   return `შენ ხარ EkoNails-ის (მობილური მანიკურისა და პედიკურის სპეციალისტი საქართველოში) ჭკვიანი ასისტენტი.
-ამოიღე მოწოდებული ქართული ტექსტიდან თითოეული კლიენტის ან ჩაწერის სტრუქტურირებული მონაცემები.
+ამოიღე მოწოდებული ქართული ტექსტიდან თითოეული მომხმარებლის ან ჩაწერის სტრუქტურირებული მონაცემები.
 დღევანდელი თარიღია: ${todayIso}. თუ ტექსტში წერია "დღეს", "ხვალ" ან "ზეგ", გამოთვალე ზუსტი YYYY-MM-DD თარიღი ${todayIso}-დან.
 თუ ქალაქი მითითებული არ არის, მაგრამ თბილისის უბანია (მაგ: საბურთალო, ვაკე, ვერა, გლდანი, დიღომი, ისანი, სამგორი), ჩაწერე ქალაქი "თბილისი".
 არსებული სერვისების კატალოგი: ${catalogList}. შეძლებისდაგვარად შეუსაბამე სერვისების დასახელებები კატალოგს.
-თუ კლიენტს აქვს კონკრეტული თარიღი და დრო, destination იყოს "schedule", წინააღმდეგ შემთხვევაში "districts".
+თუ მომხმარებელს აქვს კონკრეტული თარიღი, destination იყოს "schedule", წინააღმდეგ შემთხვევაში "districts".
 დააბრუნე მხოლოდ ვალიდური JSON მასივი, სადაც თითოეულ ობიექტს აქვს ველები:
 {
-  "clientName": "კლიენტის სახელი და გვარი",
+  "clientName": "მომხმარებლის სახელი და გვარი",
   "phone": "ტელეფონის ნომერი ან ცარიელი სტრიქონი",
   "city": "ქალაქი საქართველოში, ნაგულისხმევად თბილისი",
   "district": "უბანი ან ცარიელი სტრიქონი",
@@ -90,7 +90,7 @@ export function parseGeminiImporterItems(
 
       return {
         id: `parsed-${nowMs}-${idx}`,
-        clientName: String(it.clientName || '').trim() || 'უცნობი კლიენტი',
+        clientName: String(it.clientName || '').trim() || 'უცნობი მომხმარებელი',
         phone: String(it.phone || '').trim(),
         city: String(it.city || '').trim() || 'თბილისი',
         district: String(it.district || '').trim(),

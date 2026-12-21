@@ -160,5 +160,9 @@ export function mergeClientWithIncoming(
     status: incoming.status || existing.status,
     avatar64: incoming.avatar64 !== undefined ? incoming.avatar64 : existing.avatar64,
     avatar128: incoming.avatar128 !== undefined ? incoming.avatar128 : existing.avatar128,
+    avatarDataUrl:
+      incoming.avatarDataUrl !== undefined ? incoming.avatarDataUrl : existing.avatarDataUrl,
+    avatarUpdatedAt:
+      incoming.avatarUpdatedAt !== undefined ? incoming.avatarUpdatedAt : existing.avatarUpdatedAt,
   };
 }

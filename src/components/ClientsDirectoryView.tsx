@@ -37,6 +37,7 @@ interface ClientsDirectoryViewProps {
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
   onOpenWhatsapp: (phone: string, text: string) => void;
+  onAutoFetchClientAvatar?: (client: Client) => void;
   closeInspectorRef?: React.MutableRefObject<(() => boolean) | null>;
   externalFilter?: { query: string; nonce: number } | null;
 }
@@ -83,6 +84,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   onDeleteClient,
   onBookClient,
   onOpenWhatsapp,
+  onAutoFetchClientAvatar,
   closeInspectorRef,
   externalFilter,
 }) => {
@@ -129,16 +131,16 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
     return enrichedAll.find((item) => item.client.id === selectedClientId) || null;
   }, [enrichedAll, selectedClientId]);
 
-  // Clear selection if the client was deleted
+  // Clear selection if the user was deleted
   useEffect(() => {
     if (selectedClientId && !selectedEntry) {
       setSelectedClientId(null);
     }
   }, [selectedClientId, selectedEntry]);
 
-  const hasInspectorOpen = isCreatingNew || Boolean(selectedEntry);
+  const hasPopupOpen = isCreatingNew || Boolean(selectedEntry);
 
-  // Register hardware back button handler for closing inspector
+  // Register hardware back button handler for closing popup modal
   useEffect(() => {
     if (!closeInspectorRef) return;
     closeInspectorRef.current = () => {
@@ -166,7 +168,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
     setIsCreatingNew(true);
   };
 
-  const handleCloseInspector = () => {
+  const handleClosePopup = () => {
     setIsCreatingNew(false);
     setSelectedClientId(null);
   };
@@ -181,70 +183,66 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
 
   return (
     <div className="w-full" data-testid="clients-directory-view">
-      {/* Master-Detail Split Container (Desktop: Center List + Right Side Inspector beside Left Nav Sidebar) */}
-      <div className="flex flex-col md:flex-row md:items-start gap-5">
-        {/* Center Workspace: Directory Header, Filters, View Switcher, Results */}
-        <section
-          aria-label="მომხმარებლების სია"
-          className={`flex-1 min-w-0 space-y-4 ${hasInspectorOpen ? 'hidden md:block' : 'block'}`}
-        >
-          {/* Page Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-[20px] md:text-[22px] font-bold tracking-tight text-on-surface leading-tight">
-                  მომხმარებლები
-                </h1>
-                <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold tabular-nums">
-                  {visibleClients.length}
-                  {visibleClients.length !== enrichedAll.length ? ` / ${enrichedAll.length}` : ''}
-                </span>
-              </div>
-              <p className="text-xs sm:text-[13px] text-on-surface-variant mt-0.5">
-                კლიენტების ბაზა, ფილტრები და დაცული პროფილის მართვა
-              </p>
+      {/* Unified Compact Catalog (stays mounted behind popup so scroll position is preserved on Web & Mobile) */}
+      <section aria-label="მომხმარებლების სია" className="w-full space-y-4">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-[20px] md:text-[22px] font-bold tracking-tight text-on-surface leading-tight">
+                მომხმარებლები
+              </h1>
+              <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold tabular-nums">
+                {visibleClients.length}
+                {visibleClients.length !== enrichedAll.length ? ` / ${enrichedAll.length}` : ''}
+              </span>
             </div>
-
-            <button
-              type="button"
-              onClick={handleStartNewClient}
-              data-testid="add-client-directory-btn"
-              className="h-10 px-3.5 rounded-xl bg-primary-deep hover:opacity-95 text-on-primary-deep text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-[0_2px_8px_rgba(158,82,66,0.22)] active:scale-[0.99] transition-all cursor-pointer shrink-0"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>ახალი მომხმარებელი</span>
-            </button>
+            <p className="text-xs sm:text-[13px] text-on-surface-variant mt-0.5">
+              მომხმარებლების ბაზა, ფილტრები და დაცული პროფილის მართვა
+            </p>
           </div>
 
-          {/* Search, Filters & 3 View Modes Toolbar */}
-          <div className="bg-surface-card border border-outline rounded-2xl p-3 sm:p-3.5 space-y-3">
-            {/* Row 1: Search + District + Sort */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              {/* Search Input */}
-              <div className="relative sm:col-span-6">
-                <Search className="w-4 h-4 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="ძებნა სახელით, ნომრით ან მისამართით..."
-                  aria-label="მომხმარებლის ძებნა"
-                  data-testid="clients-search-input"
-                  className="w-full h-10 pl-9 pr-8 rounded-xl bg-surface border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none focus:border-primary-deep transition-colors"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    aria-label="ძებნის გასუფთავება"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg hover:bg-surface-variant flex items-center justify-center text-on-surface-variant cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+          <button
+            type="button"
+            onClick={handleStartNewClient}
+            data-testid="add-client-directory-btn"
+            className="h-10 px-3.5 rounded-xl bg-primary-deep hover:opacity-95 text-on-primary-deep text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-[0_2px_8px_rgba(158,82,66,0.22)] active:scale-[0.99] transition-all cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>ახალი მომხმარებელი</span>
+          </button>
+        </div>
 
-              {/* District / City Dropdown */}
+        {/* Search, Filters & 3 View Modes Toolbar */}
+        <div className="bg-surface-card border border-outline rounded-2xl p-3 sm:p-3.5 space-y-3">
+          {/* Row 1: Search + District + Sort */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            {/* Search Input */}
+            <div className="relative sm:col-span-6">
+              <Search className="w-4 h-4 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="ძებნა სახელით, ნომრით ან მისამართით..."
+                aria-label="მომხმარებლის ძებნა"
+                data-testid="clients-search-input"
+                className="w-full h-10 pl-9 pr-8 rounded-xl bg-surface border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none focus:border-primary-deep transition-colors"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="ძებნის გასუფთავება"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg hover:bg-surface-variant flex items-center justify-center text-on-surface-variant cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* District / City Dropdown */}
+            <div className="grid grid-cols-2 sm:contents gap-2">
               <div className="sm:col-span-3">
                 <select
                   value={districtFilter}
@@ -279,328 +277,303 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                 </select>
               </div>
             </div>
-
-            {/* Row 2: Status Filter Tabs + 3 View Modes Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-              {/* Status Filter */}
-              <div
-                role="tablist"
-                aria-label="სტატუსის ფილტრი"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                {STATUS_FILTER_OPTIONS.map((opt) => {
-                  const active = statusFilter === opt.id;
-                  const count = statusCounts[opt.id];
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setStatusFilter(opt.id)}
-                      className={`h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
-                          : 'bg-surface-variant/65 text-on-surface-variant hover:text-on-surface hover:bg-surface-variant'
-                      }`}
-                    >
-                      <span>{opt.label}</span>
-                      <span className="text-[11px] opacity-80 tabular-nums">{count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* 3 View Modes Switcher */}
-              <div
-                role="group"
-                aria-label="ჩვენების რეჟიმი"
-                className="inline-flex items-center p-0.5 rounded-xl bg-surface-variant/80 border border-outline/70"
-              >
-                {VIEW_MODE_OPTIONS.map((mode) => {
-                  const Icon = mode.icon;
-                  const active = viewMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      aria-pressed={active}
-                      data-testid={`view-mode-${mode.id}`}
-                      onClick={() => setViewMode(mode.id)}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-surface-card text-on-surface shadow-xs'
-                          : 'text-on-surface-variant hover:text-on-surface'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{mode.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
 
-          {/* Empty State */}
-          {visibleClients.length === 0 ? (
-            <div className="bg-surface-card border border-outline rounded-2xl px-6 py-12 text-center space-y-3">
-              <div className="w-11 h-11 rounded-2xl bg-surface-variant mx-auto flex items-center justify-center text-on-surface-variant">
-                <Users className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm font-bold text-on-surface">
-                  {hasActiveFilters
-                    ? 'ამ ფილტრით მომხმარებელი ვერ მოიძებნა'
-                    : 'მომხმარებლების სია ჯერ ცარიელია'}
-                </p>
-                <p className="text-xs text-on-surface-variant">
-                  {hasActiveFilters
-                    ? 'სცადეთ სხვა საძიებო სიტყვა ან გაასუფთავეთ ფილტრები.'
-                    : 'დაამატეთ პირველი მომხმარებელი ზედა ღილაკით.'}
-                </p>
-              </div>
-              {hasActiveFilters ? (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="h-9 px-4 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-                >
-                  ფილტრების გასუფთავება
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleStartNewClient}
-                  className="h-9 px-4 rounded-xl bg-primary-deep text-on-primary-deep text-xs font-semibold hover:opacity-95 transition-opacity cursor-pointer"
-                >
-                  + ახალი მომხმარებელი
-                </button>
-              )}
-            </div>
-          ) : viewMode === 'cards' ? (
-            /* 1. CARDS VIEW (Default) */
+          {/* Row 2: Status Filter Tabs + 3 View Modes Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            {/* Status Filter */}
             <div
-              data-testid="clients-cards-view"
-              className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${
-                hasInspectorOpen ? 'xl:grid-cols-2' : 'xl:grid-cols-3'
-              }`}
+              role="tablist"
+              aria-label="სტატუსის ფილტრი"
+              className="flex flex-wrap items-center gap-1.5"
             >
-              {visibleClients.map((entry) => {
-                const { client } = entry;
-                const isSelected = !isCreatingNew && selectedClientId === client.id;
+              {STATUS_FILTER_OPTIONS.map((opt) => {
+                const active = statusFilter === opt.id;
+                const count = statusCounts[opt.id];
                 return (
                   <button
-                    key={client.id}
+                    key={opt.id}
                     type="button"
-                    onClick={() => handleSelectClient(client.id)}
-                    data-testid={`client-card-${client.id}`}
-                    className={`w-full text-left rounded-2xl border p-4 transition-all cursor-pointer space-y-3 ${
-                      isSelected
-                        ? 'bg-[#F9EDE9]/55 dark:bg-[#2B1F1B]/70 border-primary-deep'
-                        : 'bg-surface-card border-outline hover:border-primary/45'
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setStatusFilter(opt.id)}
+                    className={`h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
+                        : 'bg-surface-variant/65 text-on-surface-variant hover:text-on-surface hover:bg-surface-variant'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ClientAvatar client={client} name={client.name} size="sm" />
-                        <div className="min-w-0">
-                          <h3 className="text-sm font-bold text-on-surface truncate leading-snug">
-                            {client.name}
-                          </h3>
-                          <p className="text-xs text-on-surface-variant tabular-nums truncate mt-0.5 inline-flex items-center gap-1">
-                            <Phone className="w-3 h-3 shrink-0 opacity-75" />
-                            <span>{client.phone || 'ნომერი არ არის'}</span>
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${getStatusBadgeClass(
-                          entry.directoryStatus
-                        )}`}
-                      >
-                        {entry.statusLabelKa}
-                      </span>
-                    </div>
-
-                    <div className="flex items-start gap-1.5 text-xs text-on-surface-variant">
-                      <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary-deep/80" />
-                      <span className="line-clamp-1">
-                        {formatClientShortLocation(client)}
-                      </span>
-                    </div>
-
-                    <div className="pt-2.5 border-t border-outline/75 flex items-center justify-between gap-2 text-[11.5px] text-on-surface-variant">
-                      <span className="tabular-nums">
-                        {entry.effectiveLastVisitDate
-                          ? `ბოლო: ${formatBookingDateShortKa(
-                              entry.effectiveLastVisitDate,
-                              todayIso
-                            )}`
-                          : 'ვიზიტი ჯერ არ ჰქონია'}
-                      </span>
-                      <span className="font-semibold text-on-surface tabular-nums shrink-0">
-                        {entry.visitCount} ვიზიტი
-                      </span>
-                    </div>
+                    <span>{opt.label}</span>
+                    <span className="text-[11px] opacity-80 tabular-nums">{count}</span>
                   </button>
                 );
               })}
             </div>
-          ) : viewMode === 'list' ? (
-            /* 2. COMPACT LIST VIEW */
+
+            {/* 3 View Modes Switcher */}
             <div
-              data-testid="clients-list-view"
-              className="bg-surface-card border border-outline rounded-2xl divide-y divide-outline/80 overflow-hidden"
+              role="group"
+              aria-label="ჩვენების რეჟიმი"
+              className="inline-flex items-center p-0.5 rounded-xl bg-surface-variant/80 border border-outline/70"
             >
-              {visibleClients.map((entry) => {
-                const { client } = entry;
-                const isSelected = !isCreatingNew && selectedClientId === client.id;
+              {VIEW_MODE_OPTIONS.map((mode) => {
+                const Icon = mode.icon;
+                const active = viewMode === mode.id;
                 return (
                   <button
-                    key={client.id}
+                    key={mode.id}
                     type="button"
-                    onClick={() => handleSelectClient(client.id)}
-                    data-testid={`client-list-row-${client.id}`}
-                    className={`w-full text-left px-3.5 py-2.5 flex items-center gap-3 transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#F9EDE9]/65 dark:bg-[#2B1F1B]/75'
-                        : 'hover:bg-surface-variant/45'
+                    aria-pressed={active}
+                    data-testid={`view-mode-${mode.id}`}
+                    onClick={() => setViewMode(mode.id)}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-surface-card text-on-surface shadow-xs'
+                        : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
-                    <ClientAvatar client={client} name={client.name} size="sm" />
-                    <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 items-center gap-1 sm:gap-3">
-                      <span className="sm:col-span-3 text-sm font-semibold text-on-surface truncate">
-                        {client.name}
-                      </span>
-                      <span className="sm:col-span-3 text-xs text-on-surface-variant tabular-nums truncate">
-                        {client.phone || '—'}
-                      </span>
-                      <span className="hidden sm:block sm:col-span-4 text-xs text-on-surface-variant truncate">
-                        {formatClientShortLocation(client)}
-                      </span>
-                      <span className="hidden sm:block sm:col-span-2 text-xs text-on-surface-variant tabular-nums text-right">
-                        {entry.visitCount} ვიზიტი
-                      </span>
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{mode.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Empty State */}
+        {visibleClients.length === 0 ? (
+          <div className="bg-surface-card border border-outline rounded-2xl px-6 py-12 text-center space-y-3">
+            <div className="w-11 h-11 rounded-2xl bg-surface-variant mx-auto flex items-center justify-center text-on-surface-variant">
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-on-surface">
+                {hasActiveFilters
+                  ? 'ამ ფილტრით მომხმარებელი ვერ მოიძებნა'
+                  : 'მომხმარებლების სია ჯერ ცარიელია'}
+              </p>
+              <p className="text-xs text-on-surface-variant">
+                {hasActiveFilters
+                  ? 'სცადეთ სხვა საძიებო სიტყვა ან გაასუფთავეთ ფილტრები.'
+                  : 'დაამატეთ პირველი მომხმარებელი ზედა ღილაკით.'}
+              </p>
+            </div>
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="h-9 px-4 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+              >
+                ფილტრების გასუფთავება
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStartNewClient}
+                className="h-9 px-4 rounded-xl bg-primary-deep text-on-primary-deep text-xs font-semibold hover:opacity-95 transition-opacity cursor-pointer"
+              >
+                + ახალი მომხმარებელი
+              </button>
+            )}
+          </div>
+        ) : viewMode === 'cards' ? (
+          /* 1. COMPACT CARDS VIEW (Unified across Web & Mobile) */
+          <div
+            data-testid="clients-cards-view"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3"
+          >
+            {visibleClients.map((entry) => {
+              const { client } = entry;
+              const isSelected = !isCreatingNew && selectedClientId === client.id;
+              return (
+                <button
+                  key={client.id}
+                  type="button"
+                  onClick={() => handleSelectClient(client.id)}
+                  data-testid={`client-card-${client.id}`}
+                  className={`w-full text-left rounded-2xl border p-3.5 transition-all cursor-pointer space-y-2.5 ${
+                    isSelected
+                      ? 'bg-[#F9EDE9]/55 dark:bg-[#2B1F1B]/70 border-primary-deep'
+                      : 'bg-surface-card border-outline hover:border-primary/45'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ClientAvatar client={client} name={client.name} size="sm" />
+                      <div className="min-w-0">
+                        <h3 className="text-[13.5px] font-bold text-on-surface truncate leading-snug">
+                          {client.name}
+                        </h3>
+                        <p className="text-[11.5px] text-on-surface-variant tabular-nums truncate mt-0.5 inline-flex items-center gap-1">
+                          <Phone className="w-3 h-3 shrink-0 opacity-75" />
+                          <span>{client.phone || 'ნომერი არ არის'}</span>
+                        </p>
+                      </div>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${getStatusBadgeClass(
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold shrink-0 ${getStatusBadgeClass(
                         entry.directoryStatus
                       )}`}
                     >
                       {entry.statusLabelKa}
                     </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            /* 3. STRUCTURED TABLE VIEW */
-            <div
-              data-testid="clients-table-view"
-              className="bg-surface-card border border-outline rounded-2xl overflow-hidden"
-            >
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-outline bg-surface-variant/45 text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant">
-                      <th className="py-2.5 px-3">სახელი</th>
-                      <th className="py-2.5 px-2.5">ტელეფონი</th>
-                      <th className="py-2.5 px-2.5">უბანი / მისამართი</th>
-                      <th className="py-2.5 px-2 text-right">ვიზიტები</th>
-                      <th className="py-2.5 px-2.5">ბოლო ვიზიტი</th>
-                      <th className="py-2.5 px-3 text-right">სტატუსი</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline/75 text-xs">
-                    {visibleClients.map((entry) => {
-                      const { client } = entry;
-                      const isSelected = !isCreatingNew && selectedClientId === client.id;
-                      return (
-                        <tr
-                          key={client.id}
-                          onClick={() => handleSelectClient(client.id)}
-                          data-testid={`client-table-row-${client.id}`}
-                          className={`transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#F9EDE9]/65 dark:bg-[#2B1F1B]/75'
-                              : 'hover:bg-surface-variant/40'
-                          }`}
-                        >
-                          <td className="py-2.5 px-3 font-semibold text-on-surface whitespace-nowrap">
-                            <div className="flex items-center gap-2">
-                              <ClientAvatar client={client} name={client.name} size="sm" />
-                              <span
-                                className={`truncate ${
-                                  hasInspectorOpen ? 'max-w-[125px]' : 'max-w-[180px]'
-                                }`}
-                              >
-                                {client.name}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-2.5 text-on-surface-variant tabular-nums whitespace-nowrap">
-                            {client.phone || '—'}
-                          </td>
-                          <td
-                            className={`py-2.5 px-2.5 text-on-surface-variant truncate ${
-                              hasInspectorOpen ? 'max-w-[140px]' : 'max-w-[230px]'
-                            }`}
-                          >
-                            {formatClientShortLocation(client)}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-semibold text-on-surface tabular-nums whitespace-nowrap">
-                            {entry.visitCount}
-                          </td>
-                          <td className="py-2.5 px-2.5 text-on-surface-variant tabular-nums whitespace-nowrap">
-                            {entry.effectiveLastVisitDate
-                              ? formatBookingDateShortKa(
-                                  entry.effectiveLastVisitDate,
-                                  todayIso
-                                )
-                              : '—'}
-                          </td>
-                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold ${getStatusBadgeClass(
-                                entry.directoryStatus
-                              )}`}
-                            >
-                              {entry.statusLabelKa}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </section>
+                  </div>
 
-        {/* Side Client Inspector Panel (Desktop: 3rd column sticky beside list; Mobile: clean detail screen with Back) */}
-        {hasInspectorOpen && (
-          <div className="w-full md:w-[340px] lg:w-[385px] shrink-0 md:sticky md:top-5">
-            <ClientDetailInspector
-              entry={isCreatingNew ? null : selectedEntry}
-              isCreating={isCreatingNew}
-              ownerId={ownerId}
-              settings={settings}
-              todayIso={todayIso}
-              onClose={handleCloseInspector}
-              onSaveClient={onSaveClient}
-              onDeleteClient={onDeleteClient}
-              onBookClient={onBookClient}
-              onOpenWhatsapp={onOpenWhatsapp}
-              onClientCreated={(newId) => {
-                setIsCreatingNew(false);
-                setSelectedClientId(newId);
-              }}
-            />
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-on-surface-variant pt-2 border-t border-outline/70">
+                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                      <MapPin className="w-3 h-3 shrink-0 text-primary-deep/80" />
+                      <span className="truncate">{formatClientShortLocation(client)}</span>
+                    </span>
+                    <span className="tabular-nums shrink-0 font-medium">
+                      {entry.effectiveLastVisitDate
+                        ? formatBookingDateShortKa(entry.effectiveLastVisitDate, todayIso)
+                        : `${entry.visitCount} ვიზიტი`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : viewMode === 'list' ? (
+          /* 2. COMPACT LIST VIEW */
+          <div
+            data-testid="clients-list-view"
+            className="bg-surface-card border border-outline rounded-2xl divide-y divide-outline/80 overflow-hidden"
+          >
+            {visibleClients.map((entry) => {
+              const { client } = entry;
+              const isSelected = !isCreatingNew && selectedClientId === client.id;
+              return (
+                <button
+                  key={client.id}
+                  type="button"
+                  onClick={() => handleSelectClient(client.id)}
+                  data-testid={`client-list-row-${client.id}`}
+                  className={`w-full text-left px-3.5 py-2.5 flex items-center gap-3 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#F9EDE9]/65 dark:bg-[#2B1F1B]/75'
+                      : 'hover:bg-surface-variant/45'
+                  }`}
+                >
+                  <ClientAvatar client={client} name={client.name} size="sm" />
+                  <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 items-center gap-1 sm:gap-3">
+                    <span className="sm:col-span-3 text-sm font-semibold text-on-surface truncate">
+                      {client.name}
+                    </span>
+                    <span className="sm:col-span-3 text-xs text-on-surface-variant tabular-nums truncate">
+                      {client.phone || '—'}
+                    </span>
+                    <span className="hidden sm:block sm:col-span-4 text-xs text-on-surface-variant truncate">
+                      {formatClientShortLocation(client)}
+                    </span>
+                    <span className="hidden sm:block sm:col-span-2 text-xs text-on-surface-variant tabular-nums text-right">
+                      {entry.visitCount} ვიზიტი
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${getStatusBadgeClass(
+                      entry.directoryStatus
+                    )}`}
+                  >
+                    {entry.statusLabelKa}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          /* 3. STRUCTURED TABLE VIEW */
+          <div
+            data-testid="clients-table-view"
+            className="bg-surface-card border border-outline rounded-2xl overflow-hidden"
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-outline bg-surface-variant/45 text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant">
+                    <th className="py-2.5 px-3">სახელი</th>
+                    <th className="py-2.5 px-2.5">ტელეფონი</th>
+                    <th className="py-2.5 px-2.5">უბანი / მისამართი</th>
+                    <th className="py-2.5 px-2 text-right">ვიზიტები</th>
+                    <th className="py-2.5 px-2.5">ბოლო ვიზიტი</th>
+                    <th className="py-2.5 px-3 text-right">სტატუსი</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline/75 text-xs">
+                  {visibleClients.map((entry) => {
+                    const { client } = entry;
+                    const isSelected = !isCreatingNew && selectedClientId === client.id;
+                    return (
+                      <tr
+                        key={client.id}
+                        onClick={() => handleSelectClient(client.id)}
+                        data-testid={`client-table-row-${client.id}`}
+                        className={`transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#F9EDE9]/65 dark:bg-[#2B1F1B]/75'
+                            : 'hover:bg-surface-variant/40'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-semibold text-on-surface whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <ClientAvatar client={client} name={client.name} size="sm" />
+                            <span className="truncate max-w-[180px]">{client.name}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2.5 text-on-surface-variant tabular-nums whitespace-nowrap">
+                          {client.phone || '—'}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-on-surface-variant truncate max-w-[230px]">
+                          {formatClientShortLocation(client)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-semibold text-on-surface tabular-nums whitespace-nowrap">
+                          {entry.visitCount}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-on-surface-variant tabular-nums whitespace-nowrap">
+                          {entry.effectiveLastVisitDate
+                            ? formatBookingDateShortKa(entry.effectiveLastVisitDate, todayIso)
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold ${getStatusBadgeClass(
+                              entry.directoryStatus
+                            )}`}
+                          >
+                            {entry.statusLabelKa}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
-      </div>
+      </section>
+
+      {/* Rich Safe Popup Profile Modal (Web: Centered Modal | Mobile: Slide-Up Bottom Sheet) */}
+      {hasPopupOpen && (
+        <ClientDetailInspector
+          entry={isCreatingNew ? null : selectedEntry}
+          isCreating={isCreatingNew}
+          ownerId={ownerId}
+          settings={settings}
+          todayIso={todayIso}
+          onClose={handleClosePopup}
+          onSaveClient={onSaveClient}
+          onDeleteClient={onDeleteClient}
+          onBookClient={onBookClient}
+          onOpenWhatsapp={onOpenWhatsapp}
+          onAutoFetchClientAvatar={onAutoFetchClientAvatar}
+          onClientCreated={(newId) => {
+            setIsCreatingNew(false);
+            setSelectedClientId(newId);
+          }}
+        />
+      )}
     </div>
   );
 };

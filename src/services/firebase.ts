@@ -51,6 +51,10 @@ import {
   EkoNailsBackupPayload,
   validateBackupPayload,
 } from '../utils/backupUtils';
+import {
+  decodeAppointmentFromFirestore,
+  encodeAppointmentForFirestore,
+} from '../utils/flexibleBooking';
 
 const envFirebaseVars = {
   VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
@@ -526,12 +530,14 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     ? client.regularServiceIds.filter((s) => typeof s === 'string' && s.length > 0).slice(0, 15)
     : [];
   const avatar64 = sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH);
-  const avatar128 = sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
+  const avatar128 =
+    sanitizeAvatarDataUrl(client.avatarDataUrl, MAX_AVATAR_128_LENGTH) ||
+    sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
 
   const payload = {
     id: client.id,
     ownerId: uid,
-    name: clampStr(client.name.trim() || 'კლიენტი', 120),
+    name: clampStr(client.name.trim() || 'მომხმარებელი', 120),
     phone: clampStr(client.phone, 40),
     city: clampStr(client.city.trim() || 'თბილისი', 80),
     district: clampStr(client.district, 80),
@@ -584,14 +590,13 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
       shouldCreate = false;
     }
   }
-  const serviceIds = (apt.serviceIds.length ? apt.serviceIds : ['srv-custom']).slice(0, 15);
-  const serviceNames = (apt.serviceNames.length ? apt.serviceNames : ['სერვისი']).slice(0, 15);
+  const encoded = encodeAppointmentForFirestore(apt);
 
   const payload = {
     id: apt.id,
     ownerId: uid,
     clientId: clampStr(apt.clientId, 128),
-    clientName: clampStr(apt.clientName.trim() || 'კლიენტი', 120),
+    clientName: clampStr(apt.clientName.trim() || 'მომხმარებელი', 120),
     clientPhone: clampStr(apt.clientPhone, 40),
     city: clampStr(apt.city.trim() || 'თბილისი', 80),
     district: clampStr(apt.district, 80),
@@ -601,22 +606,22 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
     lat: clampCoord(apt.lat, 40, 44, 41.7151),
     lng: clampCoord(apt.lng, 39, 47, 44.8271),
     date: apt.date,
-    startMinutes: Math.max(0, Math.min(1439, Math.round(apt.startMinutes))),
-    serviceIds,
-    serviceNames,
-    baseDurationMinutes: Math.max(5, Math.min(720, Math.round(apt.baseDurationMinutes))),
-    bufferMinutes: Math.max(0, Math.min(180, Math.round(apt.bufferMinutes))),
+    startMinutes: encoded.startMinutes,
+    serviceIds: encoded.serviceIds,
+    serviceNames: encoded.serviceNames,
+    baseDurationMinutes: encoded.baseDurationMinutes,
+    bufferMinutes: Math.max(0, Math.min(180, Math.round(Number(apt.bufferMinutes) || 0))),
     useBuffer: Boolean(apt.useBuffer),
-    totalDurationMinutes: Math.max(5, Math.min(900, Math.round(apt.totalDurationMinutes))),
+    totalDurationMinutes: encoded.totalDurationMinutes,
     paidParking: Boolean(apt.paidParking),
     parkingCost: Math.max(0, Math.min(500, Number(apt.parkingCost) || 0)),
-    price: Math.max(0, Math.min(10000, Number(apt.price) || 0)),
+    price: encoded.price,
     travelKm: Math.max(0, Math.min(1000, Number(apt.travelKm) || 0)),
     travelMinutes: Math.max(0, Math.min(1000, Number(apt.travelMinutes) || 0)),
     travelCost: Math.max(0, Math.min(1000, Number(apt.travelCost) || 0)),
     travelSource: apt.travelSource,
     transportMode: apt.transportMode,
-    calendarEventId: clampStr(apt.calendarEventId, 200),
+    calendarEventId: encoded.calendarEventId,
     notes: clampStr(apt.notes, 500),
     status: apt.status,
     updatedAt: serverTimestamp(),
@@ -690,7 +695,9 @@ export function subscribeUserCollections(
   const unsubApts = onSnapshot(
     query(collection(db, aptsPath), where('ownerId', '==', uid), limit(500)),
     (snap) => {
-      handlers.onAppointments(snap.docs.map((d) => d.data() as Appointment));
+      handlers.onAppointments(
+        snap.docs.map((d) => decodeAppointmentFromFirestore(d.data() as Appointment))
+      );
     },
     (err) => {
       try {

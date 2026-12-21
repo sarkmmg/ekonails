@@ -15,6 +15,11 @@ import {
   OTA_VERSION_STORAGE_KEY,
   resolveEffectiveAppVersion,
 } from '../utils/platform';
+import {
+  buildCapgoDownloadOptions,
+  cleanOtaSemver,
+  extractDistZipFromRelease,
+} from '../utils/otaHelpers';
 
 const ENV_APP_VERSION = normalizeVersion(
   (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0'
@@ -56,7 +61,7 @@ interface GitHubReleaseApiItem {
   html_url?: string;
   draft?: boolean;
   prerelease?: boolean;
-  assets?: Array<{ name?: string; browser_download_url?: string }>;
+  assets?: Array<{ name?: string; browser_download_url?: string; digest?: string | null }>;
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -66,9 +71,9 @@ export function compareSemver(a: string, b: string): number {
 function mapGitHubReleaseToEntry(release: GitHubReleaseApiItem): ReleaseEntry {
   const currentVersion = getCurrentAppVersion();
   const rawTag = release.tag_name || `v${currentVersion}`;
-  const version = normalizeVersion(rawTag);
+  const version = cleanOtaSemver(rawTag);
   const apkAsset = release.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
-  const otaAsset = release.assets?.find((a) => a.name?.toLowerCase() === 'dist.zip');
+  const distZip = extractDistZipFromRelease(release);
   const body = release.body || '';
 
   return {
@@ -83,7 +88,8 @@ function mapGitHubReleaseToEntry(release: GitHubReleaseApiItem): ReleaseEntry {
       apkAsset?.browser_download_url ||
       release.html_url ||
       `https://github.com/${GITHUB_REPO}/releases/latest`,
-    otaBundleUrl: otaAsset?.browser_download_url || null,
+    otaBundleUrl: distZip.url,
+    otaChecksum: distZip.checksum,
     source: 'github',
   };
 }
@@ -285,6 +291,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       apkDownloadUrl:
         mapped.apkDownloadUrl || `https://github.com/${GITHUB_REPO}/releases/latest`,
       otaBundleUrl: mapped.otaBundleUrl ?? null,
+      otaChecksum: mapped.otaChecksum ?? null,
       checkedAt,
     };
   } catch {
@@ -310,7 +317,8 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
 export async function applyOtaBundleWithProgress(
   url: string,
   version: string,
-  onProgress: (state: OtaProgressState) => void
+  onProgress: (state: OtaProgressState) => void,
+  checksum?: string | null
 ): Promise<boolean> {
   if (!isNativePlatformSafe()) return false;
 
@@ -324,15 +332,39 @@ export async function applyOtaBundleWithProgress(
       }
     });
 
-    const normalized = normalizeVersion(version);
-    const bundle = await CapacitorUpdater.download({
-      url,
-      version: normalized,
+    let resolvedUrl = url;
+    let resolvedVersion = cleanOtaSemver(version);
+    let resolvedChecksum = checksum ?? null;
+
+    // If URL or SHA-256 checksum wasn't already extracted, fetch fresh GitHub release JSON
+    if (!resolvedUrl || !resolvedChecksum) {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (res.ok) {
+          const release = (await res.json()) as GitHubReleaseApiItem;
+          const fresh = extractDistZipFromRelease(release);
+          if (!resolvedUrl && fresh.url) resolvedUrl = fresh.url;
+          if (!resolvedVersion && fresh.version) resolvedVersion = fresh.version;
+          if (!resolvedChecksum && fresh.checksum) resolvedChecksum = fresh.checksum;
+        }
+      } catch {
+        // Proceed with existing URL/version if metadata refresh fails
+      }
+    }
+
+    const downloadOptions = buildCapgoDownloadOptions({
+      url: resolvedUrl,
+      version: resolvedVersion,
+      checksum: resolvedChecksum,
     });
+
+    const bundle = await CapacitorUpdater.download(downloadOptions);
 
     onProgress({ stage: 'installing', percent: 100 });
     try {
-      localStorage.setItem(OTA_VERSION_STORAGE_KEY, normalized);
+      localStorage.setItem(OTA_VERSION_STORAGE_KEY, downloadOptions.version);
     } catch {
       // Ignore storage quota errors
     }

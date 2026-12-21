@@ -14,8 +14,11 @@ import {
   UserSettings,
 } from '../types';
 
+import { isTimeUnknown } from './flexibleBooking';
+
 export function minutesToTime(totalMinutes: number): string {
-  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const safe = Number.isFinite(totalMinutes) ? totalMinutes : 0;
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(safe)));
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -34,7 +37,7 @@ export function roundUpTo5(minutes: number): number {
 }
 
 export function formatDurationKa(minutes: number): string {
-  const safe = Math.max(0, Math.round(minutes));
+  const safe = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0;
   const h = Math.floor(safe / 60);
   const m = safe % 60;
   if (h > 0 && m > 0) return `${h} სთ ${m} წთ`;
@@ -278,7 +281,13 @@ export function analyzeBidirectionalFit(input: AnalyzeFitInput): GapAnalysisResu
   const proposedEndMinutes = proposedStartMinutes + totalDurationMinutes;
 
   const peers = dayAppointments
-    .filter((a) => a.date === date && a.status !== 'cancelled' && a.id !== editingAppointmentId)
+    .filter(
+      (a) =>
+        a.date === date &&
+        a.status !== 'cancelled' &&
+        a.id !== editingAppointmentId &&
+        !isTimeUnknown(a)
+    )
     .sort((a, b) => a.startMinutes - b.startMinutes);
 
   // Previous Client (A): latest peer whose startMinutes <= proposedStartMinutes
@@ -380,7 +389,7 @@ export function analyzeBidirectionalFit(input: AnalyzeFitInput): GapAnalysisResu
       prevSlackMinutes !== null ? prevSlackMinutes : 999,
       nextSlackMinutes !== null ? nextSlackMinutes : 999
     );
-    recommendation = `ჩაეტევა, თუმცა მარაგი მჭიდროა (მხოლოდ ${minMargin} წთ თავისუფალი ბუფერი) — საცობის შემთხვევაში გააფრთხილე კლიენტი.`;
+    recommendation = `ჩაეტევა, თუმცა მარაგი მჭიდროა (მხოლოდ ${minMargin} წთ თავისუფალი ბუფერი) — საცობის შემთხვევაში გააფრთხილე მომხმარებელი.`;
   } else if (prevSlackMinutes !== null || nextSlackMinutes !== null) {
     const minMargin = Math.min(
       prevSlackMinutes !== null ? prevSlackMinutes : 999,
@@ -430,6 +439,7 @@ export function computeCascadeShifts(
         a.date === nextAppointment.date &&
         a.status !== 'cancelled' &&
         a.id !== editingAppointmentId &&
+        !isTimeUnknown(a) &&
         a.startMinutes >= nextAppointment.startMinutes
     )
     .sort((a, b) => a.startMinutes - b.startMinutes);

@@ -4,6 +4,7 @@ import {
   SmartTimeSuggestion,
   UserSettings,
 } from '../types';
+import { isDayOffDate, isTimeUnknown } from './flexibleBooking';
 import {
   addDaysToIso,
   analyzeBidirectionalFit,
@@ -235,6 +236,7 @@ export function findDistrictSmartSuggestions(
   const dateRank = new Map<string, number>();
   for (let d = 0; d <= horizonDays; d++) {
     const iso = addDaysToIso(baseDateIso, d);
+    if (isDayOffDate(iso, settings.daysOff)) continue;
     validDates.add(iso);
     dateRank.set(iso, d);
   }
@@ -243,6 +245,7 @@ export function findDistrictSmartSuggestions(
     (a) =>
       a.status === 'scheduled' &&
       a.id !== editingAppointmentId &&
+      !isTimeUnknown(a) &&
       validDates.has(a.date)
   );
 

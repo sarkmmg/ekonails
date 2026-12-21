@@ -1,0 +1,143 @@
+import { Client } from '../types';
+import {
+  getClientAvatarSrc,
+  MAX_AVATAR_DATA_URL_LENGTH,
+  sanitizeAvatarDataUrl,
+} from '../utils/avatarUtils';
+
+export const WHATSAPP_AVATAR_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+const FETCH_TIMEOUT_MS = 8000;
+
+export type WhatsAppAvatarFetchResult =
+  | { status: 'found'; dataUrl: string; updatedAt: number }
+  | { status: 'not_found'; updatedAt: number }
+  | { status: 'unavailable' };
+
+/**
+ * Validates and normalizes the WhatsApp Avatar API base URL (strips trailing slashes).
+ */
+export function normalizeWaAvatarApiUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (!/^https?:\/\/.+/i.test(trimmed)) return '';
+  return trimmed;
+}
+
+/**
+ * Determines whether a client is eligible for an automatic silent WhatsApp avatar lookup:
+ * - API URL is configured
+ * - Client has a valid phone number (at least 6 digits)
+ * - Client has no avatar photo yet (`avatarDataUrl` / legacy avatar is empty)
+ * - `avatarUpdatedAt` is missing or older than 14 days
+ */
+export function shouldAutoFetchWhatsAppAvatar(
+  client: Pick<Client, 'phone' | 'avatarDataUrl' | 'avatar64' | 'avatar128' | 'avatarUpdatedAt'>,
+  apiUrl?: string | null,
+  nowMs = Date.now()
+): boolean {
+  if (!normalizeWaAvatarApiUrl(apiUrl)) return false;
+
+  const digits = String(client.phone ?? '').replace(/\D/g, '');
+  if (digits.length < 6) return false;
+
+  if (getClientAvatarSrc(client)) return false;
+
+  if (
+    typeof client.avatarUpdatedAt === 'number' &&
+    Number.isFinite(client.avatarUpdatedAt) &&
+    client.avatarUpdatedAt > 0
+  ) {
+    return nowMs - client.avatarUpdatedAt >= WHATSAPP_AVATAR_CACHE_TTL_MS;
+  }
+
+  return true;
+}
+
+/**
+ * Builds the exact WhatsApp Avatar API GET endpoint URL.
+ */
+export function buildWhatsAppAvatarRequestUrl(
+  apiUrl: string,
+  phone: string,
+  forceRefresh = false
+): string {
+  const base = normalizeWaAvatarApiUrl(apiUrl);
+  const encodedPhone = encodeURIComponent(phone.trim());
+  return `${base}/avatar?phone=${encodedPhone}${forceRefresh ? '&refresh=1' : ''}`;
+}
+
+/**
+ * Fetches a client's WhatsApp avatar from the configured API server.
+ * Always fails silently (never throws) on network errors, 503, timeouts, or 404.
+ * On HTTP 404 (privacy hidden), returns `status: 'not_found'` with `updatedAt` so
+ * the caller can cache the negative lookup for 14 days and avoid spamming the API.
+ */
+export async function fetchWhatsAppAvatar(params: {
+  apiUrl?: string | null;
+  apiKey?: string | null;
+  phone: string;
+  forceRefresh?: boolean;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+}): Promise<WhatsAppAvatarFetchResult> {
+  const base = normalizeWaAvatarApiUrl(params.apiUrl);
+  const phone = String(params.phone ?? '').trim();
+  const digits = phone.replace(/\D/g, '');
+  if (!base || digits.length < 6) {
+    return { status: 'unavailable' };
+  }
+
+  const requestUrl = buildWhatsAppAvatarRequestUrl(base, phone, Boolean(params.forceRefresh));
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  const cleanKey = String(params.apiKey ?? '').trim();
+  if (cleanKey) {
+    headers['x-api-key'] = cleanKey;
+  }
+
+  const doFetch = params.fetchImpl || globalThis.fetch;
+  if (typeof doFetch !== 'function') {
+    return { status: 'unavailable' };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && typeof setTimeout === 'function'
+      ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+      : null;
+
+  try {
+    const res = await doFetch(requestUrl, {
+      method: 'GET',
+      headers,
+      signal: controller?.signal,
+    });
+
+    const timestamp = params.nowMs ?? Date.now();
+
+    if (res.status === 404) {
+      return { status: 'not_found', updatedAt: timestamp };
+    }
+
+    if (!res.ok) {
+      return { status: 'unavailable' };
+    }
+
+    const data = (await res.json()) as { success?: boolean; dataUrl?: string } | null;
+    if (data && data.success && typeof data.dataUrl === 'string') {
+      const safeDataUrl = sanitizeAvatarDataUrl(data.dataUrl, MAX_AVATAR_DATA_URL_LENGTH);
+      if (safeDataUrl) {
+        return { status: 'found', dataUrl: safeDataUrl, updatedAt: timestamp };
+      }
+    }
+
+    return { status: 'unavailable' };
+  } catch {
+    return { status: 'unavailable' };
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+  }
+}

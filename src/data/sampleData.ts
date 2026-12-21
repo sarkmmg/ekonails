@@ -1,4 +1,5 @@
 import { Appointment, Client, ServiceItem, UserSettings } from '../types';
+import { DEFAULT_DAYS_OFF } from '../utils/flexibleBooking';
 
 export function getLocalIsoDate(offsetDays = 0, baseDate = new Date()): string {
   const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + offsetDays);
@@ -6,6 +7,23 @@ export function getLocalIsoDate(offsetDays = 0, baseDate = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export const DEFAULT_WA_AVATAR_API_URL = 'https://ekonails-app.onrender.com';
+export const DEFAULT_WA_AVATAR_API_KEY = 'Basibasi';
+
+function readEnvString(
+  key: 'VITE_WA_AVATAR_API_URL' | 'VITE_WA_AVATAR_API_KEY',
+  fallback: string
+): string {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    const raw = env?.[key];
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    return trimmed || fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 export function createDefaultSettings(ownerId = 'local-user'): UserSettings {
@@ -35,6 +53,9 @@ export function createDefaultSettings(ownerId = 'local-user'): UserSettings {
     backupFrequency: '1m',
     lastBackupAt: '',
     gpsTrackingEnabled: false,
+    waAvatarApiUrl: readEnvString('VITE_WA_AVATAR_API_URL', DEFAULT_WA_AVATAR_API_URL),
+    waAvatarApiKey: readEnvString('VITE_WA_AVATAR_API_KEY', DEFAULT_WA_AVATAR_API_KEY),
+    daysOff: [...DEFAULT_DAYS_OFF],
   };
 }
 
@@ -97,517 +118,175 @@ export function createDefaultServices(ownerId = 'local-user'): ServiceItem[] {
   ];
 }
 
+interface RealClientSeed {
+  id: string;
+  name: string;
+  district: string;
+  street: string;
+  nailNotes: string;
+  lat: number;
+  lng: number;
+}
+
+const TBILISI_CENTER = { lat: 41.7151, lng: 44.8271 };
+
+const REAL_CLIENTS_SEED: readonly RealClientSeed[] = [
+  { id: 'cli-tamo-vikasi', name: 'თამო (ვიკასი)', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-vita', name: 'ვიტა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-lika', name: 'ლიკა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-sali-qavtaradze', name: 'სალი (ქავთარაძე)', district: 'საბურთალო', street: 'ქავთარაძე', nailNotes: '', lat: 41.7219, lng: 44.7368 },
+  { id: 'cli-qeti-dolidze', name: 'ქეთი (დოლიძე)', district: 'საბურთალო', street: 'დოლიძე', nailNotes: '', lat: 41.7176, lng: 44.7782 },
+  { id: 'cli-qeti-mukhiani', name: 'ქეთი (მუხიანი)', district: 'მუხიანი', street: '', nailNotes: '', lat: 41.7897, lng: 44.8429 },
+  { id: 'cli-kato-kl', name: 'კატო კლ.', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-ani-zur', name: 'ანი ზურ.', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-tako-mukhiani', name: 'თაკო (მუხიანი)', district: 'მუხიანი', street: '', nailNotes: '', lat: 41.7897, lng: 44.8429 },
+  { id: 'cli-salo-nakhalovka', name: 'სალო (ნახალოვკა)', district: 'ნახალოვკა', street: '', nailNotes: '', lat: 41.7461, lng: 44.8025 },
+  { id: 'cli-nana-infeqciuri', name: 'ნანა (ინფექციური)', district: 'საბურთალო', street: 'ინფექციური', nailNotes: '', lat: 41.7266, lng: 44.7582 },
+  { id: 'cli-nino-jan', name: 'ნინო ჯან.', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-nia', name: 'ნია', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-dika', name: 'დიკა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-marinka', name: 'მარინკა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-nini-tsiklauri', name: 'ნინი წიკლაური', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-mata', name: 'მატა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-mari-dighomi', name: 'მარი (დიღომი)', district: 'დიღომი', street: '', nailNotes: '', lat: 41.7662, lng: 44.7745 },
+  { id: 'cli-maka', name: 'მაკა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-tamo-lotkini', name: 'თამო (ლოტკინი)', district: 'ლოტკინი', street: '', nailNotes: '', lat: 41.7374, lng: 44.8195 },
+  { id: 'cli-lika-da-lile', name: 'ლიკა და ლილე', district: '', street: '', nailNotes: 'ერთობლივი ვიზიტი', ...TBILISI_CENTER },
+  { id: 'cli-gogadze', name: 'გოგაძე', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+];
+
+interface RealVisitSeed {
+  date: string;
+  clientId: string;
+  time: string; // 'HH:MM' or ''
+}
+
+const REAL_VISITS_SEED: readonly RealVisitSeed[] = [
+  // Completed (< 2026-12-21) — 17 visits
+  { date: '2026-12-01', clientId: 'cli-tamo-vikasi', time: '14:00' },
+  { date: '2026-12-01', clientId: 'cli-vita', time: '' },
+  { date: '2026-12-02', clientId: 'cli-lika', time: '' },
+  { date: '2026-12-02', clientId: 'cli-sali-qavtaradze', time: '' },
+  { date: '2026-12-10', clientId: 'cli-qeti-dolidze', time: '' },
+  { date: '2026-12-10', clientId: 'cli-sali-qavtaradze', time: '' },
+  { date: '2026-12-13', clientId: 'cli-qeti-dolidze', time: '14:00' },
+  { date: '2026-12-13', clientId: 'cli-qeti-mukhiani', time: '' },
+  { date: '2026-12-14', clientId: 'cli-kato-kl', time: '' },
+  { date: '2026-12-14', clientId: 'cli-ani-zur', time: '19:00' },
+  { date: '2026-12-15', clientId: 'cli-vita', time: '16:00' },
+  { date: '2026-12-16', clientId: 'cli-tako-mukhiani', time: '' },
+  { date: '2026-12-16', clientId: 'cli-salo-nakhalovka', time: '16:00' },
+  { date: '2026-12-16', clientId: 'cli-sali-qavtaradze', time: '' },
+  { date: '2026-12-18', clientId: 'cli-nana-infeqciuri', time: '19:00' },
+  { date: '2026-12-19', clientId: 'cli-nino-jan', time: '' },
+  { date: '2026-12-19', clientId: 'cli-nia', time: '' },
+  // Scheduled (>= 2026-12-21) — 21 visits
+  { date: '2026-12-21', clientId: 'cli-dika', time: '' },
+  { date: '2026-12-21', clientId: 'cli-marinka', time: '' },
+  { date: '2026-12-21', clientId: 'cli-vita', time: '' },
+  { date: '2026-12-22', clientId: 'cli-nini-tsiklauri', time: '' },
+  { date: '2026-12-22', clientId: 'cli-salo-nakhalovka', time: '' },
+  { date: '2026-12-24', clientId: 'cli-mata', time: '' },
+  { date: '2026-12-25', clientId: 'cli-tamo-vikasi', time: '14:00' },
+  { date: '2026-12-25', clientId: 'cli-mari-dighomi', time: '' },
+  { date: '2026-12-26', clientId: 'cli-maka', time: '' },
+  { date: '2026-12-26', clientId: 'cli-tamo-lotkini', time: '19:00' },
+  { date: '2026-12-27', clientId: 'cli-tako-mukhiani', time: '' },
+  { date: '2026-12-27', clientId: 'cli-lika-da-lile', time: '' },
+  { date: '2026-12-28', clientId: 'cli-gogadze', time: '' },
+  { date: '2026-12-29', clientId: 'cli-qeti-dolidze', time: '' },
+  { date: '2026-12-29', clientId: 'cli-ani-zur', time: '' },
+  { date: '2026-12-29', clientId: 'cli-qeti-mukhiani', time: '' },
+  { date: '2026-12-30', clientId: 'cli-kato-kl', time: '' },
+  { date: '2026-12-30', clientId: 'cli-vita', time: '16:00' },
+  { date: '2027-01-05', clientId: 'cli-mata', time: '09:00' },
+  { date: '2027-01-09', clientId: 'cli-nia', time: '' },
+  { date: '2027-01-17', clientId: 'cli-vita', time: '' },
+];
+
+const SEED_COMPLETED_CUTOFF = '2026-12-21';
+
+function parseHHMM(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return h * 60 + m;
+}
+
 export function createDefaultClients(ownerId = 'local-user'): Client[] {
-  return [
-    {
-      id: 'cli-nino',
+  return REAL_CLIENTS_SEED.map((c) => {
+    const completedDates = REAL_VISITS_SEED.filter(
+      (v) => v.clientId === c.id && v.date < SEED_COMPLETED_CUTOFF
+    )
+      .map((v) => v.date)
+      .sort();
+    const hasUpcoming = REAL_VISITS_SEED.some(
+      (v) => v.clientId === c.id && v.date >= SEED_COMPLETED_CUTOFF
+    );
+
+    return {
+      id: c.id,
       ownerId,
-      name: 'ნინო ბერიძე',
-      phone: '+995 599 42 18 70',
+      name: c.name,
+      phone: '',
       city: 'თბილისი',
-      district: 'საბურთალო',
-      street: 'პეკინის გამზირი 24',
-      apartment: 'ბინა 14, სართ. 5',
-      accessNotes: 'სადარბაზო 2, კოდი 4560#, ეზოში პარკინგი',
-      nailNotes: 'უყვარს რძისფერი ბაზა, ნაზი კუტიკულა',
-      lat: 41.7248,
-      lng: 44.7736,
-      status: 'scheduled',
-      lastVisitDate: getLocalIsoDate(-21),
-    },
-    {
-      id: 'cli-mariam',
-      ownerId,
-      name: 'მარიამ კალანდაძე',
-      phone: '+995 577 31 09 44',
-      city: 'თბილისი',
-      district: 'ვაკე',
-      street: 'ირაკლი აბაშიძის ქუჩა 38',
-      apartment: 'ბინა 7, სართ. 3',
-      accessNotes: 'დამაფონი 07#, კუთხის სადარბაზო',
-      nailNotes: 'ფრენჩი + პედიკური, მგრძნობიარე ფრჩხილის ფირფიტა',
-      lat: 41.7082,
-      lng: 44.7659,
-      status: 'scheduled',
-      lastVisitDate: getLocalIsoDate(-18),
-    },
-    {
-      id: 'cli-tamar',
-      ownerId,
-      name: 'თამარ გელაშვილი',
-      phone: '+995 595 88 21 03',
-      city: 'თბილისი',
-      district: 'ვერა',
-      street: 'ბარნოვის ქუჩა 52',
-      apartment: 'ბინა 4, სართ. 2',
-      accessNotes: 'ხის კარი ეზოში, ზარი #4',
-      nailNotes: 'გრძელი ნუშის ფორმა, შინდისფერი ტონები',
-      lat: 41.7052,
-      lng: 44.7824,
-      status: 'scheduled',
-      lastVisitDate: getLocalIsoDate(-24),
-    },
-    {
-      id: 'cli-sopo',
-      ownerId,
-      name: 'სოფო მაისურაძე',
-      phone: '+995 598 11 54 62',
-      city: 'თბილისი',
-      district: 'საბურთალო',
-      street: 'ალ. ყაზბეგის გამზირი 19',
-      apartment: 'ბინა 22, სართ. 6',
-      accessNotes: 'შლაგბაუმთან დარეკეთ, კოდი 1200',
-      nailNotes: 'კორექცია ყოველ 3 კვირაში, ნუდის ფერები',
-      lat: 41.7266,
-      lng: 44.7582,
-      status: 'waitlist',
-      lastVisitDate: getLocalIsoDate(-25),
-    },
-    {
-      id: 'cli-ana',
-      ownerId,
-      name: 'ანა ჯავახიშვილი',
-      phone: '+995 555 60 73 19',
-      city: 'რუსთავი',
-      district: 'ახალი რუსთავი',
-      street: 'მეგობრობის გამზირი 12',
-      apartment: 'ბინა 18, სართ. 4',
-      accessNotes: 'ცენტრალური სადარბაზო, თავისუფალი პარკინგი ეზოში',
-      nailNotes: 'სრული პედიკური + გელ-ლაქი, რეგულარული კლიენტი',
-      lat: 41.5535,
-      lng: 44.9912,
-      status: 'scheduled',
-      lastVisitDate: getLocalIsoDate(-29),
-    },
-    {
-      id: 'cli-elene',
-      ownerId,
-      name: 'ელენე ჭანტურია',
-      phone: '+995 591 27 84 90',
-      city: 'თბილისი',
-      district: 'ვაკე',
-      street: 'ილია ჭავჭავაძის გამზირი 60',
-      apartment: 'ბინა 31, სართ. 8',
-      accessNotes: 'კონსიერჟთან დატოვეთ სახელი, ლიფტი ჩიპით',
-      nailNotes: 'იაპონური/კლასიკური მოვლა, ბუნებრივი ბზინვარება',
-      lat: 41.7098,
-      lng: 44.7568,
-      status: 'active',
-      lastVisitDate: getLocalIsoDate(-27),
-    },
-  ];
+      district: c.district,
+      street: c.street,
+      apartment: '',
+      accessNotes: '',
+      nailNotes: c.nailNotes,
+      lat: c.lat,
+      lng: c.lng,
+      status: hasUpcoming ? 'scheduled' : 'active',
+      lastVisitDate: completedDates.length > 0 ? completedDates[completedDates.length - 1] : '',
+    };
+  });
 }
 
 export function createDefaultAppointments(ownerId = 'local-user'): Appointment[] {
-  const today = getLocalIsoDate(0);
-  const tomorrow = getLocalIsoDate(1);
-  const dayAfter = getLocalIsoDate(2);
-  const yest = getLocalIsoDate(-1);
-  const twoDaysAgo = getLocalIsoDate(-2);
-  const threeDaysAgo = getLocalIsoDate(-3);
-  const fiveDaysAgo = getLocalIsoDate(-5);
-  const twelveDaysAgo = getLocalIsoDate(-12);
+  const clientMap = new Map(REAL_CLIENTS_SEED.map((c) => [c.id, c]));
 
-  return [
-    // Today (3 visits with a clear squeeze-in gap between 11:15 and 13:30)
-    {
-      id: 'apt-today-1',
+  return REAL_VISITS_SEED.map((v, idx) => {
+    const client = clientMap.get(v.clientId)!;
+    const hasTime = v.time.trim().length > 0;
+    const startMinutes = hasTime ? parseHHMM(v.time) : 0;
+    const status = v.date < SEED_COMPLETED_CUTOFF ? 'completed' : 'scheduled';
+
+    return {
+      id: `apt-real-${String(idx + 1).padStart(2, '0')}`,
       ownerId,
-      clientId: 'cli-nino',
-      clientName: 'ნინო ბერიძე',
-      clientPhone: '+995 599 42 18 70',
+      clientId: client.id,
+      clientName: client.name,
+      clientPhone: '',
       city: 'თბილისი',
-      district: 'საბურთალო',
-      street: 'პეკინის გამზირი 24',
-      apartment: 'ბინა 14, სართ. 5',
-      accessNotes: 'სადარბაზო 2, კოდი 4560#, ეზოში პარკინგი',
-      lat: 41.7248,
-      lng: 44.7736,
-      date: today,
-      startMinutes: 600, // 10:00
-      serviceIds: ['srv-gel-removal', 'srv-design'],
-      serviceNames: ['გელ-ლაქი + მოხსნა', 'ფრენჩი / დიზაინი'],
-      baseDurationMinutes: 80,
-      bufferMinutes: 20,
+      district: client.district,
+      street: client.street,
+      apartment: '',
+      accessNotes: '',
+      lat: client.lat,
+      lng: client.lng,
+      date: v.date,
+      time: hasTime ? v.time : '',
+      timeUnknown: !hasTime,
+      startMinutes,
+      serviceIds: [],
+      serviceNames: [],
+      serviceUnknown: true,
+      priceUnknown: true,
+      baseDurationMinutes: 0,
+      bufferMinutes: 0,
       useBuffer: false,
-      totalDurationMinutes: 80, // 10:00 - 11:20
-      paidParking: true,
-      parkingCost: 2,
-      price: 70,
-      travelKm: 4.2,
-      travelMinutes: 14,
-      travelCost: 0.74,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: 'რძისფერი ბაზა + თხელი ფრენჩი',
-      status: 'scheduled',
-    },
-    {
-      id: 'apt-today-2',
-      ownerId,
-      clientId: 'cli-mariam',
-      clientName: 'მარიამ კალანდაძე',
-      clientPhone: '+995 577 31 09 44',
-      city: 'თბილისი',
-      district: 'ვაკე',
-      street: 'ირაკლი აბაშიძის ქუჩა 38',
-      apartment: 'ბინა 7, სართ. 3',
-      accessNotes: 'დამაფონი 07#, კუთხის სადარბაზო',
-      lat: 41.7082,
-      lng: 44.7659,
-      date: today,
-      startMinutes: 810, // 13:30
-      serviceIds: ['srv-pedicure-full', 'srv-gel-removal'],
-      serviceNames: ['პედიკური (სრული + გელ-ლაქი)', 'გელ-ლაქი + მოხსნა'],
-      baseDurationMinutes: 135,
-      bufferMinutes: 30,
-      useBuffer: false,
-      totalDurationMinutes: 135, // 13:30 - 15:45
-      paidParking: true,
-      parkingCost: 3,
-      price: 130,
-      travelKm: 3.1,
-      travelMinutes: 12,
-      travelCost: 0.55,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: 'წამოვიღო ნუდის პალიტრა',
-      status: 'scheduled',
-    },
-    {
-      id: 'apt-today-3',
-      ownerId,
-      clientId: 'cli-tamar',
-      clientName: 'თამარ გელაშვილი',
-      clientPhone: '+995 595 88 21 03',
-      city: 'თბილისი',
-      district: 'ვერა',
-      street: 'ბარნოვის ქუჩა 52',
-      apartment: 'ბინა 4, სართ. 2',
-      accessNotes: 'ხის კარი ეზოში, ზარი #4',
-      lat: 41.7052,
-      lng: 44.7824,
-      date: today,
-      startMinutes: 990, // 16:30
-      serviceIds: ['srv-correction'],
-      serviceNames: ['კორექცია + გამაგრება'],
-      baseDurationMinutes: 90,
-      bufferMinutes: 15,
-      useBuffer: false,
-      totalDurationMinutes: 90, // 16:30 - 18:00
-      paidParking: true,
-      parkingCost: 2,
-      price: 70,
-      travelKm: 2.3,
-      travelMinutes: 10,
-      travelCost: 0.4,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: 'შინდისფერი ტონი',
-      status: 'scheduled',
-    },
-    // Tomorrow (Rustavi regional visit + Saburtalo)
-    {
-      id: 'apt-tmrw-1',
-      ownerId,
-      clientId: 'cli-ana',
-      clientName: 'ანა ჯავახიშვილი',
-      clientPhone: '+995 555 60 73 19',
-      city: 'რუსთავი',
-      district: 'ახალი რუსთავი',
-      street: 'მეგობრობის გამზირი 12',
-      apartment: 'ბინა 18, სართ. 4',
-      accessNotes: 'ცენტრალური სადარბაზო, თავისუფალი პარკინგი ეზოში',
-      lat: 41.5535,
-      lng: 44.9912,
-      date: tomorrow,
-      startMinutes: 660, // 11:00
-      serviceIds: ['srv-pedicure-full', 'srv-gel-removal'],
-      serviceNames: ['პედიკური (სრული + გელ-ლაქი)', 'გელ-ლაქი + მოხსნა'],
-      baseDurationMinutes: 135,
-      bufferMinutes: 30,
-      useBuffer: false,
-      totalDurationMinutes: 135,
+      totalDurationMinutes: 0,
       paidParking: false,
       parkingCost: 0,
-      price: 145,
-      travelKm: 27.5,
-      travelMinutes: 38,
-      travelCost: 4.84,
+      price: 0,
+      travelKm: 0,
+      travelMinutes: 0,
+      travelCost: 0,
       travelSource: 'offline',
       transportMode: 'car',
       calendarEventId: '',
-      notes: 'რეგიონული გასვლა რუსთავში',
-      status: 'scheduled',
-    },
-    {
-      id: 'apt-tmrw-2',
-      ownerId,
-      clientId: 'cli-elene',
-      clientName: 'ელენე ჭანტურია',
-      clientPhone: '+995 591 27 84 90',
-      city: 'თბილისი',
-      district: 'ვაკე',
-      street: 'ილია ჭავჭავაძის გამზირი 60',
-      apartment: 'ბინა 31, სართ. 8',
-      accessNotes: 'კონსიერჟთან დატოვეთ სახელი, ლიფტი ჩიპით',
-      lat: 41.7098,
-      lng: 44.7568,
-      date: tomorrow,
-      startMinutes: 930, // 15:30
-      serviceIds: ['srv-classic-manicure', 'srv-pedicure-full'],
-      serviceNames: ['კლასიკური მანიკური', 'პედიკური (სრული + გელ-ლაქი)'],
-      baseDurationMinutes: 120,
-      bufferMinutes: 25,
-      useBuffer: false,
-      totalDurationMinutes: 120,
-      paidParking: true,
-      parkingCost: 2,
-      price: 110,
-      travelKm: 28.4,
-      travelMinutes: 42,
-      travelCost: 5.0,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'scheduled',
-    },
-    // Day after tomorrow
-    {
-      id: 'apt-day2-1',
-      ownerId,
-      clientId: 'cli-sopo',
-      clientName: 'სოფო მაისურაძე',
-      clientPhone: '+995 598 11 54 62',
-      city: 'თბილისი',
-      district: 'საბურთალო',
-      street: 'ალ. ყაზბეგის გამზირი 19',
-      apartment: 'ბინა 22, სართ. 6',
-      accessNotes: 'შლაგბაუმთან დარეკეთ, კოდი 1200',
-      lat: 41.7266,
-      lng: 44.7582,
-      date: dayAfter,
-      startMinutes: 720, // 12:00
-      serviceIds: ['srv-extensions'],
-      serviceNames: ['ფრჩხილების დაგრძელება'],
-      baseDurationMinutes: 110,
-      bufferMinutes: 20,
-      useBuffer: false,
-      totalDurationMinutes: 110,
-      paidParking: true,
-      parkingCost: 2,
-      price: 95,
-      travelKm: 5.1,
-      travelMinutes: 16,
-      travelCost: 0.9,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'scheduled',
-    },
-    // Recent completed visits for rich Analytics charts
-    {
-      id: 'apt-past-1',
-      ownerId,
-      clientId: 'cli-nino',
-      clientName: 'ნინო ბერიძე',
-      clientPhone: '+995 599 42 18 70',
-      city: 'თბილისი',
-      district: 'საბურთალო',
-      street: 'პეკინის გამზირი 24',
-      apartment: 'ბინა 14',
-      accessNotes: '',
-      lat: 41.7248,
-      lng: 44.7736,
-      date: yest,
-      startMinutes: 660,
-      serviceIds: ['srv-pedicure-full', 'srv-gel-removal'],
-      serviceNames: ['პედიკური (სრული + გელ-ლაქი)', 'გელ-ლაქი + მოხსნა'],
-      baseDurationMinutes: 135,
-      bufferMinutes: 30,
-      useBuffer: false,
-      totalDurationMinutes: 135,
-      paidParking: true,
-      parkingCost: 3,
-      price: 130,
-      travelKm: 6.4,
-      travelMinutes: 18,
-      travelCost: 1.13,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'completed',
-    },
-    {
-      id: 'apt-past-2',
-      ownerId,
-      clientId: 'cli-mariam',
-      clientName: 'მარიამ კალანდაძე',
-      clientPhone: '+995 577 31 09 44',
-      city: 'თბილისი',
-      district: 'ვაკე',
-      street: 'ირაკლი აბაშიძის ქუჩა 38',
-      apartment: 'ბინა 7',
-      accessNotes: '',
-      lat: 41.7082,
-      lng: 44.7659,
-      date: yest,
-      startMinutes: 900,
-      serviceIds: ['srv-extensions'],
-      serviceNames: ['ფრჩხილების დაგრძელება'],
-      baseDurationMinutes: 110,
-      bufferMinutes: 20,
-      useBuffer: false,
-      totalDurationMinutes: 110,
-      paidParking: true,
-      parkingCost: 2,
-      price: 115,
-      travelKm: 4.5,
-      travelMinutes: 15,
-      travelCost: 0.79,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'completed',
-    },
-    {
-      id: 'apt-past-3',
-      ownerId,
-      clientId: 'cli-ana',
-      clientName: 'ანა ჯავახიშვილი',
-      clientPhone: '+995 555 60 73 19',
-      city: 'რუსთავი',
-      district: 'ახალი რუსთავი',
-      street: 'მეგობრობის გამზირი 12',
-      apartment: 'ბინა 18',
-      accessNotes: '',
-      lat: 41.5535,
-      lng: 44.9912,
-      date: twoDaysAgo,
-      startMinutes: 720,
-      serviceIds: ['srv-pedicure-full', 'srv-correction'],
-      serviceNames: ['პედიკური (სრული + გელ-ლაქი)', 'კორექცია + გამაგრება'],
-      baseDurationMinutes: 165,
-      bufferMinutes: 30,
-      useBuffer: false,
-      totalDurationMinutes: 165,
-      paidParking: false,
-      parkingCost: 0,
-      price: 165,
-      travelKm: 54.0,
-      travelMinutes: 74,
-      travelCost: 9.5,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'completed',
-    },
-    {
-      id: 'apt-past-4',
-      ownerId,
-      clientId: 'cli-tamar',
-      clientName: 'თამარ გელაშვილი',
-      clientPhone: '+995 595 88 21 03',
-      city: 'თბილისი',
-      district: 'ვერა',
-      street: 'ბარნოვის ქუჩა 52',
-      apartment: 'ბინა 4',
-      accessNotes: '',
-      lat: 41.7052,
-      lng: 44.7824,
-      date: threeDaysAgo,
-      startMinutes: 660,
-      serviceIds: ['srv-gel-removal', 'srv-pedicure-full'],
-      serviceNames: ['გელ-ლაქი + მოხსნა', 'პედიკური (სრული + გელ-ლაქი)'],
-      baseDurationMinutes: 135,
-      bufferMinutes: 30,
-      useBuffer: false,
-      totalDurationMinutes: 135,
-      paidParking: true,
-      parkingCost: 3,
-      price: 140,
-      travelKm: 7.2,
-      travelMinutes: 20,
-      travelCost: 1.27,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'completed',
-    },
-    {
-      id: 'apt-past-5',
-      ownerId,
-      clientId: 'cli-sopo',
-      clientName: 'სოფო მაისურაძე',
-      clientPhone: '+995 598 11 54 62',
-      city: 'თბილისი',
-      district: 'საბურთალო',
-      street: 'ალ. ყაზბეგის გამზირი 19',
-      apartment: 'ბინა 22',
-      accessNotes: '',
-      lat: 41.7266,
-      lng: 44.7582,
-      date: fiveDaysAgo,
-      startMinutes: 780,
-      serviceIds: ['srv-extensions', 'srv-design'],
-      serviceNames: ['ფრჩხილების დაგრძელება', 'ფრენჩი / დიზაინი'],
-      baseDurationMinutes: 130,
-      bufferMinutes: 25,
-      useBuffer: false,
-      totalDurationMinutes: 130,
-      paidParking: true,
-      parkingCost: 3,
-      price: 120,
-      travelKm: 8.5,
-      travelMinutes: 22,
-      travelCost: 1.5,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'completed',
-    },
-    {
-      id: 'apt-past-6',
-      ownerId,
-      clientId: 'cli-elene',
-      clientName: 'ელენე ჭანტურია',
-      clientPhone: '+995 591 27 84 90',
-      city: 'თბილისი',
-      district: 'ვაკე',
-      street: 'ილია ჭავჭავაძის გამზირი 60',
-      apartment: 'ბინა 31',
-      accessNotes: '',
-      lat: 41.7098,
-      lng: 44.7568,
-      date: twelveDaysAgo,
-      startMinutes: 690,
-      serviceIds: ['srv-pedicure-full', 'srv-gel-removal'],
-      serviceNames: ['პედიკური (სრული + გელ-ლაქი)', 'გელ-ლაქი + მოხსნა'],
-      baseDurationMinutes: 135,
-      bufferMinutes: 30,
-      useBuffer: false,
-      totalDurationMinutes: 135,
-      paidParking: true,
-      parkingCost: 3,
-      price: 145,
-      travelKm: 6.0,
-      travelMinutes: 17,
-      travelCost: 1.06,
-      travelSource: 'offline',
-      transportMode: 'car',
-      calendarEventId: '',
-      notes: '',
-      status: 'completed',
-    },
-  ];
+      notes: client.nailNotes || '',
+      status,
+    };
+  });
 }

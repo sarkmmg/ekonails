@@ -1,5 +1,6 @@
 import { BackupFrequency, CarProfile, ThemeMode, TransportMode, UserSettings } from '../types';
 import { createDefaultSettings } from '../data/sampleData';
+import { DEFAULT_DAYS_OFF, normalizeDaysOffList } from './flexibleBooking';
 
 export const THEME_STORAGE_KEY = 'ekonails_theme';
 export const SETTINGS_STORAGE_KEY = 'ekonails_settings_v1';
@@ -103,6 +104,19 @@ export function normalizeUserSettings(
     typeof raw.customGeminiApiKey === 'string' && raw.customGeminiApiKey.trim()
       ? raw.customGeminiApiKey.trim().slice(0, 200)
       : undefined;
+  const rawWaUrl =
+    typeof raw.waAvatarApiUrl === 'string'
+      ? raw.waAvatarApiUrl.trim().replace(/\/+$/, '').slice(0, 300)
+      : undefined;
+  const rawWaKey =
+    typeof raw.waAvatarApiKey === 'string' ? raw.waAvatarApiKey.trim().slice(0, 300) : undefined;
+  const bothBlank = rawWaUrl === '' && rawWaKey === '';
+  const waAvatarApiUrl =
+    rawWaUrl === undefined || bothBlank ? defaults.waAvatarApiUrl || '' : rawWaUrl;
+  const waAvatarApiKey =
+    rawWaKey === undefined || bothBlank ? defaults.waAvatarApiKey || '' : rawWaKey;
+
+  const daysOff = normalizeDaysOffList(raw.daysOff, defaults.daysOff || DEFAULT_DAYS_OFF);
 
   return {
     ownerId: sanitizeCarId(ownerId || raw.ownerId, 'local-user'),
@@ -126,7 +140,10 @@ export function normalizeUserSettings(
     backupFrequency,
     lastBackupAt,
     gpsTrackingEnabled: Boolean(raw.gpsTrackingEnabled),
+    daysOff,
     ...(customGeminiApiKey ? { customGeminiApiKey } : {}),
+    ...(waAvatarApiUrl ? { waAvatarApiUrl } : { waAvatarApiUrl: '' }),
+    ...(waAvatarApiKey ? { waAvatarApiKey } : { waAvatarApiKey: '' }),
   };
 }
 

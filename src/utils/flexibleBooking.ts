@@ -1,0 +1,208 @@
+import { Appointment, Client } from '../types';
+
+export const REAL_SEED_MIGRATION_FLAG = 'ekonails_real_seed_v1';
+
+export const DEFAULT_DAYS_OFF: readonly string[] = [
+  '2026-12-17',
+  '2026-12-20',
+  '2026-12-23',
+];
+
+export const LEGACY_DEMO_CLIENT_NAMES: readonly string[] = [
+  'ნინო ბერიძე',
+  'მარიამ კალანდაძე',
+  'თამარ გელაშვილი',
+  'სოფო მაისურაძე',
+  'ანა ჯავახიშვილი',
+  'ელენე ჭანტურია',
+];
+
+export const FIRESTORE_TBD_TIME_MARKER = '__tbd_time__';
+export const FIRESTORE_TBD_SERVICE_ID = 'srv-tbd';
+export const FIRESTORE_TBD_SERVICE_NAME = 'დასაზუსტებელი';
+
+export const TBD_BADGE_LABELS = {
+  time: '⏰ დრო დასაზუსტებელია',
+  service: '💅 სერვისი / ხანგრძლივობა დასაზუსტებელია',
+  price: '💰 თანხა დასაზუსტებელია',
+  sectionHeader: 'დრო დასაზუსტებელია',
+  dayOff: 'დასვენების დღე',
+} as const;
+
+export function isTimeUnknown(
+  apt: Pick<Appointment, 'timeUnknown' | 'time' | 'startMinutes'>
+): boolean {
+  if (apt.timeUnknown === true) return true;
+  if (typeof apt.time === 'string' && apt.time.trim() === '') return true;
+  if (!Number.isFinite(apt.startMinutes)) return true;
+  return false;
+}
+
+export function isServiceUnknown(
+  apt: Pick<Appointment, 'serviceUnknown' | 'serviceIds' | 'serviceNames'>
+): boolean {
+  if (apt.serviceUnknown === true) return true;
+  const ids = Array.isArray(apt.serviceIds) ? apt.serviceIds : [];
+  if (ids.length === 0) return true;
+  if (ids.length === 1 && ids[0] === FIRESTORE_TBD_SERVICE_ID) return true;
+  return false;
+}
+
+export function isDurationUnknown(
+  apt: Pick<Appointment, 'serviceUnknown' | 'serviceIds' | 'serviceNames' | 'totalDurationMinutes'>
+): boolean {
+  if (isServiceUnknown(apt)) return true;
+  const dur = Number(apt.totalDurationMinutes);
+  return !Number.isFinite(dur) || dur <= 0;
+}
+
+export function isPriceUnknown(
+  apt: Pick<Appointment, 'priceUnknown' | 'price' | 'serviceUnknown' | 'serviceIds' | 'serviceNames'>
+): boolean {
+  if (apt.priceUnknown === true) return true;
+  const price = Number(apt.price);
+  if (!Number.isFinite(price)) return true;
+  if (isServiceUnknown(apt) && price <= 0) return true;
+  return false;
+}
+
+export function hasAnyTbdFields(apt: Appointment): boolean {
+  return isTimeUnknown(apt) || isServiceUnknown(apt) || isPriceUnknown(apt);
+}
+
+export function formatSafePrice(apt: Appointment): string {
+  if (isPriceUnknown(apt)) return TBD_BADGE_LABELS.price;
+  const val = Number(apt.price);
+  return `${Number.isFinite(val) ? Math.round(val) : 0} ₾`;
+}
+
+export function shouldMigrateLegacyDemoData(
+  clients: Pick<Client, 'name'>[] | null | undefined,
+  migrationAlreadyDone: boolean
+): boolean {
+  if (migrationAlreadyDone) return false;
+  if (!Array.isArray(clients) || clients.length === 0) return false;
+  const demoSet = new Set(LEGACY_DEMO_CLIENT_NAMES.map((n) => n.trim()));
+  return clients.some((c) => demoSet.has(String(c?.name || '').trim()));
+}
+
+export function normalizeDaysOffList(raw: unknown, fallback: readonly string[] = DEFAULT_DAYS_OFF): string[] {
+  if (!Array.isArray(raw)) {
+    return [...fallback];
+  }
+  const isoRegex = /^\d{4}-\d{2}-\d{2}$/;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .map((v) => String(v ?? '').trim())
+        .filter((v) => isoRegex.test(v))
+    )
+  ).sort();
+  return cleaned;
+}
+
+export function isDayOffDate(dateIso: string, daysOff?: readonly string[] | null): boolean {
+  if (!dateIso || !Array.isArray(daysOff)) return false;
+  return daysOff.includes(dateIso);
+}
+
+/**
+ * Encodes an Appointment into fields guaranteed to pass strict deployed firestore.rules
+ * (non-empty serviceIds, duration >= 5, startMinutes 0..1439) without losing TBD markers.
+ */
+export function encodeAppointmentForFirestore(apt: Appointment): {
+  startMinutes: number;
+  serviceIds: string[];
+  serviceNames: string[];
+  baseDurationMinutes: number;
+  totalDurationMinutes: number;
+  price: number;
+  calendarEventId: string;
+} {
+  const unknownTime = isTimeUnknown(apt);
+  const unknownService = isServiceUnknown(apt);
+  const unknownPrice = isPriceUnknown(apt);
+
+  const safeStartMinutes = unknownTime
+    ? 0
+    : Math.max(0, Math.min(1439, Math.round(Number(apt.startMinutes) || 0)));
+
+  const serviceIds = unknownService
+    ? [FIRESTORE_TBD_SERVICE_ID]
+    : (apt.serviceIds.length ? apt.serviceIds : [FIRESTORE_TBD_SERVICE_ID]).slice(0, 15);
+
+  const serviceNames = unknownService
+    ? [FIRESTORE_TBD_SERVICE_NAME]
+    : (apt.serviceNames.length ? apt.serviceNames : [FIRESTORE_TBD_SERVICE_NAME]).slice(0, 15);
+
+  const baseDurationMinutes = unknownService
+    ? 5
+    : Math.max(5, Math.min(720, Math.round(Number(apt.baseDurationMinutes) || 5)));
+
+  const totalDurationMinutes = unknownService
+    ? 5
+    : Math.max(5, Math.min(900, Math.round(Number(apt.totalDurationMinutes) || 5)));
+
+  const price = unknownPrice
+    ? 0
+    : Math.max(0, Math.min(10000, Number(apt.price) || 0));
+
+  const calendarEventId = unknownTime
+    ? FIRESTORE_TBD_TIME_MARKER
+    : String(apt.calendarEventId || '').slice(0, 200);
+
+  return {
+    startMinutes: safeStartMinutes,
+    serviceIds,
+    serviceNames,
+    baseDurationMinutes,
+    totalDurationMinutes,
+    price,
+    calendarEventId,
+  };
+}
+
+/**
+ * Hydrates a Firestore Appointment document back into client-side Appointment with TBD flags restored.
+ */
+export function decodeAppointmentFromFirestore(raw: Appointment): Appointment {
+  const unknownTime =
+    raw.timeUnknown === true ||
+    raw.time === '' ||
+    raw.calendarEventId === FIRESTORE_TBD_TIME_MARKER;
+
+  const unknownService =
+    raw.serviceUnknown === true ||
+    !Array.isArray(raw.serviceIds) ||
+    raw.serviceIds.length === 0 ||
+    (raw.serviceIds.length === 1 && raw.serviceIds[0] === FIRESTORE_TBD_SERVICE_ID);
+
+  const rawPrice = Number(raw.price);
+  const unknownPrice =
+    raw.priceUnknown === true || (unknownService && (!Number.isFinite(rawPrice) || rawPrice <= 0));
+
+  const safeStartMinutes = unknownTime
+    ? 0
+    : Number.isFinite(raw.startMinutes)
+      ? raw.startMinutes
+      : 0;
+
+  const hh = String(Math.floor(safeStartMinutes / 60)).padStart(2, '0');
+  const mm = String(safeStartMinutes % 60).padStart(2, '0');
+
+  return {
+    ...raw,
+    startMinutes: safeStartMinutes,
+    time: unknownTime ? '' : raw.time || `${hh}:${mm}`,
+    timeUnknown: unknownTime,
+    serviceIds: unknownService ? [] : raw.serviceIds,
+    serviceNames: unknownService ? [] : raw.serviceNames,
+    serviceUnknown: unknownService,
+    baseDurationMinutes: unknownService ? 0 : Number(raw.baseDurationMinutes) || 0,
+    totalDurationMinutes: unknownService ? 0 : Number(raw.totalDurationMinutes) || 0,
+    price: unknownPrice ? 0 : Number.isFinite(rawPrice) ? rawPrice : 0,
+    priceUnknown: unknownPrice,
+    calendarEventId:
+      raw.calendarEventId === FIRESTORE_TBD_TIME_MARKER ? '' : raw.calendarEventId || '',
+  };
+}

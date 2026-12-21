@@ -20,6 +20,14 @@ import {
   formatBookingDateShortKa,
 } from '../utils/bookingsFilter';
 import { ClientAvatar } from './CommonUI';
+import { normalizePhoneKey } from '../utils/phoneMatch';
+import {
+  isDurationUnknown,
+  isPriceUnknown,
+  isServiceUnknown,
+  isTimeUnknown,
+  TBD_BADGE_LABELS,
+} from '../utils/flexibleBooking';
 
 interface BookingsListViewProps {
   appointments: Appointment[];
@@ -41,12 +49,15 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
   const todayIso = getLocalIsoDate(0, now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
-  const clientsById = useMemo(() => {
-    const map = new Map<string, Client>();
+  const clientLookup = useMemo(() => {
+    const byId = new Map<string, Client>();
+    const byPhone = new Map<string, Client>();
     for (const c of clients) {
-      map.set(c.id, c);
+      byId.set(c.id, c);
+      const key = normalizePhoneKey(c.phone);
+      if (key) byPhone.set(key, c);
     }
-    return map;
+    return { byId, byPhone };
   }, [clients]);
 
   const { groups, totalVisible, counts } = useMemo(
@@ -207,9 +218,19 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                     </thead>
                     <tbody className="divide-y divide-outline/60 text-sm">
                       {group.items.map((apt) => {
-                        const client = clientsById.get(apt.clientId);
-                        const startStr = minutesToTime(apt.startMinutes);
-                        const endStr = minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
+                        const phoneKey = normalizePhoneKey(apt.clientPhone);
+                        const client =
+                          clientLookup.byId.get(apt.clientId) ||
+                          (phoneKey ? clientLookup.byPhone.get(phoneKey) : undefined);
+                        const timeUnknown = isTimeUnknown(apt);
+                        const durationUnknown = isDurationUnknown(apt);
+                        const serviceUnknown = isServiceUnknown(apt);
+                        const priceUnknown = isPriceUnknown(apt);
+                        const startStr = timeUnknown ? '' : minutesToTime(apt.startMinutes);
+                        const endStr =
+                          timeUnknown || durationUnknown
+                            ? ''
+                            : minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
                         const dateLabel = formatBookingDateShortKa(apt.date, todayIso);
                         const districtLabel =
                           apt.city === 'თბილისი' && apt.district
@@ -227,8 +248,16 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                               <div className="font-semibold text-on-surface text-xs">
                                 {dateLabel}
                               </div>
-                              <div className="text-xs text-on-surface-variant tabular-nums mt-0.5">
-                                {startStr} – {endStr}
+                              <div className="text-xs mt-0.5">
+                                {timeUnknown ? (
+                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-tight-container/80 text-on-tight-container text-[11px] font-semibold">
+                                    {TBD_BADGE_LABELS.time}
+                                  </span>
+                                ) : (
+                                  <span className="text-on-surface-variant tabular-nums">
+                                    {endStr ? `${startStr} – ${endStr}` : startStr}
+                                  </span>
+                                )}
                               </div>
                             </td>
 
@@ -267,16 +296,28 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
 
                             {/* Services */}
                             <td className="py-3 px-3 align-middle max-w-[260px]">
-                              <div className="text-xs text-on-surface-variant line-clamp-2 leading-relaxed">
-                                {apt.serviceNames.length > 0 ? apt.serviceNames.join(' · ') : '—'}
-                              </div>
+                              {serviceUnknown ? (
+                                <span className="inline-block px-2 py-0.5 rounded-md bg-surface-variant text-on-surface-variant text-[11px] font-semibold">
+                                  {TBD_BADGE_LABELS.service}
+                                </span>
+                              ) : (
+                                <div className="text-xs text-on-surface-variant line-clamp-2 leading-relaxed">
+                                  {apt.serviceNames.join(' · ')}
+                                </div>
+                              )}
                             </td>
 
                             {/* Price */}
                             <td className="py-3 px-3 text-right whitespace-nowrap align-middle">
-                              <span className="font-bold text-primary-deep tabular-nums">
-                                {apt.price} {ka.units.gel}
-                              </span>
+                              {priceUnknown ? (
+                                <span className="inline-block px-2 py-0.5 rounded-md bg-tight-container/70 text-on-tight-container text-[11px] font-semibold">
+                                  {TBD_BADGE_LABELS.price}
+                                </span>
+                              ) : (
+                                <span className="font-bold text-primary-deep tabular-nums">
+                                  {apt.price} {ka.units.gel}
+                                </span>
+                              )}
                             </td>
 
                             {/* Status (unboxed semantic typography) */}
@@ -349,9 +390,19 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
 
                 <div className="space-y-2.5">
                   {group.items.map((apt) => {
-                    const client = clientsById.get(apt.clientId);
-                    const startStr = minutesToTime(apt.startMinutes);
-                    const endStr = minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
+                    const phoneKey = normalizePhoneKey(apt.clientPhone);
+                    const client =
+                      clientLookup.byId.get(apt.clientId) ||
+                      (phoneKey ? clientLookup.byPhone.get(phoneKey) : undefined);
+                    const timeUnknown = isTimeUnknown(apt);
+                    const durationUnknown = isDurationUnknown(apt);
+                    const serviceUnknown = isServiceUnknown(apt);
+                    const priceUnknown = isPriceUnknown(apt);
+                    const startStr = timeUnknown ? '' : minutesToTime(apt.startMinutes);
+                    const endStr =
+                      timeUnknown || durationUnknown
+                        ? ''
+                        : minutesToTime(apt.startMinutes + apt.totalDurationMinutes);
                     const dateLabel = formatBookingDateShortKa(apt.date, todayIso);
                     const addressLine = [apt.city, apt.district, apt.street]
                       .filter(Boolean)
@@ -370,12 +421,16 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                               <CalendarDays className="w-3.5 h-3.5 shrink-0" />
                               <span>{dateLabel}</span>
                             </span>
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-bold tabular-nums">
-                              <Clock className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                              <span>
-                                {startStr} – {endStr}
+                            {timeUnknown ? (
+                              <span className="inline-flex items-center px-2 py-1 rounded-lg bg-tight-container text-on-tight-container text-[11px] font-bold">
+                                {TBD_BADGE_LABELS.time}
                               </span>
-                            </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-bold tabular-nums">
+                                <Clock className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                                <span>{endStr ? `${startStr} – ${endStr}` : startStr}</span>
+                              </span>
+                            )}
                             {isCompleted && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-fits-container text-on-fits-container text-[11px] font-semibold">
                                 <CheckCircle2 className="w-3 h-3 shrink-0" />
@@ -384,9 +439,15 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                             )}
                           </div>
 
-                          <div className="text-base font-extrabold text-primary-deep tabular-nums shrink-0">
-                            {apt.price} {ka.units.gel}
-                          </div>
+                          {priceUnknown ? (
+                            <span className="px-2 py-0.5 rounded-lg bg-tight-container/75 text-on-tight-container text-[11px] font-bold shrink-0">
+                              {TBD_BADGE_LABELS.price}
+                            </span>
+                          ) : (
+                            <div className="text-base font-extrabold text-primary-deep tabular-nums shrink-0">
+                              {apt.price} {ka.units.gel}
+                            </div>
+                          )}
                         </div>
 
                         {/* Client + Address */}
@@ -418,18 +479,22 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                         </div>
 
                         {/* Services chips */}
-                        {apt.serviceNames.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {apt.serviceNames.map((srv, idx) => (
+                        <div className="flex flex-wrap gap-1.5">
+                          {serviceUnknown ? (
+                            <span className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant text-[11.5px] font-semibold">
+                              {TBD_BADGE_LABELS.service}
+                            </span>
+                          ) : (
+                            apt.serviceNames.map((srv, idx) => (
                               <span
                                 key={`${apt.id}-srv-${idx}`}
                                 className="px-2.5 py-1 rounded-lg bg-surface-variant/85 text-on-surface text-[11.5px] font-semibold"
                               >
                                 {srv}
                               </span>
-                            ))}
-                          </div>
-                        )}
+                            ))
+                          )}
+                        </div>
 
                         {/* Direct Edit & Delete actions */}
                         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-outline/70">

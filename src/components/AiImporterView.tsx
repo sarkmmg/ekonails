@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, ClipboardPaste, Trash2, Check, Calendar, Building2, Loader2 } from 'lucide-react';
+import { Sparkles, Trash2, Check, Calendar, Building2, Loader2 } from 'lucide-react';
 import { ParsedNoteItem, ServiceItem } from '../types';
 import { ka } from '../locales/ka';
 import { getLocalIsoDate } from '../data/sampleData';
@@ -41,7 +41,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({
       });
 
       if (mapped.length === 0) {
-        setError('ტექსტში ვიზიტები ან კლიენტები ვერ მოიძებნა — სცადეთ უფრო დეტალური ჩანაწერი.');
+        setError('ტექსტში ვიზიტები ან მომხმარებლები ვერ მოიძებნა — სცადეთ უფრო დეტალური ჩანაწერი.');
       }
       setItems(mapped);
     } catch (err) {
@@ -93,32 +93,19 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({
             >
               {ka.importer.inputLabel}
             </label>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {rawText && (
               <button
                 type="button"
                 onClick={() => {
-                  setRawText(ka.importer.sampleText);
+                  setRawText('');
                   setError(null);
                 }}
-                className="text-xs font-semibold text-[#9E5242] dark:text-[#F2B5A7] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                className="text-xs font-semibold text-on-surface-variant hover:text-conflict inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
-                <span>საცდელი ნოუთი</span>
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{ka.importer.clearText}</span>
               </button>
-              {rawText && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRawText('');
-                    setError(null);
-                  }}
-                  className="text-xs font-semibold text-on-surface-variant hover:text-conflict inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{ka.importer.clearText}</span>
-                </button>
-              )}
-            </div>
+            )}
           </div>
 
           <textarea
@@ -141,18 +128,6 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({
         )}
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setRawText(ka.importer.sampleText);
-              setError(null);
-            }}
-            className="hidden md:inline-flex h-11 px-4 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-          >
-            <ClipboardPaste className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
-            <span>საცდელი ნოუთი</span>
-          </button>
-
           <button
             type="button"
             disabled={loading}

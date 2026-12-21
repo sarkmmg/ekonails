@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { normalizeUserSettings } from './settingsSync';
 import { calculateHourlyParking, calculateTravelCost } from './scheduling';
+import { isDurationUnknown, isPriceUnknown } from './flexibleBooking';
 
 export const BACKUP_SCHEMA_VERSION = 1;
 export const DRIVE_BACKUP_FILENAME = 'ekonails-backup.json';
@@ -56,14 +57,20 @@ export function buildFullBackupPayload(input: {
   for (const apt of appointments) {
     if (apt.status === 'cancelled') continue;
     if (apt.status === 'completed') completedAppointments += 1;
-    grossRevenue += Number(apt.price) || 0;
-    travelExpenses += calculateTravelCost(apt.travelKm || 0, settings.transportMode, settings);
-    parkingExpenses += calculateHourlyParking(
-      apt.totalDurationMinutes || 0,
-      settings.parkingRatePerHour,
-      settings.transportMode,
-      Boolean(apt.paidParking)
-    );
+    if (!isPriceUnknown(apt)) {
+      grossRevenue += Number(apt.price) || 0;
+    }
+    if (Number.isFinite(apt.travelKm) && apt.travelKm > 0) {
+      travelExpenses += calculateTravelCost(apt.travelKm, settings.transportMode, settings);
+    }
+    if (!isDurationUnknown(apt)) {
+      parkingExpenses += calculateHourlyParking(
+        apt.totalDurationMinutes || 0,
+        settings.parkingRatePerHour,
+        settings.transportMode,
+        Boolean(apt.paidParking)
+      );
+    }
   }
 
   return {

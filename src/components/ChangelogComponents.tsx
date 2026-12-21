@@ -206,7 +206,10 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
         </div>
 
         {/* Categorized Release Notes */}
-        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0 space-y-4">
+        <div
+          data-testid="update-modal-body"
+          className="px-5 py-4 max-h-[60vh] overflow-y-auto flex-1 min-h-0 space-y-4"
+        >
           <ReleaseNotesSections parsed={updateInfo.parsedNotes} />
 
           {/* Live In-App OTA Progress Bar */}
@@ -230,7 +233,10 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
 
           {/* Error Notice when OTA fails */}
           {otaProgress.stage === 'error' && (
-            <div className="rounded-2xl bg-conflict-container text-on-conflict-container p-3 text-xs font-medium leading-relaxed">
+            <div
+              data-testid="update-modal-error"
+              className="rounded-2xl bg-conflict-container text-on-conflict-container p-3 text-xs break-all font-medium leading-relaxed"
+            >
               {otaProgress.errorMessage || ka.changelog.otaFailedFallbackHint}
             </div>
           )}

@@ -467,7 +467,7 @@ export class AppErrorBoundary extends React.Component<
 }
 
 export const ClientAvatar: React.FC<{
-  client?: { avatar64?: string; avatar128?: string } | null;
+  client?: { avatarDataUrl?: string; avatar64?: string; avatar128?: string } | null;
   name: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
@@ -548,7 +548,7 @@ export const ClientAvatarUploader: React.FC<{
         <div className="relative shrink-0">
           <ClientAvatar
             client={{ avatar64, avatar128 }}
-            name={name || 'კლიენტი'}
+            name={name || 'მომხმარებელი'}
             size={compact ? 'md' : 'lg'}
           />
           {processing && (

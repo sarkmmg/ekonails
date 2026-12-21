@@ -9,7 +9,6 @@ import {
   Download,
   LogOut,
   MapPin,
-  RotateCcw,
   History,
   Repeat,
   Clock,
@@ -25,6 +24,7 @@ import {
   Sparkles,
   Pencil,
   X,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   BackupFrequency,
@@ -67,13 +67,13 @@ interface SettingsHubViewProps {
   onRequestMicrophonePermission: () => void;
   onUpdateRecurringInterval: (minDays: number, maxDays: number) => void;
   onUpdateWorkingHours: (workStartTime: string, workEndTime: string) => void;
+  onUpdateWaAvatarConfig: (waAvatarApiUrl: string, waAvatarApiKey: string) => void;
   onChangeBackupFrequency: (frequency: BackupFrequency) => void;
   onBackupNowDrive: () => void;
   onRestoreDrive: () => void;
   onDownloadLocalBackup: () => void;
   onUploadLocalBackupFile: (file: File) => void;
   onCheckUpdate: () => void;
-  onResetSampleData: () => void;
   externalFocusSection?: { section: 'services' | 'backup'; nonce: number } | null;
 }
 
@@ -125,13 +125,13 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onRequestMicrophonePermission,
   onUpdateRecurringInterval,
   onUpdateWorkingHours,
+  onUpdateWaAvatarConfig,
   onChangeBackupFrequency,
   onBackupNowDrive,
   onRestoreDrive,
   onDownloadLocalBackup,
   onUploadLocalBackupFile,
   onCheckUpdate,
-  onResetSampleData,
   externalFocusSection,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -172,6 +172,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [editingWorkingHours, setEditingWorkingHours] = useState(false);
   const [draftWorkStart, setDraftWorkStart] = useState(settings.workStartTime);
   const [draftWorkEnd, setDraftWorkEnd] = useState(settings.workEndTime);
+
+  const [editingWaAvatar, setEditingWaAvatar] = useState(false);
+  const [draftWaAvatarUrl, setDraftWaAvatarUrl] = useState(settings.waAvatarApiUrl || '');
+  const [draftWaAvatarKey, setDraftWaAvatarKey] = useState(settings.waAvatarApiKey || '');
 
   const togglePanel = (key: CollapsiblePanelKey) => {
     setExpandedPanels((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -221,6 +225,26 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     setDraftWorkStart(settings.workStartTime);
     setDraftWorkEnd(settings.workEndTime);
     setEditingWorkingHours(false);
+  };
+
+  const handleStartEditWaAvatar = () => {
+    setDraftWaAvatarUrl(settings.waAvatarApiUrl || '');
+    setDraftWaAvatarKey(settings.waAvatarApiKey || '');
+    setEditingWaAvatar(true);
+  };
+
+  const handleSaveWaAvatar = () => {
+    onUpdateWaAvatarConfig(
+      draftWaAvatarUrl.trim().replace(/\/+$/, ''),
+      draftWaAvatarKey.trim()
+    );
+    setEditingWaAvatar(false);
+  };
+
+  const handleCancelWaAvatar = () => {
+    setDraftWaAvatarUrl(settings.waAvatarApiUrl || '');
+    setDraftWaAvatarKey(settings.waAvatarApiKey || '');
+    setEditingWaAvatar(false);
   };
 
   const activeCar = getActiveCar(settings);
@@ -988,6 +1012,115 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               </div>
             </div>
 
+            {/* Compact Read-Only Card: WhatsApp Avatars (API) */}
+            <div
+              data-testid="wa-avatar-settings-card"
+              data-readonly={editingWaAvatar ? 'false' : 'true'}
+              className="rounded-2xl bg-surface-variant/45 border border-outline/80 p-3.5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-on-surface font-bold text-xs sm:text-[13px] min-w-0">
+                  <ImageIcon className="w-4 h-4 text-primary-deep shrink-0" />
+                  <span className="truncate">WhatsApp ავატარები (API)</span>
+                </div>
+                {!editingWaAvatar && (
+                  <button
+                    type="button"
+                    data-testid="wa-avatar-edit-btn"
+                    onClick={handleStartEditWaAvatar}
+                    className="h-7 px-2.5 rounded-lg bg-surface-card border border-outline/80 hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Pencil className="w-3 h-3 shrink-0" />
+                    <span>{ka.common.edit}</span>
+                  </button>
+                )}
+              </div>
+
+              {editingWaAvatar ? (
+                <div className="space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="settings-wa-avatar-url"
+                      className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                    >
+                      API სერვერის მისამართი
+                    </label>
+                    <input
+                      id="settings-wa-avatar-url"
+                      type="url"
+                      value={draftWaAvatarUrl}
+                      onChange={(e) => setDraftWaAvatarUrl(e.target.value)}
+                      placeholder="https://ekonails-app.onrender.com"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-wa-avatar-key"
+                      className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                    >
+                      API გასაღები (Key)
+                    </label>
+                    <input
+                      id="settings-wa-avatar-key"
+                      type="password"
+                      autoComplete="off"
+                      value={draftWaAvatarKey}
+                      onChange={(e) => setDraftWaAvatarKey(e.target.value)}
+                      placeholder="შეიყვანეთ API გასაღები..."
+                      className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      data-testid="wa-avatar-save-btn"
+                      onClick={handleSaveWaAvatar}
+                      className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>{ka.common.save}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="wa-avatar-cancel-btn"
+                      onClick={handleCancelWaAvatar}
+                      className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>{ka.common.cancel}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-0.5">
+                      API სერვერის მისამართი
+                    </label>
+                    <input
+                      type="text"
+                      disabled
+                      value={settings.waAvatarApiUrl || 'არ არის მითითებული'}
+                      className="w-full h-9 px-2.5 rounded-lg bg-surface-card/85 border border-outline/60 text-xs text-on-surface disabled:opacity-100 cursor-default truncate"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-0.5">
+                      API გასაღები (Key)
+                    </label>
+                    <input
+                      type="password"
+                      disabled
+                      value={settings.waAvatarApiKey ? '••••••••••••' : ''}
+                      placeholder="არ არის მითითებული"
+                      className="w-full h-9 px-2.5 rounded-lg bg-surface-card/85 border border-outline/60 text-xs text-on-surface placeholder:text-on-surface-variant/75 disabled:opacity-100 cursor-default"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Update Status / Check for Updates & Version History */}
             <div className="space-y-2.5 pt-1">
               {updatePolicy.showManualCheckButton ? (
@@ -1043,16 +1176,6 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 <ChevronRight className="w-4 h-4 text-on-surface-variant shrink-0" />
               </button>
             </div>
-
-            {/* Secondary Reset Sample Data Action */}
-            <button
-              type="button"
-              onClick={onResetSampleData}
-              className="w-full h-10 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-variant/60 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{ka.settings.resetSampleData}</span>
-            </button>
           </div>
         </section>
         </div>

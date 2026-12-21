@@ -13,6 +13,12 @@ import {
   UserSettings,
 } from '../types';
 import { formatMonthYearKa } from './bookingsFilter';
+import {
+  DEFAULT_DAYS_OFF,
+  isPriceUnknown,
+  isServiceUnknown,
+  isTimeUnknown,
+} from './flexibleBooking';
 import { formatDurationKa, minutesToTime, timeToMinutes } from './scheduling';
 
 const VALID_ACTION_TYPES: ReadonlySet<AssistantActionType> = new Set([
@@ -68,11 +74,27 @@ function roundMoney(n: number): number {
 }
 
 export function computeTodayVisitTimeState(
-  appointment: Pick<Appointment, 'status' | 'startMinutes' | 'totalDurationMinutes'>,
+  appointment: Pick<
+    Appointment,
+    'status' | 'startMinutes' | 'totalDurationMinutes' | 'timeUnknown' | 'time'
+  >,
   currentMinutes: number
 ): { timeState: AssistantVisitTimeState; timeStateLabelKa: string } {
-  const endMinutes = appointment.startMinutes + appointment.totalDurationMinutes;
-  if (appointment.status === 'completed' || endMinutes <= currentMinutes) {
+  if (appointment.status === 'completed') {
+    return {
+      timeState: 'completed',
+      timeStateLabelKa: 'დასრულებული / დრო გავიდა',
+    };
+  }
+  if (isTimeUnknown(appointment)) {
+    return {
+      timeState: 'upcoming',
+      timeStateLabelKa: 'დრო დასაზუსტებელია',
+    };
+  }
+  const safeDur = Math.max(0, Number(appointment.totalDurationMinutes) || 0);
+  const endMinutes = appointment.startMinutes + safeDur;
+  if (endMinutes <= currentMinutes) {
     return {
       timeState: 'completed',
       timeStateLabelKa: 'დასრულებული / დრო გავიდა',
@@ -125,10 +147,10 @@ export function computeRemainingFreeSlotsToday(params: {
   }
 
   const busyIntervals = todayAppointments
-    .filter((a) => a.status !== 'cancelled' && a.status !== 'completed')
+    .filter((a) => a.status !== 'cancelled' && a.status !== 'completed' && !isTimeUnknown(a))
     .map((a) => ({
       start: a.startMinutes,
-      end: a.startMinutes + a.totalDurationMinutes,
+      end: a.startMinutes + Math.max(30, Number(a.totalDurationMinutes) || 0),
     }))
     .filter((iv) => iv.end > windowStart && iv.start < workEndMins)
     .sort((a, b) => a.start - b.start);
@@ -253,23 +275,35 @@ export function buildAssistantContextSnapshot(params: {
   const nonCancelled = appointments.filter((a) => a.status !== 'cancelled');
 
   const toSummary = (a: Appointment): AssistantAppointmentSummary => {
+    const unknownTime = isTimeUnknown(a);
+    const unknownService = isServiceUnknown(a);
+    const unknownPrice = isPriceUnknown(a);
+    const safeDur = unknownService ? 0 : Math.max(0, Number(a.totalDurationMinutes) || 0);
+
     const base: AssistantAppointmentSummary = {
       id: a.id,
       date: a.date,
-      startTime: minutesToTime(a.startMinutes),
-      endTime: minutesToTime(a.startMinutes + a.totalDurationMinutes),
-      durationMinutes: a.totalDurationMinutes,
+      startTime: unknownTime ? 'დრო დასაზუსტებელია' : minutesToTime(a.startMinutes),
+      endTime: unknownTime
+        ? ''
+        : safeDur > 0
+          ? minutesToTime(a.startMinutes + safeDur)
+          : '',
+      durationMinutes: safeDur,
       clientName: a.clientName,
       clientPhone: a.clientPhone,
       city: a.city,
       district: a.district,
       street: a.street,
-      services: a.serviceNames,
-      price: a.price,
-      travelMinutes: a.travelMinutes,
-      travelCost: a.travelCost,
-      parkingCost: a.parkingCost,
+      services: unknownService ? [] : a.serviceNames,
+      price: unknownPrice ? 0 : Number(a.price) || 0,
+      travelMinutes: unknownTime ? 0 : Number(a.travelMinutes) || 0,
+      travelCost: unknownTime ? 0 : Number(a.travelCost) || 0,
+      parkingCost: unknownTime || unknownService ? 0 : Number(a.parkingCost) || 0,
       status: a.status,
+      timeUnknown: unknownTime,
+      serviceUnknown: unknownService,
+      priceUnknown: unknownPrice,
     };
 
     if (a.date === todayIso) {
@@ -281,15 +315,22 @@ export function buildAssistantContextSnapshot(params: {
       base.timeStateLabelKa = 'დასრულებული / დრო გავიდა';
     } else {
       base.timeState = 'upcoming';
-      base.timeStateLabelKa = 'დარჩენილი / მომავალი';
+      base.timeStateLabelKa = unknownTime ? 'დრო დასაზუსტებელია' : 'დარჩენილი / მომავალი';
     }
 
     return base;
   };
 
-  const todayRaw = nonCancelled
-    .filter((a) => a.date === todayIso)
-    .sort((a, b) => a.startMinutes - b.startMinutes);
+  const sortByDateAndTime = (a: Appointment, b: Appointment) => {
+    const byDate = a.date.localeCompare(b.date);
+    if (byDate !== 0) return byDate;
+    const aTbd = isTimeUnknown(a);
+    const bTbd = isTimeUnknown(b);
+    if (aTbd !== bTbd) return aTbd ? 1 : -1;
+    return a.startMinutes - b.startMinutes;
+  };
+
+  const todayRaw = nonCancelled.filter((a) => a.date === todayIso).sort(sortByDateAndTime);
 
   const todayAppointments = todayRaw.map(toSummary);
 
@@ -312,19 +353,28 @@ export function buildAssistantContextSnapshot(params: {
 
   const thisMonthAppointments = nonCancelled
     .filter((a) => a.date.startsWith(currentMonthKey))
-    .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+    .sort(sortByDateAndTime)
     .slice(0, 80)
     .map(toSummary);
 
   const upcomingAppointments = nonCancelled
     .filter((a) => a.date > todayIso)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+    .sort(sortByDateAndTime)
     .slice(0, 40)
     .map(toSummary);
 
   const computeTotals = (list: Appointment[]) => {
-    const gross = roundMoney(list.reduce((s, a) => s + a.price, 0));
-    const expenses = roundMoney(list.reduce((s, a) => s + a.travelCost + a.parkingCost, 0));
+    const gross = roundMoney(
+      list.reduce((s, a) => s + (isPriceUnknown(a) ? 0 : Number(a.price) || 0), 0)
+    );
+    const expenses = roundMoney(
+      list.reduce(
+        (s, a) =>
+          s +
+          (isTimeUnknown(a) ? 0 : (Number(a.travelCost) || 0) + (Number(a.parkingCost) || 0)),
+        0
+      )
+    );
     return {
       visitsCount: list.length,
       grossGel: gross,
@@ -338,6 +388,7 @@ export function buildAssistantContextSnapshot(params: {
 
   const activeCar =
     settings.cars.find((c) => c.id === settings.activeCarId) || settings.cars[0] || null;
+  const daysOff = Array.isArray(settings.daysOff) ? settings.daysOff : [...DEFAULT_DAYS_OFF];
 
   return {
     currentDate: todayIso,
@@ -346,6 +397,7 @@ export function buildAssistantContextSnapshot(params: {
     tbilisiDateTime: tbilisi.formatted,
     currentMonthYear: formatMonthYearKa(currentMonthKey),
     totalClientsCount: clients.length,
+    daysOff,
     workingHours: {
       start: settings.workStartTime,
       end: settings.workEndTime,
@@ -397,8 +449,18 @@ export function buildAssistantContextSnapshot(params: {
 }
 
 export function buildAssistantSystemPrompt(context: AssistantContextSnapshot): string {
-  const formatAptLine = (a: AssistantAppointmentSummary) =>
-    `${a.date} ${a.startTime}-${a.endTime} | ${a.clientName} (${a.district || a.city}) | ${a.services.join(', ')} | ${a.price}₾ | status:${a.status}${a.timeStateLabelKa ? ` | დროის სტატუსი:${a.timeState} (${a.timeStateLabelKa})` : ''} | id:${a.id}`;
+  const formatAptLine = (a: AssistantAppointmentSummary) => {
+    const timePart = a.timeUnknown
+      ? 'დრო დასაზუსტებელია'
+      : a.endTime
+        ? `${a.startTime}-${a.endTime}`
+        : a.startTime;
+    const servicePart = a.serviceUnknown || a.services.length === 0
+      ? 'სერვისი დასაზუსტებელია'
+      : a.services.join(', ');
+    const pricePart = a.priceUnknown ? 'თანხა დასაზუსტებელია' : `${a.price}₾`;
+    return `${a.date} ${timePart} | ${a.clientName} (${a.district || a.city}) | ${servicePart} | ${pricePart} | status:${a.status}${a.timeStateLabelKa ? ` | დროის სტატუსი:${a.timeState} (${a.timeStateLabelKa})` : ''} | id:${a.id}`;
+  };
 
   const todayCompleted = context.todayAppointments.filter((a) => a.timeState === 'completed');
   const todayInProgress = context.todayAppointments.filter((a) => a.timeState === 'in_progress');
@@ -433,20 +495,22 @@ export function buildAssistantSystemPrompt(context: AssistantContextSnapshot): s
   const clientLines =
     context.clients
       .slice(0, 35)
-      .map((c) => `${c.name} (${c.district || c.city}, ${c.phone})`)
+      .map((c) => `${c.name} (${c.district || c.city}${c.phone ? `, ${c.phone}` : ''})`)
       .join('; ') || 'არ არის';
+  const daysOffLine = context.daysOff.length > 0 ? context.daysOff.join(', ') : 'არ არის';
 
   return `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
-გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, კლიენტები ან ციფრები.
+გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, მომხმარებლები ან ციფრები.
 
 === ზუსტი მიმდინარე დრო და სამუშაო ფანჯარა ===
 - currentDate: ${context.currentDate} | currentTime: ${context.currentTime} | სრული დრო: ${context.tbilisiDateTime}
 - მიმდინარე თვე/წელი: ${context.currentMonthYear}
+- დასვენების დღეები: ${daysOffLine}
 - სამუშაო საათები (რბილი ორიენტირი): ${context.workingHours.start} – ${context.workingHours.end}
 - სამუშაო დღის დასრულებამდე (${context.workingHours.end}-მდე) დარჩენილი ზუსტი დრო: ${context.remainingWorkMinutes} წუთი (${context.remainingWorkFormattedKa})
 - დღეს დარჩენილი თავისუფალი ფანჯრები (${context.currentTime}-დან ${context.workingHours.end}-მდე): ${freeSlotsLines}
-- სულ კლიენტები: ${context.totalClientsCount} | სისტემატური ინტერვალი: ${context.recurringIntervalDays.min}–${context.recurringIntervalDays.max} დღე
+- სულ მომხმარებლები: ${context.totalClientsCount} | სისტემატური ინტერვალი: ${context.recurringIntervalDays.min}–${context.recurringIntervalDays.max} დღე
 - სტატისტიკა: დღეს ${context.analytics.today.visitsCount} ვიზიტი (${context.analytics.today.grossGel}₾, წმინდა ${context.analytics.today.netProfitGel}₾) | ბოლო 7 დღე: ${context.analytics.last7Days.visitsCount} ვიზიტი (${context.analytics.last7Days.grossGel}₾) | ბოლო 30 დღე: ${context.analytics.last30Days.visitsCount} ვიზიტი (${context.analytics.last30Days.grossGel}₾)
 
 === დღევანდელი ვიზიტები (${context.currentDate}) რეალური დროის სტატუსით ===
@@ -470,9 +534,9 @@ ${todayUpcomingLines}
   - დაუყოვნებლივ დაემორჩილე — არ ეკამათო, უარი არ უთხრა და ხვალზე არ გადაამისამართო!
   - დაუდასტურე 1 მოკლე წინადადებით (მაგ.: „გასაგებია, გიხსნი დღევანდელ ახალ ჩაწერას!“) და დაუყოვნებლივ დააბრუნე შესაბამისი "action" ობიექტი ზუსტად ეკოს მოთხოვნილი თარიღით (და "allowOutsideHours": true თუ სამუშაო საათებს სცდება).
 
-=== სერვისები და კლიენტები ===
+=== სერვისები და მომხმარებლები ===
 - სერვისები: ${serviceLines}
-- კლიენტები: ${clientLines}
+- მომხმარებლები: ${clientLines}
 
 ამ თვის ჩაწერები (${context.currentMonthYear}):
 ${monthLines}
@@ -494,7 +558,8 @@ ${upcomingLines}
 როცა ეკო გთხოვს რაიმეს გახსნას, დამატებას, რედაქტირებას ან ნახვას, აუცილებლად დააბრუნე "action" (რომ აპლიკაციამ დაუყოვნებლივ ავტომატურად გახსნას სამუშაო სივრცეში!). თუ ეკო უბრალოდ კითხვას სვამს და ეკრანის გახსნას არ ითხოვს, დააყენე "action": null.
 
 მხარდაჭერილი ავტომატური action ტიპები და payload ველები:
-1. "open_new_booking": { "date": "YYYY-MM-DD", "time": "HH:MM", "clientName": "...", "district": "...", "serviceIds": ["srv-id"], "allowOutsideHours": true|false }
+1. "open_new_booking": { "date": "YYYY-MM-DD", "time": "HH:MM", "clientName": "...", "district": "...", "serviceIds": ["srv-id"], "timeUnknown": true|false, "serviceUnknown": true|false, "allowOutsideHours": true|false }
+   - მოქნილი/დასაზუსტებელი ჩაწერა: თუ ეკო ამბობს, რომ დრო ჯერ უცნობია/არ იცის (მაგ. „ხვალ ჩამიწერე ვიკა, დრო და სერვისი ჯერ არ ვიცი“), დააყენე "timeUnknown": true (და "time" გამოტოვე), ხოლო თუ სერვისი/ფასი ჯერ უცნობია, დააყენე "serviceUnknown": true (და "serviceIds" გამოტოვე)! ჩაწერისთვის მხოლოდ თარიღი და მომხმარებელი საკმარისია.
 2. "open_edit_booking": { "appointmentId": "...", "clientName": "...", "date": "YYYY-MM-DD" }
 3. "open_schedule": { "date": "YYYY-MM-DD" }
 4. "open_bookings": {}
@@ -530,7 +595,7 @@ export function getDefaultActionLabelKa(
     case 'open_clients':
     case 'open_districts': {
       const target = payload?.search || payload?.district;
-      return target ? `კლიენტები: ${target}` : 'კლიენტების ნახვა';
+      return target ? `მომხმარებლები: ${target}` : 'მომხმარებლების ნახვა';
     }
     case 'open_stats':
       return 'სტატისტიკის ნახვა';
@@ -628,8 +693,21 @@ export function sanitizeAssistantAction(rawItem: unknown): AssistantAction | nul
     payload.allowOutsideHours = rawAllowOutside;
   }
 
+  const rawTimeUnknown = rawPayload.timeUnknown ?? obj.timeUnknown;
+  if (typeof rawTimeUnknown === 'boolean') {
+    payload.timeUnknown = rawTimeUnknown;
+    if (rawTimeUnknown) {
+      delete payload.time;
+    }
+  }
+
+  const rawServiceUnknown = rawPayload.serviceUnknown ?? obj.serviceUnknown;
+  if (typeof rawServiceUnknown === 'boolean') {
+    payload.serviceUnknown = rawServiceUnknown;
+  }
+
   const rawServiceIds = rawPayload.serviceIds ?? obj.serviceIds;
-  if (Array.isArray(rawServiceIds)) {
+  if (Array.isArray(rawServiceIds) && !payload.serviceUnknown) {
     const cleanedIds = rawServiceIds
       .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
       .map((s) => s.trim().slice(0, 80))
@@ -659,6 +737,12 @@ export function sanitizeAssistantAction(rawItem: unknown): AssistantAction | nul
   if (payload.clientPhone) action.clientPhone = payload.clientPhone;
   if (payload.district) action.district = payload.district;
   if (payload.serviceIds) action.serviceIds = payload.serviceIds;
+  if (typeof payload.timeUnknown === 'boolean') {
+    action.timeUnknown = payload.timeUnknown;
+  }
+  if (typeof payload.serviceUnknown === 'boolean') {
+    action.serviceUnknown = payload.serviceUnknown;
+  }
   if (typeof payload.allowOutsideHours === 'boolean') {
     action.allowOutsideHours = payload.allowOutsideHours;
   }

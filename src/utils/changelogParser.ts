@@ -16,6 +16,7 @@ export interface ReleaseEntry {
   htmlUrl?: string;
   apkDownloadUrl?: string;
   otaBundleUrl?: string | null;
+  otaChecksum?: string | null;
   source: 'github' | 'local';
 }
 

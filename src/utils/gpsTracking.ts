@@ -4,6 +4,7 @@ import {
   GpsCoordinates,
   GpsDelayAlert,
 } from '../types';
+import { isTimeUnknown } from './flexibleBooking';
 
 export const ARRIVAL_RADIUS_METERS = 200;
 export const DEPARTURE_RADIUS_METERS = 400;
@@ -94,6 +95,7 @@ export function evaluateGpsTrackingState(
       (a) =>
         a.date === todayIso &&
         a.status === 'scheduled' &&
+        !isTimeUnknown(a) &&
         !alreadyAutoCompletedIds.has(a.id) &&
         Number.isFinite(a.lat) &&
         Number.isFinite(a.lng)

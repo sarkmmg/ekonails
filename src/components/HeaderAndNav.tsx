@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   CalendarDays,
   Users,
@@ -12,9 +12,15 @@ import {
   Sparkles,
   MapPin,
   Cloud,
+  Menu,
+  X,
+  Flower2,
+  Car,
+  Bot,
 } from 'lucide-react';
-import { TabId, ThemeMode } from '../types';
+import { SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
+import { getCurrentAppVersion } from '../services/updater';
 import { EkoLogo } from './EkoLogo';
 
 interface TopBarProps {
@@ -22,6 +28,7 @@ interface TopBarProps {
   onToggleTheme: () => void;
   onGoHome: () => void;
   onOpenSettings: () => void;
+  onOpenMobileDrawer: () => void;
   isSettingsOpen: boolean;
   settingsTitle?: string;
   onSettingsBack?: () => void;
@@ -39,6 +46,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleTheme,
   onGoHome,
   onOpenSettings,
+  onOpenMobileDrawer,
   isSettingsOpen,
   settingsTitle,
   onSettingsBack,
@@ -62,12 +70,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     <header className="md:hidden sticky top-0 z-30 bg-surface/95 backdrop-blur-md border-b border-outline pt-[var(--app-safe-top)]">
       <div className="max-w-6xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
         {isSettingsOpen ? (
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={onSettingsBack}
               aria-label={ka.nav.back}
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -76,32 +84,60 @@ export const TopBar: React.FC<TopBarProps> = ({
             </h1>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={onGoHome}
-            aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-xl py-1 pr-2 -ml-1 pl-1 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all"
-          >
-            <EkoLogo className="w-9 h-9 sm:w-10 sm:h-10 shrink-0" />
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[20px] sm:text-[22px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
-                {ka.app.brand}
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container/90 text-on-primary-container border border-primary/20 shrink-0">
-                {ka.app.subtitle}
-              </span>
-            </div>
-          </button>
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onOpenMobileDrawer}
+              aria-label="მენიუს გახსნა"
+              data-testid="mobile-drawer-open-btn"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant active:scale-[0.96] transition-all shrink-0 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onGoHome}
+              aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
+              className="flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-2 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all"
+            >
+              <EkoLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
+                  {ka.app.brand}
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container/90 text-on-primary-container border border-primary/20 shrink-0">
+                  {ka.app.subtitle}
+                </span>
+              </div>
+            </button>
+          </div>
         )}
 
         <div className="flex items-center gap-2 shrink-0">
+          {isSettingsOpen && (
+            <button
+              type="button"
+              onClick={onOpenMobileDrawer}
+              aria-label="მენიუს გახსნა"
+              data-testid="mobile-drawer-open-settings-btn"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={ka.nav.toggleTheme}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer"
           >
-            {theme === 'dark' ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+            {theme === 'dark' ? (
+              <Sun className="w-[18px] h-[18px]" />
+            ) : (
+              <Moon className="w-[18px] h-[18px]" />
+            )}
           </button>
 
           {!isSettingsOpen && (
@@ -110,7 +146,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={onSyncClick || onOpenSettings}
               aria-label={`${ka.nav.settings} (${syncLabel})`}
               title={`${ka.nav.settings} • ${syncLabel}`}
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer"
             >
               <Settings className="w-[18px] h-[18px]" />
               <span
@@ -125,13 +161,19 @@ export const TopBar: React.FC<TopBarProps> = ({
   );
 };
 
-interface DesktopSidebarProps {
+export interface UnifiedNavProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   onGoHome: () => void;
   onOpenNewBooking: () => void;
   onOpenSettings: () => void;
+  onOpenServicesDirect: () => void;
+  onOpenTransportDirect: () => void;
+  onOpenImporterDirect: () => void;
+  onOpenBackupDirect: () => void;
   isSettingsOpen: boolean;
+  settingsSubPage: SettingsSubPage;
+  activeSettingsFocus?: 'services' | 'backup' | null;
   isAssistantOpen: boolean;
   onToggleAssistant: () => void;
   theme: ThemeMode;
@@ -143,6 +185,11 @@ interface DesktopSidebarProps {
     upcomingBookings: number;
     clientsCount: number;
   };
+}
+
+interface MobileNavigationDrawerProps extends UnifiedNavProps {
+  isOpen: boolean;
+  onClose: () => void;
 }
 
 interface MobileNavProps {
@@ -158,33 +205,54 @@ const MOBILE_NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'schedule', label: ka.nav.schedule, icon: CalendarDays },
-  { id: 'clients', label: ka.nav.districts, icon: Users },
+  { id: 'clients', label: ka.nav.clients, icon: Users },
   { id: 'bookings', label: ka.nav.bookings, icon: ClipboardList },
   { id: 'analytics', label: ka.nav.analytics, icon: BarChart3 },
 ];
 
-export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
+interface NavigationMenuContentProps extends UnifiedNavProps {
+  onAfterNavigate?: () => void;
+  showCloseButton?: boolean;
+  onClose?: () => void;
+}
+
+const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
   activeTab,
   onSelectTab,
   onGoHome,
   onOpenNewBooking,
   onOpenSettings,
+  onOpenServicesDirect,
+  onOpenTransportDirect,
+  onOpenImporterDirect,
+  onOpenBackupDirect,
   isSettingsOpen,
+  settingsSubPage,
+  activeSettingsFocus,
   isAssistantOpen,
   onToggleAssistant,
   theme,
   onToggleTheme,
   userEmail,
   isOnline,
+  onAfterNavigate,
+  showCloseButton,
+  onClose,
 }) => {
   const isCloudSignedIn = Boolean(userEmail);
+  const appVersion = getCurrentAppVersion();
   const syncLabel = !isOnline
     ? ka.app.syncOffline
     : isCloudSignedIn
       ? 'Google Sync'
       : ka.app.syncLocal;
 
-  const navItems: Array<{
+  const wrap = (fn: () => void) => () => {
+    fn();
+    onAfterNavigate?.();
+  };
+
+  const mainNavItems: Array<{
     key: string;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
@@ -196,144 +264,217 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       label: ka.nav.schedule,
       icon: CalendarDays,
       active: !isSettingsOpen && activeTab === 'schedule',
-      onClick: () => onSelectTab('schedule'),
+      onClick: wrap(() => onSelectTab('schedule')),
     },
     {
       key: 'bookings',
       label: ka.nav.bookings,
       icon: ClipboardList,
       active: !isSettingsOpen && activeTab === 'bookings',
-      onClick: () => onSelectTab('bookings'),
+      onClick: wrap(() => onSelectTab('bookings')),
     },
     {
       key: 'clients',
       label: ka.nav.clients,
       icon: Users,
       active: !isSettingsOpen && activeTab === 'clients',
-      onClick: () => onSelectTab('clients'),
+      onClick: wrap(() => onSelectTab('clients')),
     },
     {
       key: 'districts',
       label: 'უბნები',
       icon: MapPin,
       active: !isSettingsOpen && activeTab === 'districts',
-      onClick: () => onSelectTab('districts'),
+      onClick: wrap(() => onSelectTab('districts')),
     },
     {
       key: 'analytics',
       label: ka.nav.analytics,
       icon: BarChart3,
       active: !isSettingsOpen && activeTab === 'analytics',
-      onClick: () => onSelectTab('analytics'),
+      onClick: wrap(() => onSelectTab('analytics')),
+    },
+  ];
+
+  const shortcutItems: Array<{
+    key: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    active: boolean;
+    onClick: () => void;
+    badge?: string;
+  }> = [
+    {
+      key: 'shortcut-services',
+      label: 'სერვისები და ფასები',
+      icon: Flower2,
+      active: isSettingsOpen && settingsSubPage === 'services',
+      onClick: wrap(onOpenServicesDirect),
     },
     {
-      key: 'settings',
+      key: 'shortcut-transport',
+      label: 'ტრანსპორტი და ხარჯები',
+      icon: Car,
+      active: isSettingsOpen && settingsSubPage === 'transport',
+      onClick: wrap(onOpenTransportDirect),
+    },
+    {
+      key: 'shortcut-import',
+      label: 'ტექსტიდან იმპორტი (AI)',
+      icon: Sparkles,
+      active: isSettingsOpen && settingsSubPage === 'import',
+      onClick: wrap(onOpenImporterDirect),
+    },
+    {
+      key: 'shortcut-backup',
+      label: 'რეზერვი და სინქრონიზაცია',
+      icon: Cloud,
+      active:
+        isSettingsOpen && settingsSubPage === 'hub' && activeSettingsFocus === 'backup',
+      onClick: wrap(onOpenBackupDirect),
+    },
+    {
+      key: 'shortcut-assistant',
+      label: ka.assistant.title,
+      icon: Bot,
+      active: isAssistantOpen,
+      onClick: wrap(onToggleAssistant),
+      badge: 'AI',
+    },
+    {
+      key: 'shortcut-settings',
       label: ka.nav.settings,
       icon: Settings,
-      active: isSettingsOpen,
-      onClick: onOpenSettings,
+      active:
+        isSettingsOpen &&
+        settingsSubPage === 'hub' &&
+        activeSettingsFocus !== 'backup',
+      onClick: wrap(onOpenSettings),
     },
   ];
 
   return (
-    <aside className="hidden md:flex flex-col w-[224px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3.5 py-5 justify-between select-none">
-      {/* Top: Brand + Primary CTA + Vertical Nav */}
-      <div className="space-y-5 overflow-y-auto no-scrollbar">
-        {/* Top brand row: clickable miniature EkoNails rose-gold icon + EkoNails + soft blush pill ეკო */}
-        <button
-          type="button"
-          onClick={onGoHome}
-          aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
-          className="w-full flex items-center gap-2.5 px-1.5 py-1 rounded-xl text-left cursor-pointer hover:bg-surface-variant/70 active:scale-[0.98] transition-all"
-        >
-          <EkoLogo className="w-8 h-8 shrink-0" />
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[17px] font-extrabold tracking-[-0.02em] leading-none text-on-surface truncate">
-              {ka.app.brand}
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] shrink-0">
-              {ka.app.subtitle}
-            </span>
-          </div>
-        </button>
+    <div className="flex flex-col h-full justify-between select-none">
+      {/* Top: Brand + Primary CTA + Sections */}
+      <div className="space-y-4 overflow-y-auto no-scrollbar pr-0.5">
+        {/* Brand Row */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={wrap(onGoHome)}
+            aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
+            className="flex-1 min-w-0 flex items-center gap-2.5 px-1.5 py-1 rounded-xl text-left cursor-pointer hover:bg-surface-variant/70 active:scale-[0.98] transition-all"
+          >
+            <EkoLogo className="w-8 h-8 shrink-0" />
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[17px] font-extrabold tracking-[-0.02em] leading-none text-on-surface truncate">
+                {ka.app.brand}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] shrink-0">
+                {ka.app.subtitle}
+              </span>
+            </div>
+          </button>
+
+          {showCloseButton && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="მენიუს დახურვა"
+              data-testid="mobile-drawer-close-btn"
+              className="w-9 h-9 rounded-xl bg-surface-variant/80 hover:bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
 
         {/* Prominent full-width terracotta CTA button: + ახალი ჩაწერა */}
         <button
           type="button"
-          onClick={onOpenNewBooking}
+          onClick={wrap(onOpenNewBooking)}
           className="w-full py-2.5 px-3.5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-[0_2px_8px_rgba(158,82,66,0.25)] active:scale-[0.99] transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
           <span className="whitespace-nowrap">{ka.nav.addBooking}</span>
         </button>
 
-        {/* 5 Vertical Studio Nav Items */}
-        <nav aria-label="მთავარი მენიუ" className="space-y-1">
-          {navItems.map((item) => {
+        {/* Section 1: მთავარი */}
+        <nav aria-label="მთავარი მენიუ" className="space-y-0.5">
+          <div className="px-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wider text-on-surface-variant/80">
+            მთავარი
+          </div>
+          {mainNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={item.onClick}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors cursor-pointer ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer ${
                   item.active
                     ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
                     : 'text-on-surface-variant hover:bg-surface-variant/80 hover:text-on-surface'
                 }`}
               >
-                <Icon className="w-[17px] h-[17px] shrink-0" />
+                <Icon className="w-[16px] h-[16px] shrink-0" />
                 <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Section 2: სწრაფი მიმართვები */}
+        <nav aria-label="სწრაფი მიმართვები" className="space-y-0.5 pt-2 border-t border-outline/75">
+          <div className="px-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wider text-on-surface-variant/80">
+            სწრაფი მიმართვები
+          </div>
+          {shortcutItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={item.onClick}
+                data-testid={item.key}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                  item.active
+                    ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
+                    : 'text-on-surface-variant hover:bg-surface-variant/80 hover:text-on-surface'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-[15px] h-[15px] shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge && (
+                  <span className="text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded-md bg-primary-container/80 text-on-primary-container shrink-0">
+                    {item.badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
       </div>
 
-      {/* Bottom Footer: Compact AI Assistant trigger + Google Sync pill & square theme switcher */}
-      <div className="pt-3.5 border-t border-outline space-y-2.5">
-        <button
-          type="button"
-          onClick={onToggleAssistant}
-          aria-pressed={isAssistantOpen}
-          className={`w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border transition-colors cursor-pointer ${
-            isAssistantOpen
-              ? 'bg-[#9E5242] text-white border-[#9E5242]'
-              : 'bg-[#FAF7F4] dark:bg-[#211B18] text-on-surface border-outline hover:border-[#9E5242]/45'
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Sparkles
-              className={`w-3.5 h-3.5 shrink-0 ${
-                isAssistantOpen ? 'text-white' : 'text-[#9E5242] dark:text-[#F2B5A7]'
-              }`}
-            />
-            <span className="truncate">{ka.nav.aiAssistant}</span>
-          </span>
-          <span
-            className={`text-[10px] font-bold tracking-wide shrink-0 ${
-              isAssistantOpen ? 'text-white/85' : 'text-[#9E5242] dark:text-[#F2B5A7]'
-            }`}
-          >
-            AI
-          </span>
-        </button>
-
+      {/* Bottom Footer: Google account status, theme toggle, app version */}
+      <div className="pt-3 mt-3 border-t border-outline space-y-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={onOpenSettings}
+            onClick={wrap(onOpenBackupDirect)}
             title={userEmail || syncLabel}
             className={`flex-1 min-w-0 h-9 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               !isOnline
                 ? 'bg-tight-container text-on-tight-container'
                 : isCloudSignedIn
                   ? 'bg-fits-container text-on-fits-container'
-                  : 'bg-fits-container/80 text-on-fits-container'
+                  : 'bg-surface-variant text-on-surface-variant hover:text-on-surface'
             }`}
           >
             <Cloud className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{syncLabel}</span>
+            <span className="truncate">{userEmail ? userEmail : syncLabel}</span>
           </button>
 
           <button
@@ -350,8 +491,84 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             )}
           </button>
         </div>
+
+        <div className="flex items-center justify-between px-1 text-[11px] text-on-surface-variant/80">
+          <span className="truncate">
+            {isCloudSignedIn ? 'Google ანგარიში ჩართულია' : 'ლოკალური რეჟიმი'}
+          </span>
+          <span className="font-semibold tabular-nums shrink-0">v{appVersion}</span>
+        </div>
       </div>
+    </div>
+  );
+};
+
+export const DesktopSidebar: React.FC<UnifiedNavProps> = (props) => {
+  return (
+    <aside
+      aria-label="გვერდითი ნავიგაცია"
+      className="hidden md:flex flex-col w-[248px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3.5 py-4"
+    >
+      <NavigationMenuContent {...props} />
     </aside>
+  );
+};
+
+/**
+ * Mobile Left Slide-Out Navigation Drawer ('გარმოშკა', < 768px ONLY).
+ */
+export const MobileNavigationDrawer: React.FC<MobileNavigationDrawerProps> = ({
+  isOpen,
+  onClose,
+  ...navProps
+}) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  return (
+    <div
+      aria-hidden={!isOpen}
+      data-testid="mobile-navigation-drawer"
+      className={`md:hidden fixed inset-0 z-50 transition-opacity duration-200 ${
+        isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+      }`}
+    >
+      {/* Dimmed Backdrop */}
+      <div
+        onClick={onClose}
+        data-testid="mobile-drawer-backdrop"
+        className="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
+      />
+
+      {/* Slide-out Left Drawer Panel */}
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="მთავარი მენიუ"
+        className={`relative h-full w-[286px] max-w-[85vw] bg-[#FFFFFF] dark:bg-[#161210] border-r border-outline shadow-2xl px-3.5 pb-[max(14px,env(safe-area-inset-bottom))] pt-[calc(14px+var(--app-safe-top))] transform transition-transform duration-200 ease-out ${
+          isOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <NavigationMenuContent
+          {...navProps}
+          onAfterNavigate={onClose}
+          showCloseButton
+          onClose={onClose}
+        />
+      </aside>
+    </div>
   );
 };
 
@@ -372,7 +589,7 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
       aria-label="ქვედა ნავიგაცია"
       className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))]"
     >
-      <div className="max-w-md mx-auto h-12 px-1 flex items-center justify-between gap-0.5">
+      <div className="max-w-md mx-auto h-12 px-0.5 flex items-center justify-between gap-0">
         <div className="flex-1 min-w-0 flex items-center">
           {leftItems.map((item) => {
             const Icon = item.icon;
@@ -382,12 +599,14 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex-1 min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors ${
+                className={`${
+                  item.id === 'clients' ? 'flex-[1.25]' : 'flex-[0.85]'
+                } min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <Icon className="w-[19px] h-[19px] shrink-0" />
-                <span className="text-[10px] tracking-tight leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                <span className="text-[9.5px] tracking-tighter leading-tight font-semibold whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>
@@ -396,12 +615,12 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
         </div>
 
         {/* Elevated Center + FAB — neatly proportioned for the compact bar */}
-        <div className="w-[56px] shrink-0 flex items-center justify-center">
+        <div className="w-[52px] shrink-0 flex items-center justify-center">
           <button
             type="button"
             onClick={onOpenNewBooking}
             aria-label={ka.nav.addBooking}
-            className="-mt-3 w-12 h-12 shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_16px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform"
+            className="-mt-3 w-12 h-12 shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_16px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform cursor-pointer"
           >
             <Plus className="w-[22px] h-[22px] stroke-[2.5]" />
           </button>
@@ -417,12 +636,12 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex-1 min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors ${
+                className={`flex-1 min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <Icon className="w-[19px] h-[19px] shrink-0" />
-                <span className="text-[10px] tracking-tight leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                <span className="text-[9.5px] tracking-tighter leading-tight font-semibold whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>

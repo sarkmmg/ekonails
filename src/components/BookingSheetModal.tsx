@@ -41,6 +41,12 @@ import {
   checkWorkingHoursViolation,
   findDistrictSmartSuggestions,
 } from '../utils/smartScheduling';
+import {
+  isPriceUnknown,
+  isServiceUnknown,
+  isTimeUnknown,
+  TBD_BADGE_LABELS,
+} from '../utils/flexibleBooking';
 import { getLocalIsoDate } from '../data/sampleData';
 import { computeRouteWithFallback, fetchPlaceAutocomplete } from '../services/routing';
 import {
@@ -105,7 +111,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const [accessNotes, setAccessNotes] = useState('');
   const [date, setDate] = useState(initialDate);
   const [timeStr, setTimeStr] = useState('12:00');
+  const [timeUnknown, setTimeUnknown] = useState(false);
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [serviceUnknown, setServiceUnknown] = useState(false);
   const [autoFilledServices, setAutoFilledServices] = useState(false);
   const [useBuffer, setUseBuffer] = useState(false);
   const [paidParking, setPaidParking] = useState(settings.transportMode === 'car');
@@ -144,58 +152,81 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
         : [];
 
     if (editingAppointment) {
+      const editTimeTbd = isTimeUnknown(editingAppointment);
+      const editServiceTbd = isServiceUnknown(editingAppointment);
       setClientMode(editingAppointment.clientId ? 'existing' : 'new');
       setSelectedClientId(editingAppointment.clientId || '');
       setClientName(editingAppointment.clientName);
       setClientPhone(editingAppointment.clientPhone);
-      setCity(editingAppointment.city);
+      setCity(editingAppointment.city || 'თბილისი');
       setDistrict(editingAppointment.district);
       setStreet(editingAppointment.street);
       setApartment(editingAppointment.apartment);
       setAccessNotes(editingAppointment.accessNotes);
       setDate(editingAppointment.date);
-      setTimeStr(minutesToTime(editingAppointment.startMinutes));
-      setSelectedServiceIds(
-        editingAppointment.serviceIds.length ? editingAppointment.serviceIds : services[0] ? [services[0].id] : []
-      );
+      setTimeUnknown(editTimeTbd);
+      setTimeStr(editTimeTbd ? '' : minutesToTime(editingAppointment.startMinutes));
+      setServiceUnknown(editServiceTbd);
+      setSelectedServiceIds(editServiceTbd ? [] : editingAppointment.serviceIds);
       setAutoFilledServices(false);
       setUseBuffer(editingAppointment.useBuffer);
       setPaidParking(editingAppointment.paidParking);
       setNotes(editingAppointment.notes);
     } else if (prefillClient) {
+      const aiTimeTbd = Boolean(aiPrefill?.timeUnknown);
+      const aiServiceTbd = Boolean(aiPrefill?.serviceUnknown);
       setClientMode('existing');
       setSelectedClientId(prefillClient.id);
       setClientName(prefillClient.name);
       setClientPhone(prefillClient.phone);
-      setCity(prefillClient.city);
+      setCity(prefillClient.city || 'თბილისი');
       setDistrict(aiPrefill?.district || prefillClient.district);
       setStreet(prefillClient.street);
       setApartment(prefillClient.apartment);
       setAccessNotes(prefillClient.accessNotes);
       setDate(initialDate);
-      setTimeStr(minutesToTime(initialStartMinutes ?? 720));
+      setTimeUnknown(aiTimeTbd);
+      setTimeStr(aiTimeTbd ? '' : minutesToTime(initialStartMinutes ?? 720));
+      setServiceUnknown(aiServiceTbd);
       const regIds = resolveRegularServiceIds(prefillClient);
       setSelectedServiceIds(
-        aiServiceIds.length > 0 ? aiServiceIds : regIds || (services[0] ? [services[0].id] : [])
+        aiServiceTbd
+          ? []
+          : aiServiceIds.length > 0
+            ? aiServiceIds
+            : regIds || (services[0] ? [services[0].id] : [])
       );
-      setAutoFilledServices(aiServiceIds.length === 0 && Boolean(regIds));
+      setAutoFilledServices(!aiServiceTbd && aiServiceIds.length === 0 && Boolean(regIds));
       setUseBuffer(false);
       setPaidParking(settings.transportMode === 'car');
       setNotes('');
-    } else if (aiPrefill && (aiPrefill.clientName || aiPrefill.district)) {
+    } else if (
+      aiPrefill &&
+      (aiPrefill.clientName || aiPrefill.district || aiPrefill.timeUnknown || aiPrefill.serviceUnknown)
+    ) {
+      const aiTimeTbd = Boolean(aiPrefill.timeUnknown);
+      const aiServiceTbd = Boolean(aiPrefill.serviceUnknown);
       setClientMode('new');
       setSelectedClientId('');
       setClientName(aiPrefill.clientName || '');
       setClientPhone('');
       setCity('თბილისი');
-      setDistrict(aiPrefill.district || 'საბურთალო');
+      setDistrict(aiPrefill.district || '');
       setStreet('');
       setApartment('');
       setAccessNotes('');
       setDate(initialDate);
-      setTimeStr(minutesToTime(initialStartMinutes ?? 710));
+      setTimeUnknown(aiTimeTbd);
+      setTimeStr(aiTimeTbd ? '' : minutesToTime(initialStartMinutes ?? 710));
+      setServiceUnknown(aiServiceTbd);
       setSelectedServiceIds(
-        aiServiceIds.length > 0 ? aiServiceIds : services[0] ? [services[0].id] : []
+        aiServiceTbd
+          ? []
+          : aiServiceIds.length > 0
+            ? aiServiceIds
+            : services[0]
+              ? [services[0].id]
+              : []
       );
       setAutoFilledServices(false);
       setUseBuffer(false);
@@ -208,13 +239,15 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setClientName(firstClient?.name || '');
       setClientPhone(firstClient?.phone || '');
       setCity(firstClient?.city || 'თბილისი');
-      setDistrict(firstClient?.district || 'საბურთალო');
+      setDistrict(firstClient?.district || '');
       setStreet(firstClient?.street || '');
       setApartment(firstClient?.apartment || '');
       setAccessNotes(firstClient?.accessNotes || '');
       setDate(initialDate);
+      setTimeUnknown(false);
       setTimeStr(minutesToTime(initialStartMinutes ?? 710));
       const regIds = resolveRegularServiceIds(firstClient);
+      setServiceUnknown(false);
       setSelectedServiceIds(
         aiServiceIds.length > 0 ? aiServiceIds : regIds || (services[0] ? [services[0].id] : [])
       );
@@ -269,56 +302,113 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
   const toggleService = (serviceId: string) => {
     setAutoFilledServices(false);
-    setSelectedServiceIds((prev) =>
-      prev.includes(serviceId) ? prev.filter((id) => id !== serviceId) : [...prev, serviceId]
-    );
+    setSelectedServiceIds((prev) => {
+      const next = prev.includes(serviceId)
+        ? prev.filter((id) => id !== serviceId)
+        : [...prev, serviceId];
+      setServiceUnknown(next.length === 0);
+      return next;
+    });
   };
 
+  const handleToggleTimeUnknown = () => {
+    setTimeUnknown((prev) => {
+      const next = !prev;
+      if (next) {
+        setTimeStr('');
+      } else if (!timeStr.trim()) {
+        setTimeStr('12:00');
+      }
+      return next;
+    });
+  };
+
+  const handleToggleServiceUnknown = () => {
+    setAutoFilledServices(false);
+    setServiceUnknown((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedServiceIds([]);
+      } else if (selectedServiceIds.length === 0 && services[0]) {
+        setSelectedServiceIds([services[0].id]);
+      }
+      return next;
+    });
+  };
+
+  const effectiveTimeUnknown = timeUnknown || !timeStr.trim();
+
   const selectedServices = useMemo(
-    () => services.filter((s) => selectedServiceIds.includes(s.id)),
-    [services, selectedServiceIds]
+    () => (serviceUnknown ? [] : services.filter((s) => selectedServiceIds.includes(s.id))),
+    [services, selectedServiceIds, serviceUnknown]
   );
 
+  const effectiveServiceUnknown = serviceUnknown || selectedServices.length === 0;
+
   const baseDuration = useMemo(
-    () => selectedServices.reduce((sum, s) => sum + s.durationMinutes, 0) || 60,
-    [selectedServices]
+    () => (effectiveServiceUnknown ? 0 : selectedServices.reduce((sum, s) => sum + s.durationMinutes, 0)),
+    [selectedServices, effectiveServiceUnknown]
   );
 
   const bufferDuration = useMemo(
-    () => selectedServices.reduce((sum, s) => sum + s.bufferMinutes, 0),
-    [selectedServices]
+    () => (effectiveServiceUnknown ? 0 : selectedServices.reduce((sum, s) => sum + s.bufferMinutes, 0)),
+    [selectedServices, effectiveServiceUnknown]
   );
 
-  const totalDuration = baseDuration + (useBuffer ? bufferDuration : 0);
+  const totalDuration = effectiveServiceUnknown ? 0 : baseDuration + (useBuffer ? bufferDuration : 0);
 
   const totalPrice = useMemo(
-    () => selectedServices.reduce((sum, s) => sum + s.price, 0),
-    [selectedServices]
+    () => (effectiveServiceUnknown ? 0 : selectedServices.reduce((sum, s) => sum + s.price, 0)),
+    [selectedServices, effectiveServiceUnknown]
   );
 
   const parkingCost = useMemo(
     () =>
-      calculateHourlyParking(
-        totalDuration,
-        settings.parkingRatePerHour,
-        settings.transportMode,
-        paidParking
-      ),
-    [totalDuration, settings.parkingRatePerHour, settings.transportMode, paidParking]
+      effectiveServiceUnknown || effectiveTimeUnknown
+        ? 0
+        : calculateHourlyParking(
+            totalDuration,
+            settings.parkingRatePerHour,
+            settings.transportMode,
+            paidParking
+          ),
+    [
+      totalDuration,
+      settings.parkingRatePerHour,
+      settings.transportMode,
+      paidParking,
+      effectiveServiceUnknown,
+      effectiveTimeUnknown,
+    ]
   );
 
   const targetCoords = useMemo(
-    () => resolveLocationCoords(city, district, street),
+    () => resolveLocationCoords(city || 'თბილისი', district, street),
     [city, district, street]
   );
 
-  const proposedStartMinutes = useMemo(() => timeToMinutes(timeStr), [timeStr]);
-
-  // Working hours validation
-  const workingHoursCheck = useMemo(
-    () => checkWorkingHoursViolation(proposedStartMinutes, totalDuration, settings),
-    [proposedStartMinutes, totalDuration, settings]
+  const proposedStartMinutes = useMemo(
+    () => (effectiveTimeUnknown ? 0 : timeToMinutes(timeStr)),
+    [timeStr, effectiveTimeUnknown]
   );
+
+  // Working hours validation (skipped when time is TBD)
+  const workingHoursCheck = useMemo(() => {
+    if (effectiveTimeUnknown) {
+      return {
+        isOutside: false,
+        workStartMinutes: timeToMinutes(settings.workStartTime || '09:00'),
+        workEndMinutes: timeToMinutes(settings.workEndTime || '21:00'),
+        workStartLabel: settings.workStartTime || '09:00',
+        workEndLabel: settings.workEndTime || '21:00',
+      };
+    }
+    return checkWorkingHoursViolation(
+      proposedStartMinutes,
+      Math.max(30, totalDuration),
+      settings
+    );
+  }, [proposedStartMinutes, totalDuration, settings, effectiveTimeUnknown]);
 
   // District-aware smart time suggestions (strictly within working hours)
   const todayIso = getLocalIsoDate(0);
@@ -327,10 +417,10 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const smartSuggestions = useMemo(
     () =>
       findDistrictSmartSuggestions({
-        city,
+        city: city || 'თბილისი',
         district,
         targetCoords,
-        totalDurationMinutes: totalDuration,
+        totalDurationMinutes: Math.max(60, totalDuration),
         appointments,
         settings,
         baseDateIso: todayIso,
@@ -366,7 +456,11 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
   // Fetch live Routes API estimates for Prev -> New and New -> Next (debounced & deduplicated)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || effectiveTimeUnknown) {
+      setLiveRouteFromPrev(null);
+      setLiveRouteToNext(null);
+      return;
+    }
     let active = true;
 
     const timer = window.setTimeout(() => {
@@ -401,6 +495,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     };
   }, [
     isOpen,
+    effectiveTimeUnknown,
     baseAnalysis.prevAppointment?.id,
     baseAnalysis.nextAppointment?.id,
     targetCoords.lat,
@@ -414,7 +509,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       analyzeBidirectionalFit({
         date,
         proposedStartMinutes,
-        totalDurationMinutes: totalDuration,
+        totalDurationMinutes: Math.max(30, totalDuration),
         targetCoords,
         dayAppointments: appointments,
         settings,
@@ -509,18 +604,19 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setValidationError(ka.booking.validationNameRequired);
       return null;
     }
-    if (!city.trim()) {
-      setValidationError(ka.booking.validationCityRequired);
-      return null;
-    }
-    if (selectedServices.length === 0) {
-      setValidationError(ka.booking.validationServiceRequired);
+    if (!date.trim()) {
+      setValidationError('მიუთითე ვიზიტის თარიღი');
       return null;
     }
 
     setValidationError(null);
-    const travel = analysis.travelFromPrev || { distanceKm: 4.0, durationMinutes: 14, source: 'offline' as const };
-    const travelCost = calculateTravelCost(travel.distanceKm, settings.transportMode, settings);
+    const resolvedCity = city.trim() || 'თბილისი';
+    const travel = effectiveTimeUnknown
+      ? { distanceKm: 0, durationMinutes: 0, source: 'offline' as const }
+      : analysis.travelFromPrev || { distanceKm: 4.0, durationMinutes: 14, source: 'offline' as const };
+    const travelCost = effectiveTimeUnknown
+      ? 0
+      : calculateTravelCost(travel.distanceKm, settings.transportMode, settings);
 
     let newClient: Client | undefined;
     let resolvedClientId = selectedClientId;
@@ -532,7 +628,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
         ownerId: settings.ownerId,
         name: clientName.trim(),
         phone: clientPhone.trim(),
-        city: city.trim(),
+        city: resolvedCity,
         district: district.trim(),
         street: street.trim(),
         apartment: apartment.trim(),
@@ -547,13 +643,25 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       };
     }
 
+    const keepExistingPrice =
+      effectiveServiceUnknown &&
+      editingAppointment &&
+      !isPriceUnknown(editingAppointment) &&
+      editingAppointment.price > 0;
+
+    const finalPrice = effectiveServiceUnknown
+      ? keepExistingPrice
+        ? editingAppointment.price
+        : 0
+      : totalPrice;
+
     const appointment: Appointment = {
       id: editingAppointment?.id || `apt-${Date.now()}`,
       ownerId: editingAppointment?.ownerId || settings.ownerId,
       clientId: resolvedClientId,
       clientName: clientName.trim(),
       clientPhone: clientPhone.trim(),
-      city: city.trim(),
+      city: resolvedCity,
       district: district.trim(),
       street: street.trim(),
       apartment: apartment.trim(),
@@ -561,22 +669,29 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       lat: targetCoords.lat,
       lng: targetCoords.lng,
       date,
-      startMinutes: proposedStartMinutes,
-      serviceIds: selectedServices.map((s) => s.id),
-      serviceNames: selectedServices.map((s) => s.name),
-      baseDurationMinutes: baseDuration,
-      bufferMinutes: bufferDuration,
-      useBuffer,
-      totalDurationMinutes: totalDuration,
-      paidParking: settings.transportMode === 'car' ? paidParking : false,
+      time: effectiveTimeUnknown ? '' : timeStr,
+      timeUnknown: effectiveTimeUnknown,
+      startMinutes: effectiveTimeUnknown ? 0 : proposedStartMinutes,
+      serviceIds: effectiveServiceUnknown ? [] : selectedServices.map((s) => s.id),
+      serviceNames: effectiveServiceUnknown ? [] : selectedServices.map((s) => s.name),
+      serviceUnknown: effectiveServiceUnknown,
+      priceUnknown: effectiveServiceUnknown && !keepExistingPrice,
+      baseDurationMinutes: effectiveServiceUnknown ? 0 : baseDuration,
+      bufferMinutes: effectiveServiceUnknown ? 0 : bufferDuration,
+      useBuffer: effectiveServiceUnknown ? false : useBuffer,
+      totalDurationMinutes: effectiveServiceUnknown ? 0 : totalDuration,
+      paidParking:
+        !effectiveTimeUnknown && !effectiveServiceUnknown && settings.transportMode === 'car'
+          ? paidParking
+          : false,
       parkingCost,
-      price: totalPrice,
+      price: finalPrice,
       travelKm: travel.distanceKm,
       travelMinutes: travel.durationMinutes,
       travelCost,
       travelSource: travel.source,
       transportMode: settings.transportMode,
-      calendarEventId: editingAppointment?.calendarEventId || '',
+      calendarEventId: effectiveTimeUnknown ? '' : editingAppointment?.calendarEventId || '',
       notes: notes.trim(),
       status: editingAppointment?.status || 'scheduled',
     };
@@ -833,7 +948,6 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                     label={ka.booking.cityLabel}
                     value={city}
                     placeholder={ka.booking.cityPlaceholder}
-                    required
                     localSuggestions={citySuggestions}
                     remoteFetcher={(q) =>
                       fetchPlaceAutocomplete({
@@ -928,6 +1042,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                           type="button"
                           onClick={() => {
                             setDate(sug.date);
+                            setTimeUnknown(false);
                             setTimeStr(minutesToTime(sug.startMinutes));
                           }}
                           className={`w-full px-3 py-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
@@ -981,13 +1096,13 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
               {/* Date & Start Time */}
               <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-3 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   <div className="min-w-0">
                     <label
                       htmlFor="booking-date"
                       className="block text-xs leading-snug font-semibold text-on-surface-variant mb-1.5"
                     >
-                      {ka.booking.dateLabel}
+                      {ka.booking.dateLabel} *
                     </label>
                     <input
                       id="booking-date"
@@ -998,25 +1113,52 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                     />
                   </div>
                   <div className="min-w-0">
-                    <label
-                      htmlFor="booking-time"
-                      className="block text-xs leading-snug font-semibold text-on-surface-variant mb-1.5"
-                    >
-                      {ka.booking.startTimeLabel}
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="booking-time"
+                        className="block text-xs leading-snug font-semibold text-on-surface-variant"
+                      >
+                        {ka.booking.startTimeLabel}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleToggleTimeUnknown}
+                        aria-pressed={effectiveTimeUnknown}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                          effectiveTimeUnknown
+                            ? 'bg-[#9E5242] text-white border-[#9E5242]'
+                            : 'bg-surface-variant text-on-surface-variant border-outline hover:text-on-surface'
+                        }`}
+                      >
+                        ⏰ დრო ჯერ უცნობია
+                      </button>
+                    </div>
                     <input
                       ref={timeInputRef}
                       id="booking-time"
                       type="time"
-                      value={timeStr}
-                      onChange={(e) => setTimeStr(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      disabled={timeUnknown}
+                      value={timeUnknown ? '' : timeStr}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTimeStr(val);
+                        setTimeUnknown(!val.trim());
+                      }}
+                      className={`w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40 ${
+                        timeUnknown ? 'opacity-50 cursor-not-allowed' : ''
+                      }`}
                     />
                   </div>
                 </div>
 
+                {effectiveTimeUnknown && (
+                  <div className="px-3 py-2 rounded-xl bg-tight-container/60 border border-tight/30 text-on-tight-container text-xs font-semibold">
+                    {TBD_BADGE_LABELS.time} — თარიღზე შეინახება და საათს მოგვიანებით დააზუსტებ.
+                  </div>
+                )}
+
                 {/* Inline Off-Hours Warning */}
-                {workingHoursCheck.isOutside && (
+                {!effectiveTimeUnknown && workingHoursCheck.isOutside && (
                   <div
                     role="alert"
                     className="rounded-2xl bg-tight-container border border-tight/40 p-3.5 text-on-tight-container space-y-2"
@@ -1083,7 +1225,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                   <p className="text-[11px] text-on-surface-variant">{ka.booking.parkingFreeHint}</p>
                 )}
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
                       {ka.booking.servicesSection}
@@ -1094,10 +1236,32 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-xs font-bold text-primary-deep tabular-nums shrink-0 md:hidden">
-                    {formatDurationKa(totalDuration)} · {totalPrice} {ka.units.gel}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleServiceUnknown}
+                      aria-pressed={effectiveServiceUnknown}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        effectiveServiceUnknown
+                          ? 'bg-[#9E5242] text-white border-[#9E5242]'
+                          : 'bg-surface-variant text-on-surface-variant border-outline hover:text-on-surface'
+                      }`}
+                    >
+                      💅 სერვისი და თანხა ჯერ უცნობია
+                    </button>
+                    <span className="text-xs font-bold text-primary-deep tabular-nums shrink-0 md:hidden">
+                      {effectiveServiceUnknown
+                        ? 'დასაზუსტებელი'
+                        : `${formatDurationKa(totalDuration)} · ${totalPrice} ${ka.units.gel}`}
+                    </span>
+                  </div>
                 </div>
+
+                {effectiveServiceUnknown && (
+                  <div className="px-3 py-2 rounded-xl bg-surface-variant/80 border border-outline text-xs font-medium text-on-surface-variant">
+                    {TBD_BADGE_LABELS.service} · {TBD_BADGE_LABELS.price}
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-2">
                   {services.map((srv) => {
@@ -1153,7 +1317,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium text-on-surface-variant">ხანგრძლივობა</div>
                   <div className="text-sm font-bold text-on-surface tabular-nums mt-0.5 truncate">
-                    {formatDurationKa(totalDuration)}
+                    {effectiveServiceUnknown ? 'დასაზუსტებელი' : formatDurationKa(totalDuration)}
                   </div>
                 </div>
                 <div className="min-w-0 border-l border-outline/80 pl-2.5">
@@ -1161,58 +1325,78 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                     {ka.booking.parkingEstimate}
                   </div>
                   <div className="text-sm font-bold text-on-surface tabular-nums mt-0.5">
-                    {parkingCost} {ka.units.gel}
+                    {effectiveServiceUnknown || effectiveTimeUnknown
+                      ? '—'
+                      : `${parkingCost} ${ka.units.gel}`}
                   </div>
                 </div>
                 <div className="min-w-0 border-l border-outline/80 pl-2.5">
                   <div className="text-[11px] font-medium text-on-surface-variant">ჯამი</div>
-                  <div className="text-base font-bold text-[#9E5242] dark:text-[#F2B5A7] tabular-nums mt-0.5">
-                    {totalPrice} {ka.units.gel}
+                  <div className="text-base font-bold text-[#9E5242] dark:text-[#F2B5A7] tabular-nums mt-0.5 truncate">
+                    {effectiveServiceUnknown ? 'დასაზუსტებელი' : `${totalPrice} ${ka.units.gel}`}
                   </div>
                 </div>
               </div>
 
-              {/* Bidirectional Smart Squeeze-In Feasibility Engine */}
-              <section
-                aria-label={ka.booking.gapEngineTitle}
-                className={`rounded-2xl border p-4 space-y-3 ${verdictStyle.box}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <VerdictIcon className="w-5 h-5 shrink-0" />
-                    <span className="text-sm font-bold truncate">{ka.booking.gapEngineTitle}</span>
+              {/* Bidirectional Smart Squeeze-In Feasibility Engine (or TBD Time Info Card) */}
+              {effectiveTimeUnknown ? (
+                <section
+                  aria-label="დრო დასაზუსტებელია"
+                  className="rounded-2xl border border-tight/35 bg-tight-container/50 p-4 space-y-2 text-on-tight-container"
+                >
+                  <div className="flex items-center gap-2 text-sm font-bold">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>{TBD_BADGE_LABELS.time}</span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-surface-card/85 text-on-surface shrink-0">
-                    {verdictStyle.label}
-                  </span>
-                </div>
+                  <p className="text-xs leading-relaxed opacity-90">
+                    ჩაწერის შესანახად მხოლოდ თარიღი და მომხმარებელი საკმარისია. როგორც კი ზუსტ საათსა და სერვისს დააზუსტებ, 1 დაჭერით (✏️) შეძლებ შევსებას და ავტომატურ დროის შემოწმებას.
+                  </p>
+                </section>
+              ) : (
+                <section
+                  aria-label={ka.booking.gapEngineTitle}
+                  className={`rounded-2xl border p-4 space-y-3 ${verdictStyle.box}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <VerdictIcon className="w-5 h-5 shrink-0" />
+                      <span className="text-sm font-bold truncate">{ka.booking.gapEngineTitle}</span>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-surface-card/85 text-on-surface shrink-0">
+                      {verdictStyle.label}
+                    </span>
+                  </div>
 
-                <p className="text-xs font-semibold leading-relaxed">{analysis.recommendation}</p>
+                  <p className="text-xs font-semibold leading-relaxed">{analysis.recommendation}</p>
 
-                {/* Step-by-step Georgian Math */}
-                <ul className="space-y-1 text-[11.5px] opacity-90 list-disc pl-4">
-                  {analysis.mathSteps.map((step, i) => (
-                    <li key={i} className="leading-relaxed">
-                      {step}
-                    </li>
-                  ))}
-                </ul>
+                  {/* Step-by-step Georgian Math */}
+                  <ul className="space-y-1 text-[11.5px] opacity-90 list-disc pl-4">
+                    {analysis.mathSteps.map((step, i) => (
+                      <li key={i} className="leading-relaxed">
+                        {step}
+                      </li>
+                    ))}
+                  </ul>
 
-                {/* 1-tap Shift Start when Previous Client (A) conflicts */}
-                {analysis.prevConflict && analysis.suggestedStartMinutes !== null && (
-                  <button
-                    type="button"
-                    onClick={() => setTimeStr(minutesToTime(analysis.suggestedStartMinutes!))}
-                    className="w-full h-10 px-4 rounded-xl bg-surface-card text-on-surface border border-outline font-bold text-xs flex items-center justify-center gap-2 hover:bg-surface-variant transition-colors cursor-pointer"
-                  >
-                    <Clock className="w-4 h-4 text-primary-deep" />
-                    <span>{ka.booking.shiftStartTo(minutesToTime(analysis.suggestedStartMinutes))}</span>
-                  </button>
-                )}
-              </section>
+                  {/* 1-tap Shift Start when Previous Client (A) conflicts */}
+                  {analysis.prevConflict && analysis.suggestedStartMinutes !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTimeUnknown(false);
+                        setTimeStr(minutesToTime(analysis.suggestedStartMinutes!));
+                      }}
+                      className="w-full h-10 px-4 rounded-xl bg-surface-card text-on-surface border border-outline font-bold text-xs flex items-center justify-center gap-2 hover:bg-surface-variant transition-colors cursor-pointer"
+                    >
+                      <Clock className="w-4 h-4 text-primary-deep" />
+                      <span>{ka.booking.shiftStartTo(minutesToTime(analysis.suggestedStartMinutes))}</span>
+                    </button>
+                  )}
+                </section>
+              )}
 
-              {/* Interactive Resolution Card — ONLY when requiredShiftBMinutes > 0 (never 0 სთ 0 წთ!) */}
-              {analysis.requiredShiftBMinutes > 0 && analysis.nextAppointment && (
+              {/* Interactive Resolution Card — ONLY when time is known and requiredShiftBMinutes > 0 */}
+              {!effectiveTimeUnknown && analysis.requiredShiftBMinutes > 0 && analysis.nextAppointment && (
                 <section
                   aria-label={ka.booking.resolutionTitle}
                   className="rounded-2xl bg-surface-variant/80 border border-conflict/35 p-4 space-y-3.5"
@@ -1356,18 +1540,22 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                 <div className="flex md:hidden items-center justify-between text-xs text-on-surface-variant tabular-nums">
                   <span>
                     {ka.booking.totalDuration}:{' '}
-                    <strong className="text-on-surface">{formatDurationKa(totalDuration)}</strong>
+                    <strong className="text-on-surface">
+                      {effectiveServiceUnknown ? 'დასაზუსტებელი' : formatDurationKa(totalDuration)}
+                    </strong>
                   </span>
                   <span>
                     {ka.booking.parkingEstimate}:{' '}
                     <strong className="text-on-surface">
-                      {parkingCost} {ka.units.gel}
+                      {effectiveServiceUnknown || effectiveTimeUnknown
+                        ? '—'
+                        : `${parkingCost} ${ka.units.gel}`}
                     </strong>
                   </span>
                   <span>
                     {ka.booking.totalPrice}:{' '}
                     <strong className="text-primary-deep text-sm">
-                      {totalPrice} {ka.units.gel}
+                      {effectiveServiceUnknown ? 'დასაზუსტებელი' : `${totalPrice} ${ka.units.gel}`}
                     </strong>
                   </span>
                 </div>

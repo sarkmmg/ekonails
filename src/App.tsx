@@ -66,6 +66,10 @@ import {
 } from './services/driveBackup';
 import { sendAssistantMessage } from './services/assistant';
 import {
+  fetchWhatsAppAvatar,
+  shouldAutoFetchWhatsAppAvatar,
+} from './services/whatsappAvatar';
+import {
   checkGpsAndNotificationPermissions,
   requestGpsAndNotificationPermissions,
   requestMicrophonePermission,
@@ -115,7 +119,18 @@ import {
   getClientScheduledAppointments,
   mergeClientWithIncoming,
 } from './utils/phoneMatch';
-import { DesktopSidebar, MobileBottomNav, TopBar } from './components/HeaderAndNav';
+import {
+  DEFAULT_DAYS_OFF,
+  isTimeUnknown,
+  REAL_SEED_MIGRATION_FLAG,
+  shouldMigrateLegacyDemoData,
+} from './utils/flexibleBooking';
+import {
+  DesktopSidebar,
+  MobileBottomNav,
+  MobileNavigationDrawer,
+  TopBar,
+} from './components/HeaderAndNav';
 import { ScheduleView } from './components/ScheduleView';
 import { ClientsDirectoryView } from './components/ClientsDirectoryView';
 import { ClientScheduleSlot, DistrictsView } from './components/DistrictsView';
@@ -180,40 +195,90 @@ type PendingDuplicateState =
       conflictTotal: number;
     };
 
-function readStorage<T>(key: string, fallback: () => T): T {
+function readStorageOptional<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return fallback();
+    if (!raw) return null;
     return JSON.parse(raw) as T;
   } catch {
-    return fallback();
+    return null;
   }
 }
 
+interface InitialWorkspaceSeed {
+  settings: UserSettings;
+  services: ServiceItem[];
+  clients: Client[];
+  appointments: Appointment[];
+}
+
+function bootstrapWorkspaceData(): InitialWorkspaceSeed {
+  const initialTheme = readStoredTheme();
+  const storedSettings = readStorageOptional<Partial<UserSettings>>(LS_KEYS.settings);
+  const storedServices = readStorageOptional<ServiceItem[]>(LS_KEYS.services);
+  const storedClients = readStorageOptional<Client[]>(LS_KEYS.clients);
+  const storedAppointments = readStorageOptional<Appointment[]>(LS_KEYS.appointments);
+
+  const ownerId = storedSettings?.ownerId || 'local-user';
+  let resolvedSettings = normalizeUserSettings(
+    storedSettings || createDefaultSettings(ownerId),
+    ownerId,
+    initialTheme
+  );
+  const resolvedServices = storedServices || createDefaultServices(ownerId);
+  let resolvedClients = storedClients || createDefaultClients(ownerId);
+  let resolvedAppointments = storedAppointments || createDefaultAppointments(ownerId);
+
+  try {
+    const alreadyMigrated = localStorage.getItem(REAL_SEED_MIGRATION_FLAG) === '1';
+    if (!alreadyMigrated) {
+      if (storedClients && shouldMigrateLegacyDemoData(storedClients, alreadyMigrated)) {
+        resolvedClients = createDefaultClients(ownerId);
+        resolvedAppointments = createDefaultAppointments(ownerId);
+        resolvedSettings = {
+          ...resolvedSettings,
+          daysOff: [...DEFAULT_DAYS_OFF],
+        };
+        localStorage.setItem(LS_KEYS.clients, JSON.stringify(resolvedClients));
+        localStorage.setItem(LS_KEYS.appointments, JSON.stringify(resolvedAppointments));
+        localStorage.setItem(LS_KEYS.settings, JSON.stringify(resolvedSettings));
+      } else if (!storedClients && !storedAppointments) {
+        resolvedSettings = {
+          ...resolvedSettings,
+          daysOff: resolvedSettings.daysOff?.length ? resolvedSettings.daysOff : [...DEFAULT_DAYS_OFF],
+        };
+        localStorage.setItem(LS_KEYS.clients, JSON.stringify(resolvedClients));
+        localStorage.setItem(LS_KEYS.appointments, JSON.stringify(resolvedAppointments));
+        localStorage.setItem(LS_KEYS.settings, JSON.stringify(resolvedSettings));
+      }
+      localStorage.setItem(REAL_SEED_MIGRATION_FLAG, '1');
+    }
+  } catch {
+    // Ignore storage quota/access errors
+  }
+
+  return {
+    settings: resolvedSettings,
+    services: resolvedServices,
+    clients: resolvedClients,
+    appointments: resolvedAppointments,
+  };
+}
+
 function EkoNailsWorkspace() {
+  const [initialSeed] = useState<InitialWorkspaceSeed>(() => bootstrapWorkspaceData());
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
 
   const [activeTab, setActiveTab] = useState<TabId>('schedule');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [settingsSubPage, setSettingsSubPage] = useState<SettingsSubPage>('hub');
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalIsoDate(0));
 
-  const [settings, setSettings] = useState<UserSettings>(() => {
-    const initialTheme = readStoredTheme();
-    const stored = readStorage<Partial<UserSettings>>(LS_KEYS.settings, () =>
-      createDefaultSettings()
-    );
-    return normalizeUserSettings(stored, stored.ownerId || 'local-user', initialTheme);
-  });
-  const [services, setServices] = useState<ServiceItem[]>(() =>
-    readStorage(LS_KEYS.services, () => createDefaultServices())
-  );
-  const [clients, setClients] = useState<Client[]>(() =>
-    readStorage(LS_KEYS.clients, () => createDefaultClients())
-  );
-  const [appointments, setAppointments] = useState<Appointment[]>(() =>
-    readStorage(LS_KEYS.appointments, () => createDefaultAppointments())
-  );
+  const [settings, setSettings] = useState<UserSettings>(() => initialSeed.settings);
+  const [services, setServices] = useState<ServiceItem[]>(() => initialSeed.services);
+  const [clients, setClients] = useState<Client[]>(() => initialSeed.clients);
+  const [appointments, setAppointments] = useState<Appointment[]>(() => initialSeed.appointments);
 
   // Latest state refs to prevent stale closures inside Firebase auth/snapshot callbacks
   const settingsRef = useRef(settings);
@@ -227,6 +292,7 @@ function EkoNailsWorkspace() {
   const serviceSaveTimersRef = useRef<Map<string, number>>(new Map());
   const closeDistrictsModalRef = useRef<(() => boolean) | null>(null);
   const closeClientsInspectorRef = useRef<(() => boolean) | null>(null);
+  const inFlightAvatarIdsRef = useRef<Set<string>>(new Set());
 
   // Cloud Auth & Network status
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -396,6 +462,7 @@ function EkoNailsWorkspace() {
     isUpdateModalOpen,
     whatsNewRelease,
     isBookingOpen,
+    isMobileDrawerOpen,
     isSettingsOpen,
     settingsSubPage,
     activeTab,
@@ -408,6 +475,7 @@ function EkoNailsWorkspace() {
     isUpdateModalOpen,
     whatsNewRelease,
     isBookingOpen,
+    isMobileDrawerOpen,
     isSettingsOpen,
     settingsSubPage,
     activeTab,
@@ -427,6 +495,10 @@ function EkoNailsWorkspace() {
         }
         if (state.pendingDuplicate) {
           setPendingDuplicate(null);
+          return;
+        }
+        if (state.isMobileDrawerOpen) {
+          setIsMobileDrawerOpen(false);
           return;
         }
         if (state.isAssistantOpen) {
@@ -528,12 +600,21 @@ function EkoNailsWorkspace() {
         void loadUserSettingsCloud(user.uid, localCurrent.theme)
           .then((loaded) => {
             if (loaded) {
-              setSettings(loaded.settings);
-              setTheme(loaded.settings.theme);
-              localStorage.setItem(LS_KEYS.theme, loaded.settings.theme);
-              localStorage.setItem(LS_KEYS.settings, JSON.stringify(loaded.settings));
+              const mergedSettings: UserSettings = {
+                ...loaded.settings,
+                customGeminiApiKey:
+                  loaded.settings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
+                waAvatarApiUrl:
+                  loaded.settings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
+                waAvatarApiKey:
+                  loaded.settings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+              };
+              setSettings(mergedSettings);
+              setTheme(mergedSettings.theme);
+              localStorage.setItem(LS_KEYS.theme, mergedSettings.theme);
+              localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedSettings));
               if (loaded.migratedFromLegacy) {
-                void saveUserSettingsCloud(user.uid, loaded.settings).catch(console.error);
+                void saveUserSettingsCloud(user.uid, mergedSettings).catch(console.error);
               }
             } else {
               const initialCloud = normalizeUserSettings(
@@ -552,10 +633,19 @@ function EkoNailsWorkspace() {
         unsubSettings = subscribeUserSettingsCloud(
           user.uid,
           (liveSettings) => {
-            setSettings(liveSettings);
-            setTheme(liveSettings.theme);
-            localStorage.setItem(LS_KEYS.theme, liveSettings.theme);
-            localStorage.setItem(LS_KEYS.settings, JSON.stringify(liveSettings));
+            const mergedLive: UserSettings = {
+              ...liveSettings,
+              customGeminiApiKey:
+                liveSettings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
+              waAvatarApiUrl:
+                liveSettings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
+              waAvatarApiKey:
+                liveSettings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+            };
+            setSettings(mergedLive);
+            setTheme(mergedLive.theme);
+            localStorage.setItem(LS_KEYS.theme, mergedLive.theme);
+            localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedLive));
           },
           (err) => {
             console.error(err);
@@ -578,7 +668,23 @@ function EkoNailsWorkspace() {
             }
           },
           onClients: (cloudClients) => {
-            if (cloudClients.length > 0) setClients(cloudClients);
+            if (cloudClients.length > 0) {
+              const localById = new Map(clientsRef.current.map((c) => [c.id, c]));
+              const hydrated = cloudClients.map((cloudCli) => {
+                const localCli = localById.get(cloudCli.id);
+                return {
+                  ...cloudCli,
+                  avatarDataUrl:
+                    cloudCli.avatarDataUrl ||
+                    localCli?.avatarDataUrl ||
+                    cloudCli.avatar128 ||
+                    cloudCli.avatar64 ||
+                    '',
+                  avatarUpdatedAt: cloudCli.avatarUpdatedAt ?? localCli?.avatarUpdatedAt,
+                };
+              });
+              setClients(hydrated);
+            }
           },
           onAppointments: (cloudApts) => {
             if (cloudApts.length > 0) setAppointments(cloudApts);
@@ -682,6 +788,63 @@ function EkoNailsWorkspace() {
       workEndTime,
     });
   };
+
+  const handleUpdateWaAvatarConfig = (waAvatarApiUrl: string, waAvatarApiKey: string) => {
+    persistSettingsChange({
+      ...settingsRef.current,
+      waAvatarApiUrl,
+      waAvatarApiKey,
+    });
+    showToast('WhatsApp ავატარის პარამეტრები შენახულია');
+  };
+
+  const triggerAutoFetchClientAvatar = useCallback(
+    (client: Client) => {
+      const apiUrl = settingsRef.current.waAvatarApiUrl || '';
+      const apiKey = settingsRef.current.waAvatarApiKey || '';
+      if (!shouldAutoFetchWhatsAppAvatar(client, apiUrl)) return;
+      if (inFlightAvatarIdsRef.current.has(client.id)) return;
+
+      inFlightAvatarIdsRef.current.add(client.id);
+      void fetchWhatsAppAvatar({
+        apiUrl,
+        apiKey,
+        phone: client.phone,
+        forceRefresh: false,
+      })
+        .then((res) => {
+          if (res.status === 'found') {
+            setClients((prev) =>
+              prev.map((c) => {
+                if (c.id !== client.id) return c;
+                const updated: Client = {
+                  ...c,
+                  avatarDataUrl: res.dataUrl,
+                  avatarUpdatedAt: res.updatedAt,
+                  avatar64: '',
+                  avatar128: '',
+                };
+                if (firebaseUser) {
+                  void saveClientCloud(firebaseUser.uid, updated, false).catch(console.error);
+                }
+                return updated;
+              })
+            );
+          } else if (res.status === 'not_found') {
+            // Privacy hidden (404): cache timestamp so we don't spam API for 14 days
+            setClients((prev) =>
+              prev.map((c) =>
+                c.id === client.id ? { ...c, avatarUpdatedAt: res.updatedAt } : c
+              )
+            );
+          }
+        })
+        .finally(() => {
+          inFlightAvatarIdsRef.current.delete(client.id);
+        });
+    },
+    [firebaseUser]
+  );
 
   const handleChangeBackupFrequency = (frequency: BackupFrequency) => {
     persistSettingsChange({
@@ -1082,6 +1245,10 @@ function EkoNailsWorkspace() {
       void saveClientCloud(firebaseUser.uid, normalized, isNew).catch(console.error);
     }
 
+    if (isNew) {
+      triggerAutoFetchClientAvatar(normalized);
+    }
+
     if (scheduleSlot) {
       const apt = createScheduledAppointmentForClient(normalized, scheduleSlot, uid);
       setAppointments((prev) => [...prev, apt]);
@@ -1094,10 +1261,10 @@ function EkoNailsWorkspace() {
     onSaved?.();
     showToast(
       scheduleSlot
-        ? 'კლიენტი და ვიზიტი დაემატა განრიგში'
+        ? 'მომხმარებელი და ვიზიტი დაემატა განრიგში'
         : isNew
-          ? 'ახალი კლიენტი დაემატა'
-          : 'კლიენტი განახლდა'
+          ? 'ახალი მომხმარებელი დაემატა'
+          : 'მომხმარებელი განახლდა'
     );
   };
 
@@ -1112,7 +1279,7 @@ function EkoNailsWorkspace() {
         if (firebaseUser) {
           void deleteClientCloud(firebaseUser.uid, client.id).catch(console.error);
         }
-        showToast('კლიენტი წაიშალა', 'info');
+        showToast('მომხმარებელი წაიშალა', 'info');
       },
     });
   };
@@ -1156,6 +1323,7 @@ function EkoNailsWorkspace() {
         const newCli = { ...payload.newClient, ownerId: uid || settings.ownerId };
         setClients((prev) => [newCli, ...prev]);
         if (uid) void saveClientCloud(uid, newCli, true).catch(console.error);
+        triggerAutoFetchClientAvatar(newCli);
       } else if (savedApt.clientId) {
         setClients((prev) =>
           prev.map((c) => (c.id === savedApt.clientId ? { ...c, status: 'scheduled' } : c))
@@ -1291,9 +1459,10 @@ function EkoNailsWorkspace() {
 
   const handleDeleteAppointment = (apt: Appointment) => {
     const hasCalEvent = Boolean(apt.calendarEventId && getCalendarAccessToken());
+    const timeDisplay = isTimeUnknown(apt) ? 'დრო დასაზუსტებელია' : minutesToTime(apt.startMinutes);
     setConfirmDialog({
       title: ka.schedule.deleteConfirmTitle,
-      message: `${ka.schedule.deleteConfirmMsg(apt.clientName, minutesToTime(apt.startMinutes))}${
+      message: `${ka.schedule.deleteConfirmMsg(apt.clientName, timeDisplay)}${
         hasCalEvent ? ` ${ka.schedule.deleteCalendarNote}` : ''
       }`,
       confirmLabel: ka.common.delete,
@@ -1690,6 +1859,14 @@ function EkoNailsWorkspace() {
         typeof p.allowOutsideHours === 'boolean'
           ? p.allowOutsideHours
           : Boolean(action.allowOutsideHours);
+      const resolvedTimeUnknown =
+        typeof p.timeUnknown === 'boolean'
+          ? p.timeUnknown
+          : Boolean(action.timeUnknown);
+      const resolvedServiceUnknown =
+        typeof p.serviceUnknown === 'boolean'
+          ? p.serviceUnknown
+          : Boolean(action.serviceUnknown);
       const resolvedAppointmentId = p.appointmentId || action.appointmentId;
       const resolvedSearch = p.search || action.search;
       const resolvedSection = p.section || action.section;
@@ -1713,7 +1890,7 @@ function EkoNailsWorkspace() {
 
           // Resolve serviceIds by ID or case-insensitive service name
           let matchedServiceIds: string[] | undefined;
-          if (resolvedServiceIds && resolvedServiceIds.length > 0) {
+          if (!resolvedServiceUnknown && resolvedServiceIds && resolvedServiceIds.length > 0) {
             const currentServices = servicesRef.current;
             const ids = resolvedServiceIds
               .map((raw) => {
@@ -1737,8 +1914,10 @@ function EkoNailsWorkspace() {
             district: resolvedDistrict,
             serviceIds: matchedServiceIds,
             allowOutsideHours: resolvedAllowOutside,
+            timeUnknown: resolvedTimeUnknown,
+            serviceUnknown: resolvedServiceUnknown,
           });
-          setGapStartMinutes(resolvedTime ? timeToMinutes(resolvedTime) : null);
+          setGapStartMinutes(!resolvedTimeUnknown && resolvedTime ? timeToMinutes(resolvedTime) : null);
           setIsBookingOpen(true);
           closeAssistantOnMobile();
           break;
@@ -1983,13 +2162,18 @@ function EkoNailsWorkspace() {
             name.toLowerCase().includes(s.name.toLowerCase())
         )
       );
-      const dur = matchedServices.reduce((sum, s) => sum + s.durationMinutes, 0) || 75;
-      const buf = matchedServices.reduce((sum, s) => sum + s.bufferMinutes, 0) || 15;
-      const price =
-        item.price ||
-        matchedServices.reduce((sum, s) => sum + s.price, 0) ||
-        currentServices[0]?.price ||
-        65;
+      const timeIsUnknown = !item.time || !item.time.trim();
+      const serviceIsUnknown = matchedServices.length === 0 && item.services.length === 0;
+      const dur = serviceIsUnknown
+        ? 0
+        : matchedServices.reduce((sum, s) => sum + s.durationMinutes, 0) || 75;
+      const buf = serviceIsUnknown
+        ? 0
+        : matchedServices.reduce((sum, s) => sum + s.bufferMinutes, 0) || 15;
+      const priceIsUnknown = item.price == null && matchedServices.length === 0;
+      const price = priceIsUnknown
+        ? 0
+        : item.price ?? matchedServices.reduce((sum, s) => sum + s.price, 0);
       const paidParking = currentSettings.transportMode === 'car';
 
       return {
@@ -2006,24 +2190,27 @@ function EkoNailsWorkspace() {
         lat: client.lat,
         lng: client.lng,
         date: item.date,
-        startMinutes: item.time ? timeToMinutes(item.time) : 720,
-        serviceIds: matchedServices.length
-          ? matchedServices.map((s) => s.id)
-          : [currentServices[0]?.id || 'srv-1'],
-        serviceNames: item.services.length
-          ? item.services
-          : [currentServices[0]?.name || 'გელ-ლაქი + მოხსნა'],
+        time: timeIsUnknown ? '' : item.time.trim(),
+        timeUnknown: timeIsUnknown,
+        serviceUnknown: serviceIsUnknown,
+        priceUnknown: priceIsUnknown,
+        startMinutes: timeIsUnknown ? 0 : timeToMinutes(item.time),
+        serviceIds: serviceIsUnknown ? [] : matchedServices.map((s) => s.id),
+        serviceNames: serviceIsUnknown ? [] : item.services,
         baseDurationMinutes: dur,
         bufferMinutes: buf,
         useBuffer: false,
         totalDurationMinutes: dur,
         paidParking,
-        parkingCost: calculateHourlyParking(
-          dur,
-          currentSettings.parkingRatePerHour,
-          currentSettings.transportMode,
-          paidParking
-        ),
+        parkingCost:
+          dur > 0
+            ? calculateHourlyParking(
+                dur,
+                currentSettings.parkingRatePerHour,
+                currentSettings.transportMode,
+                paidParking
+              )
+            : 0,
         price,
         travelKm: 5.0,
         travelMinutes: 16,
@@ -2479,7 +2666,8 @@ function EkoNailsWorkspace() {
         const applied = await applyOtaBundleWithProgress(
           updateInfo.otaBundleUrl,
           updateInfo.latestVersion,
-          setOtaProgress
+          setOtaProgress,
+          updateInfo.otaChecksum
         );
         if (applied) {
           showToast(ka.changelog.updatingOtaToast, 'info');
@@ -2514,28 +2702,34 @@ function EkoNailsWorkspace() {
     }
   };
 
-  const handleResetSampleData = () => {
-    setConfirmDialog({
-      title: ka.settings.resetConfirmTitle,
-      message: ka.settings.resetConfirmMsg,
-      confirmLabel: ka.common.confirm,
-      onConfirm: () => {
-        const nextDefaults = {
-          ...createDefaultSettings(firebaseUser?.uid || 'local-user'),
-          theme,
-        };
-        persistSettingsChange(nextDefaults);
-        setServices(createDefaultServices(firebaseUser?.uid || 'local-user'));
-        setClients(createDefaultClients(firebaseUser?.uid || 'local-user'));
-        setAppointments(createDefaultAppointments(firebaseUser?.uid || 'local-user'));
-        showToast('საწყისი მონაცემები აღდგა', 'info');
-      },
-    });
-  };
-
   const openSettings = () => {
     setIsSettingsOpen(true);
     setSettingsSubPage('hub');
+    setSettingsExternalFocus(null);
+  };
+
+  const openServicesDirect = () => {
+    setIsSettingsOpen(true);
+    setSettingsSubPage('services');
+    setSettingsExternalFocus(null);
+  };
+
+  const openTransportDirect = () => {
+    setIsSettingsOpen(true);
+    setSettingsSubPage('transport');
+    setSettingsExternalFocus(null);
+  };
+
+  const openImporterDirect = () => {
+    setIsSettingsOpen(true);
+    setSettingsSubPage('import');
+    setSettingsExternalFocus(null);
+  };
+
+  const openBackupDirect = () => {
+    setIsSettingsOpen(true);
+    setSettingsSubPage('hub');
+    setSettingsExternalFocus({ section: 'backup', nonce: Date.now() });
   };
 
   const handleNavigateSettingsSubPage = (page: SettingsSubPage) => {
@@ -2554,8 +2748,10 @@ function EkoNailsWorkspace() {
   };
 
   const handleGoHome = () => {
+    setIsMobileDrawerOpen(false);
     setIsSettingsOpen(false);
     setSettingsSubPage('hub');
+    setSettingsExternalFocus(null);
     setIsAssistantOpen(false);
     setIsBookingOpen(false);
     closeClientsInspectorRef.current?.();
@@ -2617,12 +2813,48 @@ function EkoNailsWorkspace() {
         onToggleTheme={handleToggleTheme}
         onGoHome={handleGoHome}
         onOpenSettings={openSettings}
+        onOpenMobileDrawer={() => setIsMobileDrawerOpen(true)}
         isSettingsOpen={isSettingsOpen}
         settingsTitle={settingsHeaderTitle}
         onSettingsBack={handleSettingsBack}
         isCloudSignedIn={Boolean(firebaseUser)}
         isOnline={isOnline}
-        onSyncClick={openSettings}
+        onSyncClick={openBackupDirect}
+      />
+
+      <MobileNavigationDrawer
+        isOpen={isMobileDrawerOpen}
+        onClose={() => setIsMobileDrawerOpen(false)}
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setIsSettingsOpen(false);
+          setSettingsExternalFocus(null);
+          setActiveTab(tab);
+        }}
+        onGoHome={handleGoHome}
+        onOpenNewBooking={() => {
+          setIsSettingsOpen(false);
+          setEditingAppointment(null);
+          setPrefillClient(null);
+          setAiBookingPrefill(null);
+          setGapStartMinutes(null);
+          setIsBookingOpen(true);
+        }}
+        onOpenSettings={openSettings}
+        onOpenServicesDirect={openServicesDirect}
+        onOpenTransportDirect={openTransportDirect}
+        onOpenImporterDirect={openImporterDirect}
+        onOpenBackupDirect={openBackupDirect}
+        isSettingsOpen={isSettingsOpen}
+        settingsSubPage={settingsSubPage}
+        activeSettingsFocus={settingsExternalFocus?.section || null}
+        isAssistantOpen={isAssistantOpen}
+        onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        userEmail={firebaseUser?.email || null}
+        isOnline={isOnline}
+        counts={sidebarCounts}
       />
 
       <div className="flex-1 flex w-full">
@@ -2630,6 +2862,7 @@ function EkoNailsWorkspace() {
           activeTab={activeTab}
           onSelectTab={(tab) => {
             setIsSettingsOpen(false);
+            setSettingsExternalFocus(null);
             setActiveTab(tab);
           }}
           onGoHome={handleGoHome}
@@ -2641,7 +2874,13 @@ function EkoNailsWorkspace() {
             setIsBookingOpen(true);
           }}
           onOpenSettings={openSettings}
+          onOpenServicesDirect={openServicesDirect}
+          onOpenTransportDirect={openTransportDirect}
+          onOpenImporterDirect={openImporterDirect}
+          onOpenBackupDirect={openBackupDirect}
           isSettingsOpen={isSettingsOpen}
+          settingsSubPage={settingsSubPage}
+          activeSettingsFocus={settingsExternalFocus?.section || null}
           isAssistantOpen={isAssistantOpen}
           onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
           theme={theme}
@@ -2726,13 +2965,13 @@ function EkoNailsWorkspace() {
                 onRequestMicrophonePermission={() => void handleRequestMicrophonePermission()}
                 onUpdateRecurringInterval={handleUpdateRecurringInterval}
                 onUpdateWorkingHours={handleUpdateWorkingHours}
+                onUpdateWaAvatarConfig={handleUpdateWaAvatarConfig}
                 onChangeBackupFrequency={handleChangeBackupFrequency}
                 onBackupNowDrive={() => void handleBackupNowDrive()}
                 onRestoreDrive={() => void handleRestoreDrive()}
                 onDownloadLocalBackup={handleDownloadLocalBackup}
                 onUploadLocalBackupFile={(file) => void handleUploadLocalBackupFile(file)}
                 onCheckUpdate={handleCheckUpdate}
-                onResetSampleData={handleResetSampleData}
                 externalFocusSection={settingsExternalFocus}
               />
             ) : settingsSubPage === 'transport' ? (
@@ -2811,6 +3050,7 @@ function EkoNailsWorkspace() {
                 setIsBookingOpen(true);
               }}
               onOpenWhatsapp={openWhatsappLink}
+              onAutoFetchClientAvatar={triggerAutoFetchClientAvatar}
               closeInspectorRef={closeClientsInspectorRef}
               externalFilter={clientsExternalFilter}
             />

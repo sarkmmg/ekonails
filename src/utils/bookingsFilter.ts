@@ -1,4 +1,5 @@
 import { Appointment } from '../types';
+import { isTimeUnknown } from './flexibleBooking';
 
 export type BookingsFilterMode = 'upcoming' | 'all' | 'completed';
 
@@ -80,6 +81,7 @@ export function isUpcomingAppointment(
   if (apt.status !== 'scheduled') return false;
   if (apt.date > todayIso) return true;
   if (apt.date < todayIso) return false;
+  if (isTimeUnknown(apt)) return true;
   return apt.startMinutes + (apt.totalDurationMinutes || 0) >= nowMinutes;
 }
 
@@ -97,6 +99,10 @@ function matchesBookingSearch(apt: Appointment, normalizedQuery: string, queryDi
 function compareAppointmentsChronological(a: Appointment, b: Appointment): number {
   const byDate = a.date.localeCompare(b.date);
   if (byDate !== 0) return byDate;
+  const aTbd = isTimeUnknown(a);
+  const bTbd = isTimeUnknown(b);
+  if (aTbd !== bTbd) return aTbd ? 1 : -1;
+  if (aTbd && bTbd) return a.clientName.localeCompare(b.clientName, 'ka');
   return a.startMinutes - b.startMinutes;
 }
 
