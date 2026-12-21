@@ -12,10 +12,31 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isUidOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
     function isVerifiedOwner(userId) {
       return isSignedIn()
         && request.auth.uid == userId
         && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'sarkmmg@gmail.com';
+    }
+
+    function isDynamicAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/config/admins)
+        && request.auth.token.email in get(/databases/$(database)/documents/config/admins).data.emails;
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || isDynamicAdmin();
     }
 
     function isValidId(id) {
@@ -48,6 +69,11 @@ service cloud.firestore {
       return val is string
         && val.size() == 5
         && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isValidOptionalTimeString(val) {
+      return val is string
+        && (val.size() == 0 || (val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$')));
     }
 
     // Entity Validation Blueprints (Anti-Update-Gap)
@@ -98,7 +124,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'durationMinutes',
-          'bufferMinutes', 'price', 'sortOrder', 'createdAt', 'updatedAt'
+          'bufferMinutes', 'price', 'sortOrder', 'imageUrl', 'createdAt', 'updatedAt'
         ])
         && data.id == serviceId
         && isValidId(data.id)
@@ -109,6 +135,7 @@ service cloud.firestore {
         && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 120
         && data.price is number && data.price >= 0 && data.price <= 5000
         && data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 200000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -146,7 +173,7 @@ service cloud.firestore {
         && (!('recurringMode' in data) || data.recurringMode in ['global', 'custom'])
         && (!('customIntervalDays' in data) || (data.customIntervalDays is number && data.customIntervalDays >= 0 && data.customIntervalDays <= 365))
         && (!('hasRegularServices' in data) || data.hasRegularServices is bool)
-        && (!('regularServiceIds' in data) || (data.regularServiceIds is list && data.regularServiceIds.size() <= 15))
+        && (!('regularServiceIds' in data) || (data.regularServiceIds is list && data.regularServiceIds.size() <= 15 && (data.regularServiceIds.size() == 0 || data.regularServiceIds[0] is string)))
         && (!('avatar64' in data) || (data.avatar64 is string && data.avatar64.size() <= 16000))
         && (!('avatar128' in data) || (data.avatar128 is string && data.avatar128.size() <= 32000))
         && data.createdAt is timestamp
@@ -209,6 +236,164 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserBackup(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.app == 'EkoNails'
+        && data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 100
+        && data.exportedAt is string && data.exportedAt.size() >= 10 && data.exportedAt.size() <= 40
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminsConfig(data) {
+      return data.keys().hasAll(['emails', 'updatedAt'])
+        && data.keys().hasOnly(['emails', 'updatedAt'])
+        && data.emails is list
+        && data.emails.size() <= 20
+        && (data.emails.size() == 0 || data.emails[0] is string)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTelegramConfig(data) {
+      return data.keys().hasAll(['enabled', 'botToken', 'chatIds', 'template', 'events', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'botToken', 'chatIds', 'template', 'events', 'updatedAt'])
+        && data.enabled is bool
+        && data.botToken is string && data.botToken.size() <= 200
+        && data.chatIds is list && data.chatIds.size() <= 15
+        && (data.chatIds.size() == 0 || data.chatIds[0] is map)
+        && data.template is string && data.template.size() <= 1500
+        && data.events is map
+        && data.events.keys().hasOnly(['new_booking', 'new_registration', 'booking_cancelled'])
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettingsConfig(data) {
+      return data.keys().hasAll(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
+        && data.keys().hasOnly(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
+        && data.showPricesOnPublicSite is bool
+        && data.allowGuestBooking is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isGuestBookingAllowed() {
+      return exists(/databases/$(database)/documents/config/site_settings)
+        && get(/databases/$(database)/documents/config/site_settings).data.allowGuestBooking == true;
+    }
+
+    function isValidPublicPortfolioItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'description', 'imageUrl',
+          'isSample', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'description', 'imageUrl',
+          'isSample', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.category in ['gel_polish', 'pedicure', 'extension', 'french_design']
+        && data.description is string && data.description.size() <= 500
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500000
+        && data.isSample is bool
+        && data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'title', 'body', 'imageUrl', 'published', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'body', 'imageUrl', 'published', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == postId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
+        && data.imageUrl is string && data.imageUrl.size() <= 500000
+        && data.published is bool
+        && data.authorName is string && data.authorName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicServiceItem(data, serviceId) {
+      return data.keys().hasAll([
+          'id', 'name', 'durationMinutes', 'price', 'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'durationMinutes', 'price', 'sortOrder', 'imageUrl', 'updatedAt'
+        ])
+        && data.id == serviceId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 600
+        && data.price is number && data.price >= 0 && data.price <= 5000
+        && data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 200000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'phone', 'city', 'district', 'address', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'name', 'phone', 'city', 'district', 'address', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() >= 9 && data.phone.size() <= 30
+        && data.city is string && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.address is string && data.address.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicBooking(data, bookingId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userEmail', 'customerName', 'customerPhone',
+          'serviceId', 'serviceName', 'servicePrice', 'date', 'time', 'timeUnknown',
+          'city', 'district', 'address', 'note', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userEmail', 'customerName', 'customerPhone',
+          'serviceId', 'serviceName', 'servicePrice', 'date', 'time', 'timeUnknown',
+          'city', 'district', 'address', 'note', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == bookingId
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() <= 160
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 9 && data.customerPhone.size() <= 30
+        && data.serviceId is string && data.serviceId.size() <= 128
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 140
+        && data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 10000
+        && isValidDateString(data.date)
+        && isValidOptionalTimeString(data.time)
+        && data.timeUnknown is bool
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.address is string && data.address.size() <= 220
+        && data.note is string && data.note.size() <= 500
+        && data.status in ['pending', 'confirmed', 'rejected', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Per-user Private Preferences (Theme, Transport, Parking, Buffer, Integrations)
     match /users/{userId}/settings/{docId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'preferences';
@@ -259,7 +444,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'durationMinutes', 'bufferMinutes', 'price', 'sortOrder', 'updatedAt'
+          'name', 'durationMinutes', 'bufferMinutes', 'price', 'sortOrder', 'imageUrl', 'updatedAt'
         ]);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(serviceId);
     }
@@ -311,7 +496,6 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Reschedule or edit scheduled appointment details
           (
             existing().status == 'scheduled'
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -324,14 +508,12 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 2: Transition scheduled status to completed or cancelled
           (
             existing().status == 'scheduled'
             && incoming().status in ['completed', 'cancelled']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
           ||
-          // Action 3: Undo GPS auto-completion back to scheduled
           (
             existing().status == 'completed'
             && incoming().status == 'scheduled'
@@ -342,22 +524,6 @@ service cloud.firestore {
     }
 
     // Per-user Cloud Backup Snapshot (users/{uid}/backups/latest)
-    function isValidUserBackup(data, userId) {
-      return data.keys().hasAll([
-          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
-        ])
-        && data.ownerId == userId
-        && isValidId(data.ownerId)
-        && data.app == 'EkoNails'
-        && data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 100
-        && data.exportedAt is string && data.exportedAt.size() >= 10 && data.exportedAt.size() <= 40
-        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
-        && data.updatedAt is timestamp;
-    }
-
     match /users/{userId}/backups/{backupId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId) && backupId == 'latest';
       allow list: if false;
@@ -376,6 +542,277 @@ service cloud.firestore {
           'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Dynamic Config Documents (config/admins & config/telegram = Admin-Only; config/site_settings = Public Read, Admin Write)
+    match /config/{configId} {
+      allow get: if isValidId(configId)
+        && (
+          configId == 'site_settings'
+          || (configId in ['admins', 'telegram'] && isAdmin())
+        );
+      allow list, delete: if false;
+      allow create: if isValidId(configId)
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && (
+          (configId == 'admins' && isValidAdminsConfig(incoming()))
+          || (configId == 'telegram' && isValidTelegramConfig(incoming()))
+          || (configId == 'site_settings' && isValidSiteSettingsConfig(incoming()))
+        );
+      allow update: if isValidId(configId)
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && (
+          (
+            configId == 'admins'
+            && isValidAdminsConfig(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['emails', 'updatedAt'])
+          )
+          ||
+          (
+            configId == 'telegram'
+            && isValidTelegramConfig(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'enabled', 'botToken', 'chatIds', 'template', 'events', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            configId == 'site_settings'
+            && isValidSiteSettingsConfig(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    // Public Nail-Art Portfolio Gallery (Public Bounded Read, Admin Write)
+    match /public_portfolio/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(itemId)
+        && isAdmin()
+        && isValidPublicPortfolioItem(incoming(), itemId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId)
+        && isAdmin()
+        && isValidPublicPortfolioItem(incoming(), itemId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'description', 'imageUrl', 'isSample', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // Public News & Promotional Posts (Public Read Published, Admin Full Access)
+    match /public_posts/{postId} {
+      allow get: if isValidId(postId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isValidId(postId)
+        && isAdmin()
+        && isValidPublicPost(incoming(), postId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(postId)
+        && isAdmin()
+        && isValidPublicPost(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'body', 'imageUrl', 'published', 'authorName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(postId) && isAdmin();
+    }
+
+    // Public Active Services & Prices Mirror (Public Bounded Read, Admin Write)
+    match /public_services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(serviceId)
+        && isAdmin()
+        && isValidPublicServiceItem(incoming(), serviceId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(serviceId)
+        && isAdmin()
+        && isValidPublicServiceItem(incoming(), serviceId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'durationMinutes', 'price', 'sortOrder', 'imageUrl', 'updatedAt'
+        ]);
+      allow delete: if isValidId(serviceId) && isAdmin();
+    }
+
+    // Private Customer Profiles (Strict PII Isolation: Owner or Admin ONLY)
+    match /customer_profiles/{userId} {
+      allow get: if isValidId(userId) && (isUidOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isUidOwner(userId)
+        && isValidCustomerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && (isUidOwner(userId) || isAdmin())
+        && isValidCustomerProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'name', 'phone', 'city', 'district', 'address', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    function isValidDirectChat(data, chatId) {
+      return data.keys().hasAll([
+          'id', 'customerUid', 'customerName', 'customerEmail', 'customerPhone',
+          'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
+          'unreadByAdmin', 'unreadByCustomer', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'customerUid', 'customerName', 'customerEmail', 'customerPhone',
+          'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
+          'unreadByAdmin', 'unreadByCustomer', 'createdAt', 'updatedAt'
+        ])
+        && data.id == chatId
+        && isValidId(data.id)
+        && data.customerUid == chatId
+        && isValidId(data.customerUid)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerEmail is string && data.customerEmail.size() <= 160
+        && data.customerPhone is string && data.customerPhone.size() <= 30
+        && data.lastMessageText is string && data.lastMessageText.size() <= 500
+        && data.lastMessageSenderRole in ['admin', 'customer']
+        && data.lastMessageAt is timestamp
+        && data.unreadByAdmin is number && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 10000
+        && data.unreadByCustomer is number && data.unreadByCustomer >= 0 && data.unreadByCustomer <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectChatMessage(data, chatId, messageId) {
+      return data.keys().hasAll([
+          'id', 'chatId', 'senderUid', 'senderName', 'senderRole',
+          'text', 'attachments', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'chatId', 'senderUid', 'senderName', 'senderRole',
+          'text', 'attachments', 'createdAt'
+        ])
+        && data.id == messageId
+        && isValidId(data.id)
+        && data.chatId == chatId
+        && isValidId(data.chatId)
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.senderRole in ['admin', 'customer']
+        && data.text is string && data.text.size() <= 2000
+        && data.attachments is list
+        && data.attachments.size() <= 4
+        && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && data.createdAt is timestamp;
+    }
+
+    // Online Public Booking Requests (Strict Owner / Admin Isolation + Status State Machine)
+    match /public_bookings/{bookingId} {
+      allow get: if isValidId(bookingId)
+        && isSignedIn()
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(bookingId)
+        && isValidPublicBooking(incoming(), bookingId)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isSignedIn() && incoming().userId == request.auth.uid)
+          || (!isSignedIn() && incoming().userId == 'guest' && isGuestBookingAllowed())
+        );
+      allow update: if isValidId(bookingId)
+        && isSignedIn()
+        && isValidPublicBooking(incoming(), bookingId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    // Direct 1:1 Customer-Admin Chat Threads (Strict Owner / Admin Isolation)
+    match /direct_chats/{chatId} {
+      allow get: if isValidId(chatId)
+        && isSignedIn()
+        && (isUidOwner(chatId) || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.customerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(chatId)
+        && isSignedIn()
+        && isValidDirectChat(incoming(), chatId)
+        && (isUidOwner(chatId) || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time;
+      allow update: if isValidId(chatId)
+        && isSignedIn()
+        && isValidDirectChat(incoming(), chatId)
+        && incoming().id == existing().id
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isUidOwner(chatId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerEmail', 'customerPhone',
+              'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
+              'unreadByAdmin', 'unreadByCustomer', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(chatId) && isAdmin();
+
+      // Messages Subcollection (Immutable Messages + Parent Existence Guarantee)
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && (isUidOwner(chatId) || isAdmin())
+          && exists(/databases/$(database)/documents/direct_chats/$(chatId));
+        allow list: if isSignedIn()
+          && (isUidOwner(chatId) || isAdmin())
+          && resource.data.chatId == chatId;
+        allow create: if isValidId(chatId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && isValidDirectChatMessage(incoming(), chatId, messageId)
+          && incoming().senderUid == request.auth.uid
+          && (
+            (isAdmin() && incoming().senderRole == 'admin')
+            || (isUidOwner(chatId) && incoming().senderRole == 'customer')
+          )
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/direct_chats/$(chatId));
+        allow update: if false;
+        allow delete: if isValidId(chatId) && isValidId(messageId) && isAdmin();
+      }
     }
   }
 }

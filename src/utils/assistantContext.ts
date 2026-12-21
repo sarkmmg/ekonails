@@ -1,4 +1,6 @@
 import {
+  AiCmsDraft,
+  AiPostMode,
   Appointment,
   AssistantAction,
   AssistantActionPayload,
@@ -9,6 +11,7 @@ import {
   AssistantSettingsSection,
   AssistantVisitTimeState,
   Client,
+  PublicPortfolioCategory,
   ServiceItem,
   UserSettings,
 } from '../types';
@@ -571,7 +574,21 @@ ${upcomingLines}
 - "shift_appointment" (appointmentId, shiftMinutes, label)
 - "open_whatsapp" (clientPhone, clientName, whatsappText, label)
 - "complete_appointment" (appointmentId, label)
-- "cancel_appointment" (appointmentId, label)`;
+- "cancel_appointment" (appointmentId, label)
+
+=== კრიტიკული წესი #4: საიტის პოსტები და ნამუშევრები (მხოლოდ მონახაზი — არასოდეს ავტო-გამოქვეყნება!) ===
+თუ ეკო გთხოვს საჯარო საიტისთვის სიახლის/პოსტის დაწერას, სინტაქსის გასწორებას ან გალერეაში ნამუშევრის დამატებას (ფოტოთი ან Google Drive ბმულით), JSON-ში დაამატე დამატებითი ველი "cmsDraft":
+"cmsDraft": {
+  "kind": "post" | "portfolio",
+  "mode": "fix_syntax" | "generate_post",
+  "title": "მოკლე ქართული სათაური",
+  "body": "სრული ტექსტი (ან ნამუშევრის მოკლე აღწერა)",
+  "category": "gel_polish" | "pedicure" | "extension" | "french_design",
+  "imageUrl": "თუ ეკომ მოგაწოდა ფოტოს ბმული"
+}
+- თუ ეკომ გთხოვა „მხოლოდ სინტაქსი გაასწორე / ჩემი ტექსტი გამოიყენე“, დააყენე mode: "fix_syntax" და არ შეცვალო შინაარსი.
+- თუ ეკომ გთხოვა პოსტის შექმნა იდეიდან, დააყენე mode: "generate_post".
+- "reply"-ში უთხარი, რომ მონახაზი მზადაა და გადახედოს ქვემოთ ბარათში (დაადასტუროს ან ჩაასწოროს). თუ პოსტზე/გალერეაზე არ გეკითხება, "cmsDraft": null.`;
 }
 
 export function getDefaultActionLabelKa(
@@ -795,10 +812,49 @@ function mergePrimaryActionIntoButtons(
   return [primaryAction, ...extraActions].slice(0, 3);
 }
 
+function sanitizeCmsDraft(raw: unknown): AiCmsDraft | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const kind = obj.kind === 'portfolio' ? 'portfolio' : obj.kind === 'post' ? 'post' : null;
+  if (!kind) return null;
+  const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 180) : '';
+  const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 4000) : '';
+  const description =
+    typeof obj.description === 'string' ? obj.description.trim().slice(0, 500) : body.slice(0, 500);
+  if (!title && !body && !description) return null;
+  const mode: AiPostMode = obj.mode === 'fix_syntax' ? 'fix_syntax' : 'generate_post';
+  const rawCat = String(obj.category || '');
+  const category: PublicPortfolioCategory = ['gel_polish', 'pedicure', 'extension', 'french_design'].includes(
+    rawCat
+  )
+    ? (rawCat as PublicPortfolioCategory)
+    : 'gel_polish';
+  const imageUrl = typeof obj.imageUrl === 'string' ? obj.imageUrl.trim().slice(0, 500000) : '';
+  if (kind === 'portfolio') {
+    return {
+      kind: 'portfolio',
+      title: title || 'ახალი ნამუშევარი',
+      category,
+      description,
+      imageUrl,
+      status: 'pending',
+    };
+  }
+  return {
+    kind: 'post',
+    mode,
+    title: title || 'სიახლე EkoNails-ში',
+    body: body || description,
+    imageUrl,
+    status: 'pending',
+  };
+}
+
 export function parseGeminiAssistantReply(rawText: string): {
   reply: string;
   action: AssistantAction | null;
   actions: AssistantAction[];
+  cmsDraft?: AiCmsDraft | null;
 } | null {
   const cleaned = (rawText || '').trim();
   if (!cleaned) return null;
@@ -808,16 +864,18 @@ export function parseGeminiAssistantReply(rawText: string): {
     .replace(/\s*```$/i, '')
     .trim();
 
-  // 1. Primary path: clean JSON object { reply, action, actions }
+  // 1. Primary path: clean JSON object { reply, action, actions, cmsDraft }
   try {
     const parsed = JSON.parse(withoutFence) as {
       reply?: unknown;
       action?: unknown;
       actions?: unknown;
+      cmsDraft?: unknown;
     };
     if (typeof parsed?.reply === 'string' && parsed.reply.trim()) {
       const primaryAction = sanitizeAssistantAction(parsed.action);
       const extraActions = sanitizeAssistantActions(parsed.actions);
+      const cmsDraft = sanitizeCmsDraft(parsed.cmsDraft);
       return {
         reply: parsed.reply.trim(),
         action:
@@ -825,6 +883,7 @@ export function parseGeminiAssistantReply(rawText: string): {
             ? primaryAction
             : null,
         actions: mergePrimaryActionIntoButtons(primaryAction, extraActions),
+        cmsDraft,
       };
     }
   } catch {

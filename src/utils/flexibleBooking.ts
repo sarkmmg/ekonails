@@ -1,6 +1,6 @@
 import { Appointment, Client } from '../types';
 
-export const REAL_SEED_MIGRATION_FLAG = 'ekonails_real_seed_v1';
+export const REAL_SEED_MIGRATION_FLAG = 'ekonails_real_seed_v3';
 
 export const DEFAULT_DAYS_OFF: readonly string[] = [
   '2026-12-17',
@@ -9,10 +9,12 @@ export const DEFAULT_DAYS_OFF: readonly string[] = [
 ];
 
 export const LEGACY_DEMO_CLIENT_NAMES: readonly string[] = [
+  'თეონა მამულაშვილი',
+  'ლიკა ხუციშვილი',
+  'სოფო მაისურაძე',
   'ნინო ბერიძე',
   'მარიამ კალანდაძე',
   'თამარ გელაშვილი',
-  'სოფო მაისურაძე',
   'ანა ჯავახიშვილი',
   'ელენე ჭანტურია',
 ];
@@ -76,14 +78,69 @@ export function formatSafePrice(apt: Appointment): string {
   return `${Number.isFinite(val) ? Math.round(val) : 0} ₾`;
 }
 
+const LEGACY_DEMO_NAME_SET = new Set(LEGACY_DEMO_CLIENT_NAMES.map((n) => n.trim()));
+
+export function isLegacyDemoName(name: string | null | undefined): boolean {
+  return LEGACY_DEMO_NAME_SET.has(String(name || '').trim());
+}
+
+export function containsLegacyDemoData(
+  clients: Pick<Client, 'name'>[] | null | undefined,
+  appointments?: Pick<Appointment, 'clientName'>[] | null
+): boolean {
+  if (Array.isArray(clients) && clients.some((c) => isLegacyDemoName(c?.name))) {
+    return true;
+  }
+  if (Array.isArray(appointments) && appointments.some((a) => isLegacyDemoName(a?.clientName))) {
+    return true;
+  }
+  return false;
+}
+
 export function shouldMigrateLegacyDemoData(
   clients: Pick<Client, 'name'>[] | null | undefined,
   migrationAlreadyDone: boolean
 ): boolean {
   if (migrationAlreadyDone) return false;
   if (!Array.isArray(clients) || clients.length === 0) return false;
-  const demoSet = new Set(LEGACY_DEMO_CLIENT_NAMES.map((n) => n.trim()));
-  return clients.some((c) => demoSet.has(String(c?.name || '').trim()));
+  return containsLegacyDemoData(clients);
+}
+
+export function filterOutLegacyDemoRecords(
+  clients: Client[],
+  appointments: Appointment[]
+): {
+  clients: Client[];
+  appointments: Appointment[];
+  removedClientIds: string[];
+  removedAppointmentIds: string[];
+} {
+  const removedClientIds: string[] = [];
+  const removedClientIdSet = new Set<string>();
+  const cleanClients = clients.filter((c) => {
+    if (isLegacyDemoName(c.name)) {
+      removedClientIds.push(c.id);
+      removedClientIdSet.add(c.id);
+      return false;
+    }
+    return true;
+  });
+
+  const removedAppointmentIds: string[] = [];
+  const cleanAppointments = appointments.filter((a) => {
+    if (isLegacyDemoName(a.clientName) || (a.clientId && removedClientIdSet.has(a.clientId))) {
+      removedAppointmentIds.push(a.id);
+      return false;
+    }
+    return true;
+  });
+
+  return {
+    clients: cleanClients,
+    appointments: cleanAppointments,
+    removedClientIds,
+    removedAppointmentIds,
+  };
 }
 
 export function normalizeDaysOffList(raw: unknown, fallback: readonly string[] = DEFAULT_DAYS_OFF): string[] {

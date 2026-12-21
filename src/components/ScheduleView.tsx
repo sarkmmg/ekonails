@@ -295,78 +295,79 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       )}
 
-      {/* 4-Column Compact KPI Row (2x2 Mobile, 4-Column Stitch Row on md+ with top-right muted icons) */}
-      <section
-        aria-label="დღის მაჩვენებლები"
-        className="grid grid-cols-2 md:grid-cols-4 gap-2.5 md:gap-3 lg:gap-3.5"
-      >
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-xs font-medium text-on-surface-variant truncate">{ka.schedule.kpiVisits}</span>
-            <CalendarDays className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+      {/* Auto-fit KPI Row (4 columns on wide desktop, 2x2 gracefully on medium/mobile, zero clipping) */}
+      <section aria-label="დღის მაჩვენებლები" className="eko-kpi-grid">
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 min-w-0 overflow-hidden">
+          <div className="flex items-start justify-between gap-1.5 min-w-0">
+            <span className="text-xs font-medium text-on-surface-variant leading-snug whitespace-normal break-words">
+              {ka.schedule.kpiVisits}
+            </span>
+            <CalendarDays className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0 mt-0.5" />
           </div>
-          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none">
+          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-tight">
             {summary.visits}
           </div>
           {summary.tbdCount > 0 && (
-            <div className="text-[11px] font-semibold text-tight mt-1 truncate">
-              +{summary.tbdCount} დასაზუსტებელი
+            <div className="text-[11px] font-semibold text-tight mt-1 leading-snug whitespace-normal break-words">
+              +{summary.tbdCount} დასაზუსტებელია
             </div>
           )}
         </div>
 
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-xs font-medium text-on-surface-variant truncate">
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 min-w-0 overflow-hidden">
+          <div className="flex items-start justify-between gap-1.5 min-w-0">
+            <span className="text-xs font-medium text-on-surface-variant leading-snug whitespace-normal break-words">
               {ka.schedule.kpiRevenue}
             </span>
-            <Banknote className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+            <Banknote className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0 mt-0.5" />
           </div>
           <div
             className={`${
               summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0
-                ? 'text-[15px] sm:text-lg lg:text-xl'
-                : 'text-xl lg:text-2xl'
-            } font-bold text-primary-deep tabular-nums mt-1.5 leading-none truncate`}
+                ? 'text-[clamp(14px,1.35vw,17px)] leading-[1.25] whitespace-normal break-words'
+                : 'text-xl lg:text-2xl leading-tight whitespace-nowrap'
+            } font-bold text-primary-deep tabular-nums mt-1.5`}
           >
             {summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0
-              ? 'დასაზუსტებელი'
+              ? 'დასაზუსტებელია'
               : `${summary.revenue} ${ka.units.gel}`}
           </div>
           {summary.revenue > 0 && summary.tbdPriceCount > 0 && (
-            <div className="text-[11px] font-semibold text-tight mt-1 truncate">
-              +{summary.tbdPriceCount} დასაზუსტებელი
+            <div className="text-[11px] font-semibold text-tight mt-1 leading-snug whitespace-normal break-words">
+              +{summary.tbdPriceCount} დასაზუსტებელია
             </div>
           )}
         </div>
 
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-xs font-medium text-on-surface-variant truncate">{ka.schedule.kpiTravel}</span>
-            <Fuel className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 min-w-0 overflow-hidden">
+          <div className="flex items-start justify-between gap-1.5 min-w-0">
+            <span className="text-xs font-medium text-on-surface-variant leading-snug whitespace-normal break-words">
+              {ka.schedule.kpiTravel}
+            </span>
+            <Fuel className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0 mt-0.5" />
           </div>
-          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none truncate">
+          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-tight whitespace-nowrap">
             {summary.travelCost.toFixed(1)} {ka.units.gel}
           </div>
         </div>
 
-        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 md:px-3.5 lg:px-4 md:py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-xs font-medium text-on-surface-variant truncate">
+        <div className="rounded-2xl bg-surface-card border border-outline p-3.5 min-w-0 overflow-hidden">
+          <div className="flex items-start justify-between gap-1.5 min-w-0">
+            <span className="text-xs font-medium text-on-surface-variant leading-snug whitespace-normal break-words">
               {ka.schedule.kpiParking}
             </span>
-            <ParkingCircle className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0" />
+            <ParkingCircle className="hidden md:block w-4 h-4 text-on-surface-variant/45 shrink-0 mt-0.5" />
           </div>
-          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-none truncate">
+          <div className="text-xl lg:text-2xl font-bold text-on-surface tabular-nums mt-1.5 leading-tight whitespace-nowrap">
             {summary.parkingCost} {ka.units.gel}
           </div>
         </div>
       </section>
 
-      {/* Main Split Grid on Desktop (md+): Left col-span-8 Horizontal Visit Cards + Right col-span-4 Sticky Summary */}
-      <div className="md:grid md:grid-cols-12 md:gap-4 lg:gap-5 md:mt-5 md:items-start">
-        {/* Left: Visit Cards */}
-        <div className="md:col-span-8 min-w-0">
+      {/* Container-Query Responsive Split: 2 columns ONLY when center workspace >= 860px; stacked below otherwise */}
+      <div className="eko-schedule-split md:mt-5">
+        {/* Visits Column */}
+        <div className="min-w-0">
           {enriched.length === 0 && tbdTimeItems.length === 0 ? (
             <div className="rounded-2xl bg-surface-card border border-outline p-8 md:p-12 text-center space-y-3">
               <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
@@ -476,7 +477,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                       {/* Visit Card: Clean Horizontal Stitch Layout on md+, Original Card on Mobile */}
                       <article
-                        className={`rounded-2xl bg-surface-card border p-4 md:px-4 lg:px-5 md:py-4 space-y-3 transition-colors ${
+                        className={`rounded-2xl bg-surface-card border p-4 md:px-4 lg:px-5 md:py-4 space-y-3 transition-colors min-w-0 overflow-hidden ${
                           apt.status === 'completed'
                             ? 'border-fits/40 opacity-90'
                             : 'border-outline hover:border-primary/40'
@@ -898,109 +899,113 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     return (
                       <article
                         key={apt.id}
-                        className={`rounded-2xl bg-surface-card border border-dashed p-4 md:px-4 lg:px-5 md:py-4 space-y-3 transition-colors ${
+                        className={`rounded-2xl bg-surface-card border border-dashed p-4 md:px-4 lg:px-5 md:py-4 space-y-3 transition-colors min-w-0 overflow-hidden ${
                           apt.status === 'completed'
                             ? 'border-fits/45 opacity-90'
                             : 'border-tight/45 hover:border-primary/50'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="px-2.5 py-1 rounded-xl bg-tight-container text-on-tight-container text-xs font-bold">
+                        {/* Top Badges Row — clean wrap, never overflows */}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="px-2.5 py-1 rounded-xl bg-tight-container text-on-tight-container text-xs font-bold leading-snug whitespace-normal break-words">
                               {TBD_BADGE_LABELS.time}
                             </span>
-                            <span className="text-xs font-semibold text-on-surface-variant truncate">
+                            <span className="text-xs font-semibold text-on-surface-variant break-words">
                               {districtText}
                             </span>
                             {apt.status === 'completed' && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fits-container text-on-fits-container text-[11px] font-semibold">
-                                <CheckCircle2 className="w-3 h-3" />
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
                                 {ka.schedule.completedBadge}
                               </span>
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+                          <div className="min-w-0 max-w-full">
                             {priceUnknown ? (
-                              <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-[11px] font-semibold">
+                              <span className="inline-block px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-[11px] font-semibold leading-snug whitespace-normal break-words">
                                 {TBD_BADGE_LABELS.price}
                               </span>
                             ) : (
-                              <span className="text-[15px] font-bold text-on-surface tabular-nums mx-1">
+                              <span className="text-[15px] font-bold text-on-surface tabular-nums whitespace-nowrap">
                                 {apt.price} {ka.units.gel}
                               </span>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => onEditAppointment(apt)}
-                              aria-label={`${ka.schedule.edit}: ${apt.clientName}`}
-                              title={ka.schedule.edit}
-                              className="h-8 px-2.5 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1 transition-opacity cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>დაზუსტება</span>
-                            </button>
-                            {apt.status === 'scheduled' && (
-                              <button
-                                type="button"
-                                onClick={() => onCompleteAppointment(apt)}
-                                aria-label={`${ka.schedule.complete}: ${apt.clientName}`}
-                                title={ka.schedule.complete}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-fits hover:bg-fits-container transition-colors cursor-pointer"
-                              >
-                                <Check className="w-4 h-4 stroke-[2.5]" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onDeleteAppointment(apt)}
-                              aria-label={`${ka.schedule.delete}: ${apt.clientName}`}
-                              title={ka.schedule.delete}
-                              className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
+                        {/* Client Name + Address */}
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <ClientAvatar client={matchedClient} name={apt.clientName} size="sm" />
-                          <div className="min-w-0">
-                            <h3 className="text-[15px] md:text-[16px] font-bold text-on-surface leading-snug">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="text-[15px] md:text-[16px] font-bold text-on-surface leading-snug break-words">
                               {apt.clientName}
                             </h3>
                             {fullAddress && (
-                              <div className="flex items-center gap-1 text-xs text-on-surface-variant mt-0.5">
-                                <MapPin className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
-                                <span className="truncate">{fullAddress}</span>
+                              <div className="flex items-start gap-1 text-xs text-on-surface-variant mt-0.5 min-w-0">
+                                <MapPin className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7] shrink-0 mt-0.5" />
+                                <span className="break-words min-w-0">{fullAddress}</span>
                               </div>
                             )}
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline/60">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {serviceUnknown ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold">
-                                {TBD_BADGE_LABELS.service}
+                        {/* Services & Notes Row — wraps cleanly with vertical spacing */}
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          {serviceUnknown ? (
+                            <span className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold leading-snug whitespace-normal break-words">
+                              {TBD_BADGE_LABELS.service}
+                            </span>
+                          ) : (
+                            apt.serviceNames.map((srv, sIdx) => (
+                              <span
+                                key={`${apt.id}-tsrv-${sIdx}`}
+                                className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium leading-snug break-words"
+                              >
+                                {srv}
                               </span>
-                            ) : (
-                              apt.serviceNames.map((srv, sIdx) => (
-                                <span
-                                  key={`${apt.id}-tsrv-${sIdx}`}
-                                  className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-medium"
-                                >
-                                  {srv}
-                                </span>
-                              ))
-                            )}
-                          </div>
-
+                            ))
+                          )}
                           {apt.notes && (
-                            <span className="text-xs text-on-surface-variant italic truncate max-w-[240px]">
+                            <span className="text-xs text-on-surface-variant italic break-words min-w-0">
                               {apt.notes}
                             </span>
                           )}
+                        </div>
+
+                        {/* Dedicated Action Row — never crowds or overlaps badges */}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2.5 border-t border-outline/60 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => onEditAppointment(apt)}
+                            aria-label={`${ka.schedule.edit}: ${apt.clientName}`}
+                            title={ka.schedule.edit}
+                            className="h-8 px-2.5 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1 transition-opacity cursor-pointer shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                            <span>დაზუსტება</span>
+                          </button>
+                          {apt.status === 'scheduled' && (
+                            <button
+                              type="button"
+                              onClick={() => onCompleteAppointment(apt)}
+                              aria-label={`${ka.schedule.complete}: ${apt.clientName}`}
+                              title={ka.schedule.complete}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-fits hover:bg-fits-container transition-colors cursor-pointer shrink-0"
+                            >
+                              <Check className="w-4 h-4 stroke-[2.5]" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onDeleteAppointment(apt)}
+                            aria-label={`${ka.schedule.delete}: ${apt.clientName}`}
+                            title={ka.schedule.delete}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-conflict hover:bg-conflict-container transition-colors cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       </article>
                     );
@@ -1011,60 +1016,61 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           )}
         </div>
 
-        {/* Right Sticky Column (md+ ONLY): მარშრუტის შეჯამება + თავისუფალი ფანჯარა */}
-        <aside
-          aria-label="მარშრუტის შეჯამება"
-          className="hidden md:block md:col-span-4 md:sticky md:top-6 space-y-4 min-w-0"
-        >
+        {/* Summary Cards: Sticky Right Column when center workspace >= 860px; Stacked cleanly below otherwise */}
+        <aside aria-label="მარშრუტის შეჯამება" className="eko-schedule-aside">
           {/* Card 1: მარშრუტის შეჯამება */}
-          <section className="rounded-2xl bg-surface-card border border-outline p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
+          <section className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-2 text-sm font-bold text-on-surface min-w-0">
                 <Route className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
-                <span>მარშრუტის შეჯამება</span>
+                <span className="leading-snug">მარშრუტის შეჯამება</span>
               </div>
               {summary.tbdCount > 0 && (
-                <span className="px-2 py-0.5 rounded-md bg-tight-container text-on-tight-container text-[11px] font-bold">
-                  +{summary.tbdCount} დასაზუსტებელი
+                <span className="px-2 py-0.5 rounded-md bg-tight-container text-on-tight-container text-[11px] font-bold leading-snug whitespace-normal break-words max-w-full">
+                  +{summary.tbdCount} დასაზუსტებელია
                 </span>
               )}
             </div>
 
-            <div className="space-y-2.5 text-sm">
-              <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2.5 text-sm min-w-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
                 <span className="text-on-surface-variant">სულ მანძილი</span>
-                <span className="font-semibold text-on-surface tabular-nums">
+                <span className="font-semibold text-on-surface tabular-nums whitespace-nowrap">
                   {summary.totalDistanceKm} {ka.units.km}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
                 <span className="text-on-surface-variant">გზის დრო</span>
-                <span className="font-semibold text-on-surface tabular-nums">
+                <span className="font-semibold text-on-surface tabular-nums whitespace-nowrap">
                   {summary.totalTravelMinutes} {ka.units.min}
                 </span>
               </div>
             </div>
 
-            <div className="pt-3.5 border-t border-outline flex items-baseline justify-between gap-2">
+            <div className="pt-3.5 border-t border-outline flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 min-w-0">
               <span className="text-sm font-semibold text-on-surface">სუფთა მოგება</span>
-              <span className="text-xl font-bold text-fits tabular-nums">
-                {summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0
-                  ? 'დასაზუსტებელი'
-                  : `${summary.netProfit} ${ka.units.gel}`}
-              </span>
+              {summary.visits > 0 && summary.revenue === 0 && summary.tbdPriceCount > 0 ? (
+                <span className="text-[14.5px] font-bold text-fits leading-snug whitespace-normal break-words">
+                  დასაზუსტებელია
+                </span>
+              ) : (
+                <span className="text-xl font-bold text-fits tabular-nums whitespace-nowrap">
+                  {summary.netProfit} {ka.units.gel}
+                </span>
+              )}
             </div>
           </section>
 
           {/* Card 2: თავისუფალი ფანჯარა */}
-          <section className="rounded-2xl bg-surface-card border border-outline p-5 space-y-3.5">
-            <div className="flex items-center gap-2 text-sm font-bold text-on-surface">
-              <Sparkles className="w-4 h-4 text-fits shrink-0" />
-              <span>თავისუფალი ფანჯარა</span>
-            </div>
+          <section className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
+            <div className="space-y-3 min-w-0">
+              <div className="flex items-center gap-2 text-sm font-bold text-on-surface min-w-0">
+                <Sparkles className="w-4 h-4 text-fits shrink-0" />
+                <span className="leading-snug">თავისუფალი ფანჯარა</span>
+              </div>
 
-            {summary.bestGap ? (
-              <>
-                <p className="text-[13px] text-on-surface-variant leading-relaxed">
+              {summary.bestGap ? (
+                <p className="text-[13px] text-on-surface-variant leading-relaxed break-words">
                   <strong className="text-on-surface">
                     {summary.bestGap.fromDistrict} — {summary.bestGap.toDistrict}
                   </strong>{' '}
@@ -1074,35 +1080,35 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   </strong>{' '}
                   თავისუფალი დრო ({summary.bestGap.startLabel} – {summary.bestGap.endLabel}).
                 </p>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenGapBooking(selectedDate, summary.bestGap!.suggestedStartMinutes)
-                  }
-                  className="w-full h-10 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>შუალედში ჩასმა</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="text-[13px] text-on-surface-variant leading-relaxed">
+              ) : (
+                <p className="text-[13px] text-on-surface-variant leading-relaxed break-words">
                   {summary.visits === 0
                     ? 'ამ დღეს განრიგი სრულად თავისუფალია — შეგიძლიათ დაამატოთ პირველი ვიზიტი.'
                     : 'დღის განრიგი მჭიდროდ არის დაგეგმილი — ახალი ვიზიტი შეგიძლიათ დაამატოთ დღის დასაწყისში ან ბოლოს.'}
                 </p>
+              )}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={onOpenNewBooking}
-                  className="w-full h-10 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{ka.nav.addBooking}</span>
-                </button>
-              </>
+            {summary.bestGap ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenGapBooking(selectedDate, summary.bestGap!.suggestedStartMinutes)
+                }
+                className="w-full h-10 px-3 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>შუალედში ჩასმა</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenNewBooking}
+                className="w-full h-10 px-3 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>{ka.nav.addBooking}</span>
+              </button>
             )}
           </section>
         </aside>

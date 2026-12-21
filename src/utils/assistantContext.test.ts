@@ -92,7 +92,7 @@ function makeTodayTestAppointments(today: string) {
       id: 'apt-test-3',
       ownerId: 'u1',
       clientId: 'c3',
-      clientName: 'ვიტა',
+      clientName: 'ვიკა',
       clientPhone: '',
       city: 'თბილისი',
       district: 'ვერა',

@@ -121,3 +121,58 @@
 .dark .eko-profit-hero {
   background: linear-gradient(135deg, #2B211D 0%, #3E2D26 100%);
 }
+
+/* Center workspace CSS Container Query host */
+.eko-workspace-container {
+  container-type: inline-size;
+  container-name: workspace;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Responsive auto-fit KPI row (gracefully drops to 2x2 on medium/narrow center widths) */
+.eko-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Schedule 2-column split ONLY when center workspace >= 860px; stacked below otherwise */
+.eko-schedule-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.eko-schedule-aside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@container workspace (min-width: 560px) and (max-width: 859.98px) {
+  .eko-schedule-aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: stretch;
+  }
+}
+
+@container workspace (min-width: 860px) {
+  .eko-schedule-split {
+    grid-template-columns: minmax(0, 1fr) minmax(265px, 320px);
+    gap: 20px;
+  }
+
+  .eko-schedule-aside {
+    position: sticky;
+    top: 1.5rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+

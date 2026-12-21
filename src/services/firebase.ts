@@ -8,6 +8,9 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updateProfile,
   signOut,
   onAuthStateChanged,
   User,
@@ -34,6 +37,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 import { Appointment, Client, ServiceItem, UserSettings } from '../types';
+import { convertExternalImageUrl } from '../utils/cmsUtils';
 import { buildCloudSettingsPayload, normalizeUserSettings } from '../utils/settingsSync';
 import {
   FirebaseAppletConfig,
@@ -378,6 +382,50 @@ export async function signOutGoogle(): Promise<void> {
   }
 }
 
+export function getFirebaseInstances(): { auth: Auth | null; db: Firestore | null } {
+  ensureFirebaseInit();
+  return { auth, db };
+}
+
+export async function signInCustomerWithGoogle(): Promise<{
+  user: User | null;
+  accessToken: string | null;
+  redirected?: boolean;
+}> {
+  // Public customers only need basic email/profile scopes (never Drive/Calendar)
+  return signInWithGoogle(false, false);
+}
+
+export async function signUpWithEmailPassword(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<User> {
+  ensureFirebaseInit();
+  if (!auth) {
+    throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = displayName.trim();
+  const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  if (cleanName) {
+    await updateProfile(cred.user, { displayName: cleanName }).catch(() => {
+      // Non-critical displayName update failure
+    });
+  }
+  return cred.user;
+}
+
+export async function signInWithEmailPassword(email: string, password: string): Promise<User> {
+  ensureFirebaseInit();
+  if (!auth) {
+    throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  return cred.user;
+}
+
 // Sanitization helpers to guarantee strict adherence to firebase-blueprint.json & firestore.rules
 function clampStr(val: string | undefined, max: number): string {
   return String(val ?? '').slice(0, max);
@@ -477,6 +525,9 @@ export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: bo
       shouldCreate = false;
     }
   }
+  const rawImg = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+  const convertedImg = rawImg ? convertExternalImageUrl(rawImg) : null;
+  const safeImageUrl = convertedImg?.ok ? clampStr(convertedImg.url, 200000) : '';
   const payload = {
     id: item.id,
     ownerId: uid,
@@ -485,6 +536,7 @@ export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: bo
     bufferMinutes: Math.max(0, Math.min(120, Number(item.bufferMinutes) || 0)),
     price: Math.max(0, Math.min(5000, Number(item.price) || 0)),
     sortOrder: Math.max(-1000000, Math.min(1000000, Number(item.sortOrder) || 0)),
+    imageUrl: safeImageUrl,
     updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };

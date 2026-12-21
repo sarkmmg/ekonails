@@ -73,9 +73,11 @@ export function enrichDirectoryClients(
 ): EnrichedDirectoryClient[] {
   const nonCancelled = appointments.filter((a) => a.status !== 'cancelled');
 
-  // Index appointments by clientId and normalized phone for O(N + M) enrichment
+  // Index appointments by clientId, normalized phone, and normalized name for O(N + M) enrichment
+  const knownClientIds = new Set(clients.map((c) => c.id));
   const byClientId = new Map<string, Appointment[]>();
   const byPhoneKey = new Map<string, Appointment[]>();
+  const byNameKey = new Map<string, Appointment[]>();
 
   for (const apt of nonCancelled) {
     if (apt.clientId) {
@@ -88,6 +90,12 @@ export function enrichDirectoryClients(
       const list = byPhoneKey.get(phoneKey);
       if (list) list.push(apt);
       else byPhoneKey.set(phoneKey, [apt]);
+    }
+    const nameKey = (apt.clientName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (nameKey) {
+      const list = byNameKey.get(nameKey);
+      if (list) list.push(apt);
+      else byNameKey.set(nameKey, [apt]);
     }
   }
 
@@ -102,7 +110,17 @@ export function enrichDirectoryClients(
     if (phoneKey) {
       const phoneMatches = byPhoneKey.get(phoneKey) || [];
       for (const apt of phoneMatches) {
-        if (!apt.clientId || apt.clientId === client.id) {
+        if (!apt.clientId || apt.clientId === client.id || !knownClientIds.has(apt.clientId)) {
+          matchedMap.set(apt.id, apt);
+        }
+      }
+    }
+
+    const nameKey = (client.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (nameKey) {
+      const nameMatches = byNameKey.get(nameKey) || [];
+      for (const apt of nameMatches) {
+        if (!apt.clientId || apt.clientId === client.id || !knownClientIds.has(apt.clientId)) {
           matchedMap.set(apt.id, apt);
         }
       }

@@ -4,21 +4,28 @@ import { App as CapApp } from '@capacitor/app';
 import { ArrowLeft } from 'lucide-react';
 import {
   AiBookingPrefill,
+  AiCmsDraft,
   Appointment,
   AssistantAction,
   AssistantMessage,
   BackupFrequency,
+  ChatAttachment,
   Client,
   ConfirmDialogConfig,
+  CustomerProfile,
   GpsAutoCompletedNotice,
   GpsCheckInState,
   GpsCoordinates,
   GpsDelayAlert,
   GpsPermissionsState,
   ParsedNoteItem,
+  PublicBooking,
+  PublicPortfolioItem,
+  PublicPost,
   ServiceItem,
   SettingsSubPage,
   TabId,
+  TelegramConfig,
   ThemeMode,
   UpdateCheckResult,
   UserSettings,
@@ -46,12 +53,44 @@ import {
   saveClientCloud,
   saveServiceCloud,
   saveUserSettingsCloud,
+  signInCustomerWithGoogle,
+  signInWithEmailPassword,
   signInWithGoogle,
   signOutGoogle,
+  signUpWithEmailPassword,
   subscribeAuth,
   subscribeUserCollections,
   subscribeUserSettingsCloud,
 } from './services/firebase';
+import {
+  checkAndLoadAdminAccess,
+  createPublicBookingCloud,
+  deletePublicPortfolioItemCloud,
+  deletePublicPostCloud,
+  loadCustomerProfileCloud,
+  loadTelegramConfigCloud,
+  PublicServiceCatalogItem,
+  saveAdminEmailsCloud,
+  saveCustomerProfileCloud,
+  savePublicPortfolioItemCloud,
+  savePublicPostCloud,
+  savePublicSiteSettingsCloud,
+  saveTelegramConfigCloud,
+  subscribeAllPublicBookings,
+  subscribeMyPublicBookings,
+  subscribePublicPortfolio,
+  subscribePublicPosts,
+  subscribePublicServices,
+  subscribePublicSiteSettings,
+  syncPublicServicesCloud,
+  updatePublicBookingStatusCloud,
+} from './services/publicSiteFirebase';
+import { notifyTelegramEvent } from './services/telegram';
+import {
+  DEFAULT_TELEGRAM_CONFIG,
+  loadCachedPublicSiteSettings,
+  normalizeGeorgianPhone,
+} from './utils/cmsUtils';
 import { formatFirebaseAuthError } from './utils/firebaseConfig';
 import {
   createCalendarEvent,
@@ -85,6 +124,11 @@ import {
   isAutoBackupDue,
 } from './utils/backupUtils';
 import { getClientEffectiveInterval } from './utils/smartScheduling';
+import {
+  FIX_VIKA_MIGRATION_FLAG,
+  migrateVitaToVika,
+  reconcileClientsFromAppointments,
+} from './utils/clientReconciler';
 import { checkMapsApiStatus } from './services/routing';
 import {
   applyOtaBundleWithProgress,
@@ -120,7 +164,10 @@ import {
   mergeClientWithIncoming,
 } from './utils/phoneMatch';
 import {
+  containsLegacyDemoData,
   DEFAULT_DAYS_OFF,
+  filterOutLegacyDemoRecords,
+  isLegacyDemoName,
   isTimeUnknown,
   REAL_SEED_MIGRATION_FLAG,
   shouldMigrateLegacyDemoData,
@@ -151,9 +198,11 @@ import {
   DuplicateResolutionChoice,
   IncomingDuplicatePreview,
 } from './components/DuplicatePhoneModal';
-import { AiAssistantDrawer } from './components/AiAssistantDrawer';
+import { FloatingMessenger } from './components/FloatingMessenger';
 import { GpsOnboardingModal } from './components/GpsOnboardingModal';
 import { GpsSmartBanner } from './components/GpsSmartBanner';
+import { PublicWebsiteView } from './components/PublicWebsiteView';
+import { SiteCmsView } from './components/SiteCmsView';
 import { AppErrorBoundary, ConfirmDialog, ToastBanner, UpdateBanner } from './components/CommonUI';
 
 const LS_KEYS = {
@@ -231,13 +280,22 @@ function bootstrapWorkspaceData(): InitialWorkspaceSeed {
 
   try {
     const alreadyMigrated = localStorage.getItem(REAL_SEED_MIGRATION_FLAG) === '1';
-    if (!alreadyMigrated) {
-      if (storedClients && shouldMigrateLegacyDemoData(storedClients, alreadyMigrated)) {
-        resolvedClients = createDefaultClients(ownerId);
-        resolvedAppointments = createDefaultAppointments(ownerId);
+    const hasLegacyDemo = containsLegacyDemoData(resolvedClients, resolvedAppointments);
+    if (!alreadyMigrated || hasLegacyDemo) {
+      if (hasLegacyDemo || (storedClients && shouldMigrateLegacyDemoData(storedClients, alreadyMigrated))) {
+        const cleaned = filterOutLegacyDemoRecords(resolvedClients, resolvedAppointments);
+        resolvedClients =
+          cleaned.clients.length > 0 ? cleaned.clients : createDefaultClients(ownerId);
+        resolvedAppointments =
+          cleaned.appointments.length > 0
+            ? cleaned.appointments
+            : createDefaultAppointments(ownerId);
         resolvedSettings = {
           ...resolvedSettings,
-          daysOff: [...DEFAULT_DAYS_OFF],
+          daysOff:
+            (resolvedSettings.daysOff?.length ?? 0) > 0
+              ? resolvedSettings.daysOff
+              : [...DEFAULT_DAYS_OFF],
         };
         localStorage.setItem(LS_KEYS.clients, JSON.stringify(resolvedClients));
         localStorage.setItem(LS_KEYS.appointments, JSON.stringify(resolvedAppointments));
@@ -252,6 +310,23 @@ function bootstrapWorkspaceData(): InitialWorkspaceSeed {
         localStorage.setItem(LS_KEYS.settings, JSON.stringify(resolvedSettings));
       }
       localStorage.setItem(REAL_SEED_MIGRATION_FLAG, '1');
+    }
+
+    // One-time ვიტა -> ვიკა migration + automatic Booking-to-Client reconciliation (preserves all existing & manual clients)
+    const vikaMigrated = migrateVitaToVika(resolvedClients, resolvedAppointments);
+    const reconciled = reconcileClientsFromAppointments(
+      vikaMigrated.clients,
+      vikaMigrated.appointments,
+      ownerId
+    );
+    resolvedClients = reconciled.clients;
+    resolvedAppointments = reconciled.appointments;
+
+    const vikaFlagSet = localStorage.getItem(FIX_VIKA_MIGRATION_FLAG) === '1';
+    if (vikaMigrated.changed || reconciled.changed || !vikaFlagSet) {
+      localStorage.setItem(LS_KEYS.clients, JSON.stringify(resolvedClients));
+      localStorage.setItem(LS_KEYS.appointments, JSON.stringify(resolvedAppointments));
+      localStorage.setItem(FIX_VIKA_MIGRATION_FLAG, '1');
     }
   } catch {
     // Ignore storage quota/access errors
@@ -350,6 +425,29 @@ function EkoNailsWorkspace() {
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantError, setAssistantError] = useState<string | null>(null);
+  const [assistantPrefill, setAssistantPrefill] = useState<{ text: string; nonce: number } | null>(
+    null
+  );
+
+  // Public Website vs Private Admin App routing & Multi-Admin state
+  const [webViewMode, setWebViewMode] = useState<'public' | 'admin'>('public');
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(() => isNativePlatformSafe());
+  const [adminEmails, setAdminEmails] = useState<string[]>([]);
+  const [publicPortfolio, setPublicPortfolio] = useState<PublicPortfolioItem[]>([]);
+  const [publicPosts, setPublicPosts] = useState<PublicPost[]>([]);
+  const [publicServicesCatalog, setPublicServicesCatalog] = useState<PublicServiceCatalogItem[]>([]);
+  const [customerProfile, setCustomerProfile] = useState<CustomerProfile | null>(null);
+  const [customerProfileLoaded, setCustomerProfileLoaded] = useState<boolean>(false);
+  const [myPublicBookings, setMyPublicBookings] = useState<PublicBooking[]>([]);
+  const [allPublicBookings, setAllPublicBookings] = useState<PublicBooking[]>([]);
+  const [telegramConfig, setTelegramConfig] = useState<TelegramConfig>(() => ({
+    ...DEFAULT_TELEGRAM_CONFIG,
+  }));
+  const [publicSiteSettings, setPublicSiteSettings] = useState(() =>
+    loadCachedPublicSiteSettings()
+  );
+  const cloudPurgeRanForUidRef = useRef<Set<string>>(new Set());
+  const cloudReconcileSigRef = useRef<Set<string>>(new Set());
 
   // Smart GPS Location Control state
   const [gpsPermissions, setGpsPermissions] = useState<GpsPermissionsState>({
@@ -569,10 +667,32 @@ function EkoNailsWorkspace() {
     };
   }, []);
 
-  // Subscribe to Firebase Auth, Live Preferences (including theme), & Per-user Firestore Collections
+  // Subscribe to Public Portfolio, Services Catalog & Live Site Settings (safe for all visitors & admins)
+  useEffect(() => {
+    const unsubPortfolio = subscribePublicPortfolio(setPublicPortfolio);
+    const unsubPublicServices = subscribePublicServices(setPublicServicesCatalog);
+    const unsubSiteSettings = subscribePublicSiteSettings(setPublicSiteSettings);
+    return () => {
+      unsubPortfolio();
+      unsubPublicServices();
+      unsubSiteSettings();
+    };
+  }, []);
+
+  // Subscribe to Public Posts (visitors: published-only; authorized admins: all posts)
+  useEffect(() => {
+    const onlyPublished = !isAdminUser;
+    const unsubPosts = subscribePublicPosts(onlyPublished, setPublicPosts);
+    return () => unsubPosts();
+  }, [isAdminUser]);
+
+  // Subscribe to Firebase Auth, Admin Authorization, Public Customer Profile/Bookings & Private Admin Collections
   useEffect(() => {
     let unsubData: (() => void) | null = null;
     let unsubSettings: (() => void) | null = null;
+    let unsubMyBookings: (() => void) | null = null;
+    let unsubAllBookings: (() => void) | null = null;
+    let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
       .then((redirectResult) => {
@@ -584,8 +704,219 @@ function EkoNailsWorkspace() {
         showToast(formatFirebaseAuthError(err), 'error');
       });
 
+    const runOneTimeCloudDemoPurge = async (
+      uid: string,
+      cloudClients: Client[],
+      cloudAppointments: Appointment[]
+    ) => {
+      const storageFlag = `${REAL_SEED_MIGRATION_FLAG}_cloud_${uid}`;
+      const hasDemoInCloud = containsLegacyDemoData(cloudClients, cloudAppointments);
+      let alreadyPurgedCloud = false;
+      try {
+        alreadyPurgedCloud = localStorage.getItem(storageFlag) === '1';
+      } catch {
+        alreadyPurgedCloud = false;
+      }
+      if (!hasDemoInCloud && alreadyPurgedCloud) return;
+      if (cloudPurgeRanForUidRef.current.has(uid)) return;
+      cloudPurgeRanForUidRef.current.add(uid);
+
+      try {
+        const demoClients = cloudClients.filter((c) => isLegacyDemoName(c.name));
+        const demoClientIds = new Set(demoClients.map((c) => c.id));
+        const demoApts = cloudAppointments.filter(
+          (a) => isLegacyDemoName(a.clientName) || demoClientIds.has(a.clientId)
+        );
+
+        await Promise.all([
+          ...demoClients.map((c) => deleteClientCloud(uid, c.id).catch(() => {})),
+          ...demoApts.map((a) => deleteAppointmentCloud(uid, a.id).catch(() => {})),
+        ]);
+
+        const cleaned = filterOutLegacyDemoRecords(cloudClients, cloudAppointments);
+        const seedClients =
+          cleaned.clients.length > 0
+            ? cleaned.clients
+            : createDefaultClients(uid).map((c) => ({ ...c, ownerId: uid }));
+        const seedAppointments =
+          cleaned.appointments.length > 0
+            ? cleaned.appointments
+            : createDefaultAppointments(uid).map((a) => ({ ...a, ownerId: uid }));
+        const vikaClean = migrateVitaToVika(seedClients, seedAppointments);
+        const reconciledClean = reconcileClientsFromAppointments(
+          vikaClean.clients,
+          vikaClean.appointments,
+          uid
+        );
+        const finalClients = reconciledClean.clients;
+        const finalAppointments = reconciledClean.appointments;
+        const cleanSettings: UserSettings = {
+          ...settingsRef.current,
+          ownerId: uid,
+          daysOff:
+            (settingsRef.current.daysOff?.length ?? 0) > 0
+              ? settingsRef.current.daysOff
+              : [...DEFAULT_DAYS_OFF],
+        };
+
+        await Promise.all([
+          ...vikaClean.removedClientIds.map((id) => deleteClientCloud(uid, id).catch(() => {})),
+          ...(cleaned.clients.length === 0
+            ? finalClients.map((cli) => saveClientCloud(uid, cli, true).catch(() => {}))
+            : [
+                ...reconciledClean.addedClients.map((cli) =>
+                  saveClientCloud(uid, { ...cli, ownerId: uid }, true).catch(() => {})
+                ),
+                ...vikaClean.updatedClients.map((cli) =>
+                  saveClientCloud(uid, { ...cli, ownerId: uid }, false).catch(() => {})
+                ),
+              ]),
+          ...(cleaned.appointments.length === 0
+            ? finalAppointments.map((apt) => saveAppointmentCloud(uid, apt, true).catch(() => {}))
+            : [
+                ...vikaClean.updatedAppointments.map((apt) =>
+                  saveAppointmentCloud(uid, { ...apt, ownerId: uid }, false).catch(() => {})
+                ),
+                ...reconciledClean.updatedAppointments.map((apt) =>
+                  saveAppointmentCloud(uid, { ...apt, ownerId: uid }, false).catch(() => {})
+                ),
+              ]),
+        ]);
+
+        // Overwrite saved Cloud Backup (users/{uid}/backups/latest) with clean real data so demo data never returns
+        const cleanBackup = buildFullBackupPayload({
+          settings: cleanSettings,
+          services: servicesRef.current.map((s) => ({ ...s, ownerId: uid })),
+          clients: finalClients,
+          appointments: finalAppointments,
+        });
+        await saveBackupCloud(uid, cleanBackup).catch(() => {});
+
+        setClients(finalClients);
+        setAppointments(finalAppointments);
+        try {
+          localStorage.setItem(storageFlag, '1');
+          localStorage.setItem(REAL_SEED_MIGRATION_FLAG, '1');
+          localStorage.setItem(`${FIX_VIKA_MIGRATION_FLAG}_cloud_${uid}`, '1');
+          localStorage.setItem(FIX_VIKA_MIGRATION_FLAG, '1');
+        } catch {
+          // ignore
+        }
+      } catch {
+        cloudPurgeRanForUidRef.current.delete(uid);
+      }
+    };
+
+    const runCloudVikaAndClientReconcile = async (
+      uid: string,
+      cloudClients: Client[],
+      cloudAppointments: Appointment[]
+    ) => {
+      const cleaned = filterOutLegacyDemoRecords(cloudClients, cloudAppointments);
+      const localById = new Map(clientsRef.current.map((c) => [c.id, c]));
+      const hydratedClients = cleaned.clients.map((cloudCli) => {
+        const localCli = localById.get(cloudCli.id);
+        return {
+          ...cloudCli,
+          avatarDataUrl:
+            cloudCli.avatarDataUrl ||
+            localCli?.avatarDataUrl ||
+            cloudCli.avatar128 ||
+            cloudCli.avatar64 ||
+            '',
+          avatarUpdatedAt: cloudCli.avatarUpdatedAt ?? localCli?.avatarUpdatedAt,
+        };
+      });
+
+      const vikaMig = migrateVitaToVika(hydratedClients, cleaned.appointments);
+      const reconciled = reconcileClientsFromAppointments(
+        vikaMig.clients,
+        vikaMig.appointments,
+        uid
+      );
+
+      const vikaCloudFlag = `${FIX_VIKA_MIGRATION_FLAG}_cloud_${uid}`;
+      let vikaCloudDone = false;
+      try {
+        vikaCloudDone = localStorage.getItem(vikaCloudFlag) === '1';
+      } catch {
+        vikaCloudDone = false;
+      }
+
+      if (!vikaMig.changed && !reconciled.changed && vikaCloudDone) return;
+
+      const sig = [
+        uid,
+        vikaCloudDone ? '1' : '0',
+        vikaMig.removedClientIds.join(','),
+        reconciled.addedClients.map((c) => c.id).join(','),
+        reconciled.updatedClients.map((c) => c.id).join(','),
+        vikaMig.updatedClients.map((c) => c.id).join(','),
+        reconciled.updatedAppointments.map((a) => `${a.id}:${a.clientId}`).join(','),
+        vikaMig.updatedAppointments.map((a) => `${a.id}:${a.clientName}`).join(','),
+      ].join('|');
+
+      if (cloudReconcileSigRef.current.has(sig)) return;
+      cloudReconcileSigRef.current.add(sig);
+
+      try {
+        const clientsToUpdateMap = new Map<string, Client>();
+        for (const cli of vikaMig.updatedClients) {
+          clientsToUpdateMap.set(cli.id, { ...cli, ownerId: uid });
+        }
+        for (const cli of reconciled.updatedClients) {
+          clientsToUpdateMap.set(cli.id, { ...cli, ownerId: uid });
+        }
+
+        const aptsToUpdateMap = new Map<string, Appointment>();
+        for (const apt of vikaMig.updatedAppointments) {
+          aptsToUpdateMap.set(apt.id, { ...apt, ownerId: uid });
+        }
+        for (const apt of reconciled.updatedAppointments) {
+          aptsToUpdateMap.set(apt.id, { ...apt, ownerId: uid });
+        }
+
+        await Promise.all([
+          ...vikaMig.removedClientIds.map((id) => deleteClientCloud(uid, id).catch(() => {})),
+          ...reconciled.addedClients.map((cli) =>
+            saveClientCloud(uid, { ...cli, ownerId: uid }, true).catch(() => {})
+          ),
+          ...Array.from(clientsToUpdateMap.values()).map((cli) =>
+            saveClientCloud(uid, cli, false).catch(() => {})
+          ),
+          ...Array.from(aptsToUpdateMap.values()).map((apt) =>
+            saveAppointmentCloud(uid, apt, false).catch(() => {})
+          ),
+        ]);
+
+        if (vikaMig.changed || reconciled.changed || !vikaCloudDone) {
+          const cleanBackup = buildFullBackupPayload({
+            settings: { ...settingsRef.current, ownerId: uid },
+            services: servicesRef.current.map((s) => ({ ...s, ownerId: uid })),
+            clients: reconciled.clients,
+            appointments: reconciled.appointments,
+          });
+          await saveBackupCloud(uid, cleanBackup).catch(() => {});
+        }
+
+        setClients(reconciled.clients);
+        setAppointments(reconciled.appointments);
+        try {
+          localStorage.setItem(vikaCloudFlag, '1');
+          localStorage.setItem(FIX_VIKA_MIGRATION_FLAG, '1');
+        } catch {
+          // ignore
+        }
+      } catch {
+        cloudReconcileSigRef.current.delete(sig);
+      }
+    };
+
     const unsubAuth = subscribeAuth((user) => {
+      authEpoch += 1;
+      const currentEpoch = authEpoch;
       setFirebaseUser(user);
+
       if (unsubData) {
         unsubData();
         unsubData = null;
@@ -594,11 +925,75 @@ function EkoNailsWorkspace() {
         unsubSettings();
         unsubSettings = null;
       }
+      if (unsubMyBookings) {
+        unsubMyBookings();
+        unsubMyBookings = null;
+      }
+      if (unsubAllBookings) {
+        unsubAllBookings();
+        unsubAllBookings = null;
+      }
 
-      if (user) {
+      if (!user) {
+        setCustomerProfile(null);
+        setCustomerProfileLoaded(true);
+        setMyPublicBookings([]);
+        setAllPublicBookings([]);
+        setAdminEmails([]);
+        const nativeFallback = isNativePlatformSafe();
+        setIsAdminUser(nativeFallback);
+        if (!nativeFallback) {
+          setWebViewMode('public');
+        }
+        return;
+      }
+
+      // 1. Load customer profile & own bookings for every signed-in user
+      setCustomerProfileLoaded(false);
+      void loadCustomerProfileCloud(user.uid)
+        .then((prof) => {
+          if (currentEpoch !== authEpoch) return;
+          setCustomerProfile(prof);
+          setCustomerProfileLoaded(true);
+        })
+        .catch(() => {
+          if (currentEpoch !== authEpoch) return;
+          setCustomerProfile(null);
+          setCustomerProfileLoaded(true);
+        });
+
+      unsubMyBookings = subscribeMyPublicBookings(user.uid, (items) => {
+        if (currentEpoch === authEpoch) setMyPublicBookings(items);
+      });
+
+      // 2. Check Admin Authorization (Super Admin or Firestore config/admins)
+      void checkAndLoadAdminAccess(user.email, Boolean(user.emailVerified)).then((access) => {
+        if (currentEpoch !== authEpoch) return;
+        const nativeMode = isNativePlatformSafe();
+        const authorizedAdmin = nativeMode || access.isAdmin;
+        setIsAdminUser(authorizedAdmin);
+        setAdminEmails(access.emails);
+
+        if (!authorizedAdmin) {
+          setWebViewMode('public');
+          return;
+        }
+
+        // 3. ONLY authorized admins (or native Android APK) attach private studio listeners & CMS admin streams
+        unsubAllBookings = subscribeAllPublicBookings((items) => {
+          if (currentEpoch === authEpoch) setAllPublicBookings(items);
+        });
+
+        void loadTelegramConfigCloud()
+          .then((cfg) => {
+            if (currentEpoch === authEpoch) setTelegramConfig(cfg);
+          })
+          .catch(() => {});
+
         const localCurrent = settingsRef.current;
         void loadUserSettingsCloud(user.uid, localCurrent.theme)
           .then((loaded) => {
+            if (currentEpoch !== authEpoch) return;
             if (loaded) {
               const mergedSettings: UserSettings = {
                 ...loaded.settings,
@@ -654,10 +1049,16 @@ function EkoNailsWorkspace() {
         );
 
         let syncedLocalServicesOnce = false;
+        let latestCloudClients: Client[] = [];
+        let latestCloudApts: Appointment[] = [];
+        let sawClientsSnapshot = false;
+        let sawAptsSnapshot = false;
+
         unsubData = subscribeUserCollections(user.uid, {
           onServices: (cloudServices) => {
             if (cloudServices.length > 0) {
               setServices(cloudServices);
+              void syncPublicServicesCloud(cloudServices);
             } else if (!syncedLocalServicesOnce && servicesRef.current.length > 0) {
               syncedLocalServicesOnce = true;
               servicesRef.current.forEach((srv) => {
@@ -665,41 +1066,84 @@ function EkoNailsWorkspace() {
                   console.error
                 );
               });
+              void syncPublicServicesCloud(servicesRef.current);
             }
           },
           onClients: (cloudClients) => {
-            if (cloudClients.length > 0) {
-              const localById = new Map(clientsRef.current.map((c) => [c.id, c]));
-              const hydrated = cloudClients.map((cloudCli) => {
-                const localCli = localById.get(cloudCli.id);
-                return {
-                  ...cloudCli,
-                  avatarDataUrl:
-                    cloudCli.avatarDataUrl ||
-                    localCli?.avatarDataUrl ||
-                    cloudCli.avatar128 ||
-                    cloudCli.avatar64 ||
-                    '',
-                  avatarUpdatedAt: cloudCli.avatarUpdatedAt ?? localCli?.avatarUpdatedAt,
-                };
-              });
-              setClients(hydrated);
+            sawClientsSnapshot = true;
+            latestCloudClients = cloudClients;
+            const cleanedClients = cloudClients.filter((c) => !isLegacyDemoName(c.name));
+            const localById = new Map(clientsRef.current.map((c) => [c.id, c]));
+            const hydrated = cleanedClients.map((cloudCli) => {
+              const localCli = localById.get(cloudCli.id);
+              return {
+                ...cloudCli,
+                avatarDataUrl:
+                  cloudCli.avatarDataUrl ||
+                  localCli?.avatarDataUrl ||
+                  cloudCli.avatar128 ||
+                  cloudCli.avatar64 ||
+                  '',
+                avatarUpdatedAt: cloudCli.avatarUpdatedAt ?? localCli?.avatarUpdatedAt,
+              };
+            });
+            const aptsSource = sawAptsSnapshot
+              ? latestCloudApts.filter((a) => !isLegacyDemoName(a.clientName))
+              : appointmentsRef.current;
+            const vikaLocal = migrateVitaToVika(hydrated, aptsSource);
+            const reconciledLocal = reconcileClientsFromAppointments(
+              vikaLocal.clients,
+              vikaLocal.appointments,
+              user.uid
+            );
+            if (reconciledLocal.clients.length > 0) {
+              setClients(reconciledLocal.clients);
+            }
+            if (sawClientsSnapshot && sawAptsSnapshot) {
+              void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
+                () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
+              );
             }
           },
           onAppointments: (cloudApts) => {
-            if (cloudApts.length > 0) setAppointments(cloudApts);
+            sawAptsSnapshot = true;
+            latestCloudApts = cloudApts;
+            const cleanedApts = cloudApts.filter((a) => !isLegacyDemoName(a.clientName));
+            const clientsSource = sawClientsSnapshot
+              ? latestCloudClients.filter((c) => !isLegacyDemoName(c.name))
+              : clientsRef.current;
+            const vikaLocal = migrateVitaToVika(clientsSource, cleanedApts);
+            const reconciledLocal = reconcileClientsFromAppointments(
+              vikaLocal.clients,
+              vikaLocal.appointments,
+              user.uid
+            );
+            if (reconciledLocal.appointments.length > 0) {
+              setAppointments(reconciledLocal.appointments);
+            }
+            if (reconciledLocal.clients.length > 0 && reconciledLocal.addedClients.length > 0) {
+              setClients(reconciledLocal.clients);
+            }
+            if (sawClientsSnapshot && sawAptsSnapshot) {
+              void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
+                () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
+              );
+            }
           },
           onError: (err) => {
             console.error(err);
           },
         });
-      }
+      });
     });
 
     return () => {
+      authEpoch += 1;
       unsubAuth();
       if (unsubData) unsubData();
       if (unsubSettings) unsubSettings();
+      if (unsubMyBookings) unsubMyBookings();
+      if (unsubAllBookings) unsubAllBookings();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -863,8 +1307,17 @@ function EkoNailsWorkspace() {
         backup.settings.theme
       );
       const restoredServices = backup.services.map((s) => ({ ...s, ownerId }));
-      const restoredClients = backup.clients.map((c) => ({ ...c, ownerId }));
-      const restoredAppointments = backup.appointments.map((a) => ({ ...a, ownerId }));
+      const rawClients = backup.clients.map((c) => ({ ...c, ownerId }));
+      const rawAppointments = backup.appointments.map((a) => ({ ...a, ownerId }));
+      const cleanedBackup = filterOutLegacyDemoRecords(rawClients, rawAppointments);
+      const vikaRestored = migrateVitaToVika(cleanedBackup.clients, cleanedBackup.appointments);
+      const reconciledRestored = reconcileClientsFromAppointments(
+        vikaRestored.clients,
+        vikaRestored.appointments,
+        ownerId
+      );
+      const restoredClients = reconciledRestored.clients;
+      const restoredAppointments = reconciledRestored.appointments;
 
       persistSettingsChange(restoredSettings);
       setServices(restoredServices);
@@ -1100,15 +1553,18 @@ function EkoNailsWorkspace() {
 
   const handleAddServiceAtTop = (item: ServiceItem) => {
     const normalized = { ...item, ownerId: firebaseUser?.uid || settings.ownerId };
-    setServices((prev) => [normalized, ...prev]);
+    const nextList = [normalized, ...servicesRef.current];
+    setServices(nextList);
     if (firebaseUser) {
       void saveServiceCloud(firebaseUser.uid, normalized, true).catch(console.error);
+      void syncPublicServicesCloud(nextList);
     }
   };
 
   const handleUpdateService = (item: ServiceItem) => {
     const normalized = { ...item, ownerId: firebaseUser?.uid || settings.ownerId };
-    setServices((prev) => prev.map((s) => (s.id === item.id ? normalized : s)));
+    const nextList = servicesRef.current.map((s) => (s.id === item.id ? normalized : s));
+    setServices(nextList);
     if (firebaseUser && normalized.name.trim()) {
       const uid = firebaseUser.uid;
       const existingTimer = serviceSaveTimersRef.current.get(normalized.id);
@@ -1116,6 +1572,7 @@ function EkoNailsWorkspace() {
       const timerId = window.setTimeout(() => {
         serviceSaveTimersRef.current.delete(normalized.id);
         void saveServiceCloud(uid, normalized, false).catch(console.error);
+        void syncPublicServicesCloud(servicesRef.current);
       }, 300);
       serviceSaveTimersRef.current.set(normalized.id, timerId);
     }
@@ -1131,9 +1588,11 @@ function EkoNailsWorkspace() {
       window.clearTimeout(existingTimer);
       serviceSaveTimersRef.current.delete(serviceId);
     }
-    setServices((prev) => prev.filter((s) => s.id !== serviceId));
+    const nextList = servicesRef.current.filter((s) => s.id !== serviceId);
+    setServices(nextList);
     if (firebaseUser) {
       void deleteServiceCloud(firebaseUser.uid, serviceId).catch(console.error);
+      void syncPublicServicesCloud(nextList);
     }
     showToast(ka.services.savedToast);
   };
@@ -1324,10 +1783,31 @@ function EkoNailsWorkspace() {
         setClients((prev) => [newCli, ...prev]);
         if (uid) void saveClientCloud(uid, newCli, true).catch(console.error);
         triggerAutoFetchClientAvatar(newCli);
-      } else if (savedApt.clientId) {
-        setClients((prev) =>
-          prev.map((c) => (c.id === savedApt.clientId ? { ...c, status: 'scheduled' } : c))
+      } else {
+        const reconciledSave = reconcileClientsFromAppointments(
+          clientsRef.current,
+          [savedApt],
+          uid || settings.ownerId
         );
+        if (reconciledSave.updatedAppointments[0]) {
+          savedApt = reconciledSave.updatedAppointments[0];
+        }
+        if (reconciledSave.addedClients.length > 0 || reconciledSave.updatedClients.length > 0) {
+          setClients(reconciledSave.clients);
+          if (uid) {
+            reconciledSave.addedClients.forEach((cli) => {
+              void saveClientCloud(uid, { ...cli, ownerId: uid }, true).catch(console.error);
+            });
+            reconciledSave.updatedClients.forEach((cli) => {
+              void saveClientCloud(uid, { ...cli, ownerId: uid }, false).catch(console.error);
+            });
+          }
+          reconciledSave.addedClients.forEach((cli) => triggerAutoFetchClientAvatar(cli));
+        } else if (savedApt.clientId) {
+          setClients((prev) =>
+            prev.map((c) => (c.id === savedApt.clientId ? { ...c, status: 'scheduled' } : c))
+          );
+        }
       }
 
       setAppointments((prev) => {
@@ -2087,14 +2567,22 @@ function EkoNailsWorkspace() {
   );
 
   const handleSendAssistantMessage = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, attachedFiles?: ChatAttachment[]) => {
       const text = rawText.trim();
-      if (!text) return;
+      const safeAttachments = attachedFiles || [];
+      const firstImageUrl = safeAttachments.find((a) => a.kind === 'image' && a.dataUrl)?.dataUrl;
+      if (!text && safeAttachments.length === 0) return;
 
       const userMsg: AssistantMessage = {
         id: `msg-u-${Date.now()}`,
         role: 'user',
-        text,
+        text:
+          text ||
+          (firstImageUrl
+            ? 'მიმაგრებული ფოტო'
+            : `მიმაგრებული ფაილი (${safeAttachments.map((a) => a.name).join(', ')})`),
+        imagePreviewUrl: firstImageUrl,
+        attachments: safeAttachments.length > 0 ? safeAttachments : undefined,
         createdAt: new Date().toISOString(),
       };
 
@@ -2115,23 +2603,47 @@ function EkoNailsWorkspace() {
           now,
         });
 
+        const attachmentNotes: string[] = [];
+        if (firstImageUrl) {
+          attachmentNotes.push(
+            '[მიმაგრებულია ფოტო — გამოიყენე საიტის პოსტის, გალერეის მონახაზის ან ანალიზისთვის]'
+          );
+        }
+        const fileNames = safeAttachments.filter((a) => a.kind === 'file').map((a) => a.name);
+        if (fileNames.length > 0) {
+          attachmentNotes.push(`[მიმაგრებული ფაილები: ${fileNames.join(', ')}]`);
+        }
+
+        const promptMessage =
+          attachmentNotes.length > 0 ? `${text}\n${attachmentNotes.join('\n')}` : text;
+
         const res = await sendAssistantMessage({
-          message: text,
+          message: promptMessage,
           history: prevHistory,
           context: snapshot,
           customGeminiApiKey: settingsRef.current.customGeminiApiKey,
+          attachments: safeAttachments,
         });
+
+        const hydratedDraft: AiCmsDraft | undefined = res.cmsDraft
+          ? {
+              ...res.cmsDraft,
+              imageUrl: res.cmsDraft.imageUrl || firstImageUrl || '',
+              status: 'pending',
+            }
+          : undefined;
 
         const assistantMsg: AssistantMessage = {
           id: `msg-a-${Date.now()}`,
           role: 'assistant',
           text: res.reply,
           actions: res.actions,
+          cmsDraft: hydratedDraft,
           createdAt: new Date().toISOString(),
         };
         setAssistantMessages((prev) => [...prev, assistantMsg]);
 
-        // Auto-execute requested workspace action immediately beside AI panel (or on mobile after minimizing sheet)
+        // Auto-execute requested workspace action immediately while Messenger floats unobtrusively
         if (res.action) {
           handleExecuteAssistantAction(res.action);
         }
@@ -2145,6 +2657,71 @@ function EkoNailsWorkspace() {
     },
     [assistantMessages, handleExecuteAssistantAction]
   );
+
+  const handleApproveAssistantCmsDraft = useCallback(
+    async (messageId: string, draft: AiCmsDraft) => {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      if (draft.kind === 'portfolio') {
+        if (!draft.imageUrl) {
+          showToast('გალერეის ნამუშევრისთვის მიამაგრეთ ფოტო ან ჩასვით ბმული.', 'error');
+          return;
+        }
+        await savePublicPortfolioItemCloud(
+          {
+            id: `port-${nowMs}`,
+            title: draft.title,
+            category: draft.category || 'gel_polish',
+            description: draft.description,
+            imageUrl: draft.imageUrl,
+            isSample: false,
+            sortOrder: 0,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          true
+        );
+        showToast('✓ ნამუშევარი დაემატა საიტის გალერეაში!');
+      } else {
+        await savePublicPostCloud(
+          {
+            id: `post-${nowMs}`,
+            title: draft.title,
+            body: draft.body,
+            imageUrl: draft.imageUrl || '',
+            published: true,
+            authorName: 'EkoNails • ეკო',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          true
+        );
+        showToast('✓ პოსტი გამოქვეყნდა საიტზე!');
+      }
+
+      const publishedDraft: AiCmsDraft =
+        draft.kind === 'portfolio'
+          ? { ...draft, status: 'published' }
+          : { ...draft, status: 'published' };
+
+      setAssistantMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.cmsDraft ? { ...m, cmsDraft: publishedDraft } : m
+        )
+      );
+    },
+    [showToast]
+  );
+
+  const handleCancelAssistantCmsDraft = useCallback((messageId: string) => {
+    setAssistantMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.cmsDraft
+          ? { ...m, cmsDraft: { ...m.cmsDraft, status: 'cancelled' } }
+          : m
+      )
+    );
+  }, []);
 
   const buildAiAppointment = useCallback(
     (
@@ -2773,6 +3350,11 @@ function EkoNailsWorkspace() {
             ? ka.settings.importSubpageTitle
             : ka.settings.title;
 
+  const pendingSiteBookingsCount = useMemo(
+    () => allPublicBookings.filter((b) => b.status === 'pending').length,
+    [allPublicBookings]
+  );
+
   const sidebarCounts = useMemo(() => {
     const todayIso = getLocalIsoDate(0);
     let todayVisits = 0;
@@ -2790,8 +3372,356 @@ function EkoNailsWorkspace() {
       todayVisits,
       upcomingBookings,
       clientsCount: clients.length,
+      pendingSiteBookings: pendingSiteBookingsCount,
     };
-  }, [appointments, clients.length]);
+  }, [appointments, clients.length, pendingSiteBookingsCount]);
+
+  // --- Public Customer Website Auth, Profile & Booking Handlers ---
+  const handlePublicGoogleSignIn = async () => {
+    await signInCustomerWithGoogle();
+  };
+
+  const handlePublicEmailSignIn = async (email: string, password: string) => {
+    await signInWithEmailPassword(email, password);
+  };
+
+  const handlePublicEmailSignUp = async (params: {
+    email: string;
+    password: string;
+    name: string;
+    phone: string;
+    city: string;
+    district: string;
+    address: string;
+  }) => {
+    const user = await signUpWithEmailPassword(params.email, params.password, params.name);
+    const savedProfile = await saveCustomerProfileCloud({
+      uid: user.uid,
+      email: user.email || params.email,
+      name: params.name,
+      phone: params.phone,
+      city: params.city,
+      district: params.district,
+      address: params.address,
+    });
+    setCustomerProfile(savedProfile);
+    setCustomerProfileLoaded(true);
+
+    void notifyTelegramEvent({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      event: 'new_registration',
+      vars: {
+        name: savedProfile.name,
+        phone: savedProfile.phone,
+        district: savedProfile.district || savedProfile.city,
+        address: savedProfile.address,
+      },
+    });
+  };
+
+  const handleSavePublicCustomerProfile = async (params: {
+    name: string;
+    phone: string;
+    city: string;
+    district: string;
+    address: string;
+  }) => {
+    if (!firebaseUser) return;
+    const wasNew = !customerProfile;
+    const saved = await saveCustomerProfileCloud({
+      uid: firebaseUser.uid,
+      email: firebaseUser.email || '',
+      name: params.name,
+      phone: params.phone,
+      city: params.city,
+      district: params.district,
+      address: params.address,
+    });
+    setCustomerProfile(saved);
+    setCustomerProfileLoaded(true);
+
+    if (wasNew) {
+      void notifyTelegramEvent({
+        apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+        apiKey: settingsRef.current.waAvatarApiKey || '',
+        event: 'new_registration',
+        vars: {
+          name: saved.name,
+          phone: saved.phone,
+          district: saved.district || saved.city,
+          address: saved.address,
+        },
+      });
+    }
+  };
+
+  const handleSubmitPublicBooking = async (params: {
+    serviceId: string;
+    serviceName: string;
+    servicePrice: number;
+    date: string;
+    time: string;
+    timeUnknown: boolean;
+    city: string;
+    district: string;
+    address: string;
+    note: string;
+    guestName?: string;
+    guestPhone?: string;
+  }) => {
+    let userId = '';
+    let userEmail = '';
+    let customerName = '';
+    let customerPhone = '';
+
+    if (firebaseUser) {
+      if (!customerProfile || !normalizeGeorgianPhone(customerProfile.phone).valid) {
+        throw new Error('გთხოვთ ჯერ შეინახოთ თქვენი მობილურის ნომერი (5XX XX XX XX).');
+      }
+      userId = firebaseUser.uid;
+      userEmail = firebaseUser.email || customerProfile.email;
+      customerName = customerProfile.name || firebaseUser.displayName || 'მომხმარებელი';
+      customerPhone = customerProfile.phone;
+    } else {
+      if (!publicSiteSettings.allowGuestBooking) {
+        throw new Error('ონლაინ ჩაწერა შესაძლებელია მხოლოდ რეგისტრირებული მომხმარებლებისთვის.');
+      }
+      const cleanName = (params.guestName || '').trim();
+      const phoneCheck = normalizeGeorgianPhone(params.guestPhone || '');
+      if (!cleanName) {
+        throw new Error('გთხოვთ მიუთითოთ თქვენი სახელი და გვარი.');
+      }
+      if (!phoneCheck.valid) {
+        throw new Error('აუცილებელია ქართული მობილურის ნომერი (5XX XX XX XX).');
+      }
+      userId = 'guest';
+      userEmail = '';
+      customerName = cleanName;
+      customerPhone = phoneCheck.formatted;
+    }
+
+    const created = await createPublicBookingCloud({
+      id: `pbook-${Date.now()}`,
+      userId,
+      userEmail,
+      customerName,
+      customerPhone,
+      serviceId: params.serviceId,
+      serviceName: params.serviceName,
+      servicePrice: params.servicePrice,
+      date: params.date,
+      time: params.time,
+      timeUnknown: params.timeUnknown,
+      city: params.city,
+      district: params.district,
+      address: params.address,
+      note: params.note,
+    });
+
+    void notifyTelegramEvent({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      event: 'new_booking',
+      vars: {
+        name: created.customerName,
+        phone: created.customerPhone,
+        district: created.district || created.city,
+        address: created.address,
+        service: created.serviceName,
+        date: created.date,
+        time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
+        note: created.note,
+      },
+    });
+  };
+
+  const handleCancelPublicBooking = async (booking: PublicBooking) => {
+    await updatePublicBookingStatusCloud(booking.id, 'cancelled');
+    void notifyTelegramEvent({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      event: 'booking_cancelled',
+      vars: {
+        name: booking.customerName,
+        phone: booking.customerPhone,
+        district: booking.district || booking.city,
+        address: booking.address,
+        service: booking.serviceName,
+        date: booking.date,
+        time: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
+        note: booking.note,
+      },
+    });
+  };
+
+  // --- Admin Site CMS Handlers ---
+  const handleConfirmSiteBooking = async (booking: PublicBooking) => {
+    const uid = firebaseUser?.uid || settingsRef.current.ownerId;
+    await updatePublicBookingStatusCloud(booking.id, 'confirmed');
+
+    // Match existing user by phone or create a clean new record
+    let matchedClient = findClientByPhone(clientsRef.current, booking.customerPhone);
+    const coords = resolveLocationCoords(
+      booking.city || 'თბილისი',
+      booking.district || '',
+      booking.address || ''
+    );
+    if (!matchedClient) {
+      matchedClient = {
+        id: `cli-web-${Date.now()}`,
+        ownerId: uid,
+        name: booking.customerName,
+        phone: booking.customerPhone,
+        city: booking.city || 'თბილისი',
+        district: booking.district || '',
+        street: booking.address || '',
+        apartment: '',
+        accessNotes: '',
+        nailNotes: booking.note || '',
+        lat: coords.lat,
+        lng: coords.lng,
+        status: 'scheduled',
+        lastVisitDate: booking.date,
+      };
+      setClients((prev) => [matchedClient!, ...prev]);
+      if (firebaseUser) {
+        void saveClientCloud(firebaseUser.uid, matchedClient, true).catch(console.error);
+      }
+      triggerAutoFetchClientAvatar(matchedClient);
+    } else if (matchedClient.status !== 'scheduled') {
+      const updatedCli: Client = { ...matchedClient, status: 'scheduled' };
+      matchedClient = updatedCli;
+      setClients((prev) => prev.map((c) => (c.id === updatedCli.id ? updatedCli : c)));
+      if (firebaseUser) {
+        void saveClientCloud(firebaseUser.uid, updatedCli, false).catch(console.error);
+      }
+    }
+
+    const matchedService = booking.serviceId
+      ? servicesRef.current.find((s) => s.id === booking.serviceId)
+      : undefined;
+    const isUnknownSvc = !matchedService;
+    const isUnknownTime = Boolean(booking.timeUnknown || !booking.time);
+    const startMins = isUnknownTime ? 0 : timeToMinutes(booking.time);
+    const baseDur = isUnknownSvc ? 0 : matchedService.durationMinutes;
+    const bufMins = isUnknownSvc ? 0 : matchedService.bufferMinutes;
+    const totalDur = isUnknownSvc ? 0 : baseDur + bufMins;
+    const price = isUnknownSvc ? 0 : matchedService.price;
+
+    const newApt: Appointment = {
+      id: `apt-web-${Date.now()}`,
+      ownerId: uid,
+      clientId: matchedClient.id,
+      clientName: matchedClient.name,
+      clientPhone: matchedClient.phone,
+      city: booking.city || matchedClient.city || 'თბილისი',
+      district: booking.district || matchedClient.district || '',
+      street: booking.address || matchedClient.street || '',
+      apartment: matchedClient.apartment || '',
+      accessNotes: matchedClient.accessNotes || '',
+      lat: matchedClient.lat,
+      lng: matchedClient.lng,
+      date: booking.date,
+      startMinutes: startMins,
+      time: isUnknownTime ? '' : booking.time,
+      timeUnknown: isUnknownTime,
+      serviceIds: isUnknownSvc ? [] : [matchedService.id],
+      serviceNames: isUnknownSvc ? [] : [matchedService.name],
+      serviceUnknown: isUnknownSvc,
+      baseDurationMinutes: baseDur,
+      bufferMinutes: bufMins,
+      useBuffer: !isUnknownSvc && bufMins > 0,
+      totalDurationMinutes: totalDur,
+      paidParking: false,
+      parkingCost: 0,
+      price,
+      priceUnknown: isUnknownSvc,
+      travelKm: 0,
+      travelMinutes: 0,
+      travelCost: 0,
+      travelSource: 'offline',
+      transportMode: settingsRef.current.transportMode,
+      calendarEventId: '',
+      notes: booking.note ? `საიტიდან: ${booking.note}` : 'ონლაინ ჩაწერა საიტიდან',
+      status: 'scheduled',
+    };
+
+    setAppointments((prev) => [...prev, newApt]);
+    if (firebaseUser) {
+      void saveAppointmentCloud(firebaseUser.uid, newApt, true).catch(console.error);
+    }
+    showToast(`✓ „${booking.customerName}“ დაემატა განრიგში (${booking.date})`);
+  };
+
+  const handleRejectSiteBooking = async (booking: PublicBooking) => {
+    await updatePublicBookingStatusCloud(booking.id, 'rejected');
+    showToast(`„${booking.customerName}“-ის შეკვეთა უარყოფილია`, 'info');
+  };
+
+  const handleSavePublicPortfolioItem = async (item: PublicPortfolioItem, isNew: boolean) => {
+    await savePublicPortfolioItemCloud(item, isNew);
+    showToast(isNew ? 'ნამუშევარი დაემატა გალერეაში' : 'ნამუშევარი განახლდა');
+  };
+
+  const handleDeletePublicPortfolioItem = async (itemId: string) => {
+    await deletePublicPortfolioItemCloud(itemId);
+    showToast('ნამუშევარი წაიშალა', 'info');
+  };
+
+  const handleSavePublicPost = async (post: PublicPost, isNew: boolean) => {
+    await savePublicPostCloud(post, isNew);
+    showToast(isNew ? 'პოსტი შენახულია' : 'პოსტი განახლდა');
+  };
+
+  const handleDeletePublicPost = async (postId: string) => {
+    await deletePublicPostCloud(postId);
+    showToast('პოსტი წაიშალა', 'info');
+  };
+
+  const handleSaveTelegramConfig = async (cfg: TelegramConfig) => {
+    const saved = await saveTelegramConfigCloud(cfg);
+    setTelegramConfig(saved);
+    showToast('Telegram პარამეტრები შენახულია');
+  };
+
+  const handleSaveAdminEmails = async (emails: string[]) => {
+    const saved = await saveAdminEmailsCloud(emails);
+    setAdminEmails(saved);
+    showToast('ადმინისტრატორების სია განახლდა');
+  };
+
+  const handleSavePublicSiteSettings = async (next: typeof publicSiteSettings) => {
+    const saved = await savePublicSiteSettingsCloud(next);
+    setPublicSiteSettings(saved);
+    showToast('საიტის პარამეტრები შენახულია და განახლდა');
+  };
+
+  const showPublicWebsite = !isNativeApp && (!isAdminUser || webViewMode === 'public');
+
+  if (showPublicWebsite) {
+    return (
+      <PublicWebsiteView
+        firebaseUser={firebaseUser}
+        isAdmin={isAdminUser}
+        onOpenAdminPanel={() => setWebViewMode('admin')}
+        siteSettings={publicSiteSettings}
+        portfolioItems={publicPortfolio}
+        posts={publicPosts}
+        publicServices={publicServicesCatalog}
+        customerProfile={customerProfile}
+        customerProfileLoaded={customerProfileLoaded}
+        myBookings={myPublicBookings}
+        onSignInGoogle={handlePublicGoogleSignIn}
+        onSignInEmail={handlePublicEmailSignIn}
+        onSignUpEmail={handlePublicEmailSignUp}
+        onSignOut={handleSignOutGoogle}
+        onSaveCustomerProfile={handleSavePublicCustomerProfile}
+        onSubmitPublicBooking={handleSubmitPublicBooking}
+        onCancelPublicBooking={handleCancelPublicBooking}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
@@ -2855,6 +3785,7 @@ function EkoNailsWorkspace() {
         userEmail={firebaseUser?.email || null}
         isOnline={isOnline}
         counts={sidebarCounts}
+        onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
       />
 
       <div className="flex-1 flex w-full">
@@ -2888,14 +3819,11 @@ function EkoNailsWorkspace() {
           userEmail={firebaseUser?.email || null}
           isOnline={isOnline}
           counts={sidebarCounts}
+          onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
         />
 
-        <main
-          className={`flex-1 min-w-0 px-4 py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10 transition-[padding] duration-200 ${
-            isAssistantOpen ? 'md:pr-[380px] lg:pr-[410px]' : ''
-          }`}
-        >
-          <div className="md:max-w-[1440px] md:mx-auto">
+        <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10">
+          <div className="eko-workspace-container md:max-w-[1440px] md:mx-auto">
           {isSettingsOpen && (
             <div className="hidden md:flex items-center gap-3 mb-5">
               {settingsSubPage !== 'hub' && (
@@ -2973,6 +3901,8 @@ function EkoNailsWorkspace() {
                 onUploadLocalBackupFile={(file) => void handleUploadLocalBackupFile(file)}
                 onCheckUpdate={handleCheckUpdate}
                 externalFocusSection={settingsExternalFocus}
+                adminEmails={adminEmails}
+                onSaveAdminEmails={handleSaveAdminEmails}
               />
             ) : settingsSubPage === 'transport' ? (
               <TransportSettingsView
@@ -3085,6 +4015,29 @@ function EkoNailsWorkspace() {
               }}
               onDeleteAppointment={handleDeleteAppointment}
             />
+          ) : activeTab === 'site_cms' ? (
+            <SiteCmsView
+              bookings={allPublicBookings}
+              portfolioItems={publicPortfolio}
+              posts={publicPosts}
+              telegramConfig={telegramConfig}
+              siteSettings={publicSiteSettings}
+              waApiBaseUrl={settings.waAvatarApiUrl || ''}
+              waApiKey={settings.waAvatarApiKey || ''}
+              onConfirmBooking={handleConfirmSiteBooking}
+              onRejectBooking={handleRejectSiteBooking}
+              onSavePortfolioItem={handleSavePublicPortfolioItem}
+              onDeletePortfolioItem={handleDeletePublicPortfolioItem}
+              onSavePost={handleSavePublicPost}
+              onDeletePost={handleDeletePublicPost}
+              onSaveTelegramConfig={handleSaveTelegramConfig}
+              onSaveSiteSettings={handleSavePublicSiteSettings}
+              onOpenAiAssistantWithPrompt={(promptText) => {
+                setAssistantPrefill({ text: promptText, nonce: Date.now() });
+                setIsAssistantOpen(true);
+              }}
+              onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
+            />
           ) : (
             <AnalyticsView appointments={appointments} settings={settings} />
           )}
@@ -3116,7 +4069,7 @@ function EkoNailsWorkspace() {
         editingAppointment={editingAppointment}
         prefillClient={prefillClient}
         aiPrefill={aiBookingPrefill}
-        dockedBesideAssistant={isAssistantOpen}
+        dockedBesideAssistant={false}
         clients={clients}
         services={services}
         appointments={appointments}
@@ -3161,20 +4114,26 @@ function EkoNailsWorkspace() {
         onResolve={handleResolveDuplicate}
       />
 
-      <AiAssistantDrawer
+      <FloatingMessenger
         open={isAssistantOpen}
-        hideLauncher={isSettingsOpen}
+        hideLauncher={false}
         hasActiveWorkspaceModal={isBookingOpen}
         onOpenChange={setIsAssistantOpen}
         messages={assistantMessages}
         isLoading={assistantLoading}
         error={assistantError}
+        prefillPrompt={assistantPrefill}
         onSendMessage={handleSendAssistantMessage}
         onClearChat={() => {
           setAssistantMessages([]);
           setAssistantError(null);
         }}
         onExecuteAction={handleExecuteAssistantAction}
+        onApproveCmsDraft={handleApproveAssistantCmsDraft}
+        onCancelCmsDraft={handleCancelAssistantCmsDraft}
+        currentUserUid={firebaseUser?.uid || null}
+        currentUserName={firebaseUser?.displayName || 'EkoNails • ეკო'}
+        isAdminAuthorized={isAdminUser}
       />
 
       <GpsOnboardingModal

@@ -182,22 +182,22 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   };
 
   return (
-    <div className="w-full" data-testid="clients-directory-view">
+    <div className="w-full min-w-0 max-w-full overflow-x-hidden" data-testid="clients-directory-view">
       {/* Unified Compact Catalog (stays mounted behind popup so scroll position is preserved on Web & Mobile) */}
-      <section aria-label="მომხმარებლების სია" className="w-full space-y-4">
+      <section aria-label="მომხმარებლების სია" className="w-full min-w-0 max-w-full space-y-4">
         {/* Page Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0 max-w-full">
+          <div className="min-w-0 flex-1 basis-[220px]">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-[20px] md:text-[22px] font-bold tracking-tight text-on-surface leading-tight">
                 მომხმარებლები
               </h1>
-              <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold tabular-nums">
+              <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-xs font-semibold tabular-nums shrink-0">
                 {visibleClients.length}
                 {visibleClients.length !== enrichedAll.length ? ` / ${enrichedAll.length}` : ''}
               </span>
             </div>
-            <p className="text-xs sm:text-[13px] text-on-surface-variant mt-0.5">
+            <p className="text-xs sm:text-[13px] text-on-surface-variant mt-0.5 leading-snug break-words">
               მომხმარებლების ბაზა, ფილტრები და დაცული პროფილის მართვა
             </p>
           </div>
@@ -206,19 +206,19 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
             type="button"
             onClick={handleStartNewClient}
             data-testid="add-client-directory-btn"
-            className="h-10 px-3.5 rounded-xl bg-primary-deep hover:opacity-95 text-on-primary-deep text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-[0_2px_8px_rgba(158,82,66,0.22)] active:scale-[0.99] transition-all cursor-pointer shrink-0"
+            className="h-10 px-3.5 rounded-xl bg-primary-deep hover:opacity-95 text-on-primary-deep text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-[0_2px_8px_rgba(158,82,66,0.22)] active:scale-[0.99] transition-all cursor-pointer shrink-0 max-w-full whitespace-nowrap"
           >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
             <span>ახალი მომხმარებელი</span>
           </button>
         </div>
 
         {/* Search, Filters & 3 View Modes Toolbar */}
-        <div className="bg-surface-card border border-outline rounded-2xl p-3 sm:p-3.5 space-y-3">
+        <div className="bg-surface-card border border-outline rounded-2xl p-3 sm:p-3.5 space-y-3 min-w-0 max-w-full overflow-hidden">
           {/* Row 1: Search + District + Sort */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-w-0">
             {/* Search Input */}
-            <div className="relative sm:col-span-6">
+            <div className="relative min-w-0 lg:col-span-6">
               <Search className="w-4 h-4 text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -227,7 +227,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                 placeholder="ძებნა სახელით, ნომრით ან მისამართით..."
                 aria-label="მომხმარებლის ძებნა"
                 data-testid="clients-search-input"
-                className="w-full h-10 pl-9 pr-8 rounded-xl bg-surface border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none focus:border-primary-deep transition-colors"
+                className="w-full min-w-0 h-10 pl-9 pr-8 rounded-xl bg-surface border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none focus:border-primary-deep transition-colors"
               />
               {search && (
                 <button
@@ -241,15 +241,15 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
               )}
             </div>
 
-            {/* District / City Dropdown */}
-            <div className="grid grid-cols-2 sm:contents gap-2">
-              <div className="sm:col-span-3">
+            {/* District / City Dropdown + Sort Selector */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:contents gap-2 min-w-0">
+              <div className="min-w-0 lg:col-span-3">
                 <select
                   value={districtFilter}
                   onChange={(e) => setDistrictFilter(e.target.value)}
                   aria-label="უბნის ფილტრი"
                   data-testid="clients-district-filter"
-                  className="w-full h-10 px-3 rounded-xl bg-surface border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep transition-colors cursor-pointer"
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-surface border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep transition-colors cursor-pointer"
                 >
                   <option value="">ყველა უბანი</option>
                   {districtOptions.map((district) => (
@@ -261,13 +261,13 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
               </div>
 
               {/* Sort Selector */}
-              <div className="sm:col-span-3">
+              <div className="min-w-0 lg:col-span-3">
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as ClientSortKey)}
                   aria-label="დალაგება"
                   data-testid="clients-sort-select"
-                  className="w-full h-10 px-3 rounded-xl bg-surface border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep transition-colors cursor-pointer"
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-surface border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep transition-colors cursor-pointer"
                 >
                   {SORT_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -280,12 +280,12 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
           </div>
 
           {/* Row 2: Status Filter Tabs + 3 View Modes Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 min-w-0">
             {/* Status Filter */}
             <div
               role="tablist"
               aria-label="სტატუსის ფილტრი"
-              className="flex flex-wrap items-center gap-1.5"
+              className="flex flex-wrap items-center gap-1.5 min-w-0"
             >
               {STATUS_FILTER_OPTIONS.map((opt) => {
                 const active = statusFilter === opt.id;
@@ -314,7 +314,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
             <div
               role="group"
               aria-label="ჩვენების რეჟიმი"
-              className="inline-flex items-center p-0.5 rounded-xl bg-surface-variant/80 border border-outline/70"
+              className="inline-flex flex-wrap items-center p-0.5 rounded-xl bg-surface-variant/80 border border-outline/70 max-w-full"
             >
               {VIEW_MODE_OPTIONS.map((mode) => {
                 const Icon = mode.icon;
@@ -381,7 +381,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
           /* 1. COMPACT CARDS VIEW (Unified across Web & Mobile) */
           <div
             data-testid="clients-cards-view"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3 min-w-0"
           >
             {visibleClients.map((entry) => {
               const { client } = entry;
@@ -392,7 +392,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                   type="button"
                   onClick={() => handleSelectClient(client.id)}
                   data-testid={`client-card-${client.id}`}
-                  className={`w-full text-left rounded-2xl border p-3.5 transition-all cursor-pointer space-y-2.5 ${
+                  className={`w-full min-w-0 overflow-hidden text-left rounded-2xl border p-3.5 transition-all cursor-pointer space-y-2.5 ${
                     isSelected
                       ? 'bg-[#F9EDE9]/55 dark:bg-[#2B1F1B]/70 border-primary-deep'
                       : 'bg-surface-card border-outline hover:border-primary/45'

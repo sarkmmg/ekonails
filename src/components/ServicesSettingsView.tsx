@@ -1,8 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Clock, Pencil, Plus, ShieldAlert, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Link2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  ShieldAlert,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { ServiceItem } from '../types';
 import { ka } from '../locales/ka';
 import { NumericInput } from './CommonUI';
+import { compressCmsImageFile, convertExternalImageUrl } from '../utils/cmsUtils';
+import { getDefaultServiceThumbnail, resolveServiceThumbnail } from '../data/publicStarterData';
 
 interface ServicesSettingsViewProps {
   services: ServiceItem[];
@@ -28,6 +41,8 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
   const [newDraft, setNewDraft] = useState<ServiceItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -43,6 +58,7 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
     setEditDraft(null);
     setConfirmDeleteId(null);
     setValidationError(null);
+    setPhotoError(null);
     setNewDraft({
       id: `srv-${Date.now()}`,
       ownerId,
@@ -51,7 +67,22 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
       bufferMinutes: 10,
       price: 50,
       sortOrder: minOrder - 1,
+      imageUrl: '',
     });
+  };
+
+  const normalizeDraftImageUrl = (raw?: string): { ok: boolean; url: string; error?: string } => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return { ok: true, url: '' };
+    const converted = convertExternalImageUrl(trimmed);
+    if (!converted.ok) {
+      return {
+        ok: false,
+        url: '',
+        error: converted.error || 'ფოტოს ბმული არასწორია.',
+      };
+    }
+    return { ok: true, url: converted.url };
   };
 
   const handleSaveNew = () => {
@@ -62,28 +93,37 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
       nameInputRef.current?.focus();
       return;
     }
+    const imgCheck = normalizeDraftImageUrl(newDraft.imageUrl);
+    if (!imgCheck.ok) {
+      setPhotoError(imgCheck.error || 'ფოტოს ბმული არასწორია.');
+      return;
+    }
     onAddServiceAtTop({
       ...newDraft,
       name: trimmedName,
       durationMinutes: Math.max(5, Math.min(600, Math.round(newDraft.durationMinutes || 60))),
       bufferMinutes: Math.max(0, Math.min(120, Math.round(newDraft.bufferMinutes || 0))),
       price: Math.max(0, Math.min(5000, Math.round(newDraft.price || 0))),
+      imageUrl: imgCheck.url,
     });
     setNewDraft(null);
     setValidationError(null);
+    setPhotoError(null);
   };
 
   const handleCancelNew = () => {
     setNewDraft(null);
     setValidationError(null);
+    setPhotoError(null);
   };
 
   const handleStartEdit = (srv: ServiceItem) => {
     setNewDraft(null);
     setConfirmDeleteId(null);
     setValidationError(null);
+    setPhotoError(null);
     setEditingId(srv.id);
-    setEditDraft({ ...srv });
+    setEditDraft({ ...srv, imageUrl: srv.imageUrl || '' });
   };
 
   const handleSaveEdit = () => {
@@ -94,22 +134,50 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
       nameInputRef.current?.focus();
       return;
     }
+    const imgCheck = normalizeDraftImageUrl(editDraft.imageUrl);
+    if (!imgCheck.ok) {
+      setPhotoError(imgCheck.error || 'ფოტოს ბმული არასწორია.');
+      return;
+    }
     onUpdateService({
       ...editDraft,
       name: trimmedName,
       durationMinutes: Math.max(5, Math.min(600, Math.round(editDraft.durationMinutes || 5))),
       bufferMinutes: Math.max(0, Math.min(120, Math.round(editDraft.bufferMinutes || 0))),
       price: Math.max(0, Math.min(5000, Math.round(editDraft.price || 0))),
+      imageUrl: imgCheck.url,
     });
     setEditingId(null);
     setEditDraft(null);
     setValidationError(null);
+    setPhotoError(null);
   };
 
   const handleCancelEdit = () => {
     setEditingId(null);
     setEditDraft(null);
     setValidationError(null);
+    setPhotoError(null);
+  };
+
+  const handleServicePhotoFile = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    draft: ServiceItem,
+    onChange: (next: ServiceItem) => void
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      const compressed = await compressCmsImageFile(file, 320, 0.8);
+      onChange({ ...draft, imageUrl: compressed });
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'ფოტოს დამუშავება ვერ მოხერხდა.');
+    } finally {
+      setPhotoBusy(false);
+    }
   };
 
   const handleRequestDelete = (srvId: string) => {
@@ -212,11 +280,90 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
         </div>
       </div>
 
+      {/* Service Thumbnail Photo Picker (File Upload or External/Drive URL) */}
+      <div className="rounded-2xl bg-surface-variant/60 border border-outline/70 p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-on-surface-variant">
+            სერვისის ფოტო (საჯარო საიტის მინიატურა)
+          </span>
+          {Boolean(draft.imageUrl && draft.imageUrl.trim()) && (
+            <button
+              type="button"
+              onClick={() => {
+                setPhotoError(null);
+                onChange({ ...draft, imageUrl: '' });
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-deep hover:underline cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>სტანდარტული ფოტო</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-start gap-3">
+          <img
+            src={resolveServiceThumbnail(draft)}
+            alt={draft.name || 'სერვისის ფოტო'}
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              const fallback = getDefaultServiceThumbnail(draft.id, draft.name);
+              if (e.currentTarget.src !== fallback) {
+                e.currentTarget.src = fallback;
+              }
+            }}
+            className="w-14 h-14 rounded-xl object-cover border border-outline bg-surface-card shrink-0"
+          />
+
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface hover:border-primary/50 hover:text-primary-deep cursor-pointer transition-colors">
+                <Upload className="w-3.5 h-3.5 text-primary-deep" />
+                <span>{photoBusy ? 'მუშავდება...' : 'ფოტოს ატვირთვა'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={photoBusy}
+                  onChange={(e) => void handleServicePhotoFile(e, draft, onChange)}
+                  className="hidden"
+                />
+              </label>
+              {draft.imageUrl?.startsWith('data:image/') && (
+                <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  ✓ ატვირთულია
+                </span>
+              )}
+            </div>
+
+            <div className="relative">
+              <Link2 className="w-3.5 h-3.5 text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={draft.imageUrl?.startsWith('data:image/') ? '' : draft.imageUrl || ''}
+                onChange={(e) => {
+                  setPhotoError(null);
+                  onChange({ ...draft, imageUrl: e.target.value });
+                }}
+                placeholder="ან ჩასვით ფოტოს / Google Drive ბმული..."
+                className="w-full h-9 pl-8 pr-3 rounded-xl bg-surface-card border border-outline/70 text-xs text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
+
+            {photoError && (
+              <p role="alert" className="text-[11px] font-semibold text-conflict">
+                {photoError}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 gap-2 pt-1">
         <button
           type="button"
           onClick={onSave}
-          className="h-10 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          disabled={photoBusy}
+          className="h-10 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
         >
           <Check className="w-4 h-4 shrink-0" />
           <span>{ka.common.save}</span>
@@ -292,23 +439,38 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
               className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="text-[15px] font-bold text-on-surface leading-snug">
-                    {srv.name || ka.services.nameLabel}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface font-semibold">
-                      <Clock className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                      <span>
-                        {srv.durationMinutes} {ka.units.min}
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <img
+                    src={resolveServiceThumbnail(srv)}
+                    alt={srv.name || ka.services.nameLabel}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallback = getDefaultServiceThumbnail(srv.id, srv.name);
+                      if (e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
+                    className="w-14 h-14 rounded-xl object-cover border border-outline/80 bg-surface-variant shrink-0"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="text-[15px] font-bold text-on-surface leading-snug">
+                      {srv.name || ka.services.nameLabel}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface font-semibold">
+                        <Clock className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+                        <span>
+                          {srv.durationMinutes} {ka.units.min}
+                        </span>
                       </span>
-                    </span>
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant font-semibold">
-                      ±{srv.bufferMinutes} {ka.units.min}
-                    </span>
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-primary-container text-primary-deep font-bold">
-                      {srv.price} {ka.units.gel}
-                    </span>
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant font-semibold">
+                        ±{srv.bufferMinutes} {ka.units.min}
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-primary-container text-primary-deep font-bold">
+                        {srv.price} {ka.units.gel}
+                      </span>
+                    </div>
                   </div>
                 </div>
 

@@ -2,7 +2,7 @@ import type { ParsedReleaseNotes } from './utils/changelogParser';
 
 export type TransportMode = 'car' | 'taxi' | 'transit';
 export type ThemeMode = 'light' | 'dark';
-export type TabId = 'schedule' | 'clients' | 'districts' | 'bookings' | 'analytics';
+export type TabId = 'schedule' | 'clients' | 'districts' | 'bookings' | 'analytics' | 'site_cms';
 export type SettingsSubPage = 'hub' | 'transport' | 'services' | 'changelog' | 'import';
 export type ClientStatus = 'scheduled' | 'waitlist' | 'active';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
@@ -52,6 +52,7 @@ export interface ServiceItem {
   bufferMinutes: number;
   price: number;
   sortOrder: number;
+  imageUrl?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -278,11 +279,52 @@ export interface AiBookingPrefill {
   allowOutsideHours?: boolean;
 }
 
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'file';
+  dataUrl?: string; // compressed image data URL
+  textContent?: string; // extracted text snippet for .txt / .csv files
+}
+
 export interface AssistantMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   actions?: AssistantAction[];
+  imagePreviewUrl?: string;
+  attachments?: ChatAttachment[];
+  cmsDraft?: AiCmsDraft | null;
+  createdAt: string;
+}
+
+export type DirectChatSenderRole = 'admin' | 'customer';
+
+export interface DirectChatThread {
+  id: string; // customerUid
+  customerUid: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  lastMessageText: string;
+  lastMessageSenderRole: DirectChatSenderRole;
+  lastMessageAt: string;
+  unreadByAdmin: number;
+  unreadByCustomer: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DirectChatMessage {
+  id: string;
+  chatId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: DirectChatSenderRole;
+  text: string;
+  attachments: ChatAttachment[];
   createdAt: string;
 }
 
@@ -422,4 +464,117 @@ export interface GpsAutoCompletedNotice {
   previousClientLastVisitDate: string;
   completedAtMs: number;
 }
+
+export type PublicPortfolioCategory =
+  | 'gel_polish'
+  | 'pedicure'
+  | 'extension'
+  | 'french_design';
+
+export interface PublicPortfolioItem {
+  id: string;
+  title: string;
+  category: PublicPortfolioCategory;
+  description: string;
+  imageUrl: string;
+  isSample?: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PublicPost {
+  id: string;
+  title: string;
+  body: string;
+  imageUrl?: string;
+  published: boolean;
+  authorName?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type PublicBookingStatus = 'pending' | 'confirmed' | 'rejected' | 'cancelled';
+
+export interface PublicBooking {
+  id: string;
+  userId: string;
+  userEmail: string;
+  customerName: string;
+  customerPhone: string;
+  serviceId: string; // '' when 'ჯერ არ ვიცი'
+  serviceName: string; // 'ჯერ არ ვიცი' or service name
+  servicePrice: number; // 0 when unknown
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM or '' when timeUnknown
+  timeUnknown: boolean;
+  city: string;
+  district: string;
+  address: string;
+  note: string;
+  status: PublicBookingStatus;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CustomerProfile {
+  uid: string;
+  email: string;
+  name: string;
+  phone: string;
+  city?: string;
+  district?: string;
+  address?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AdminsConfig {
+  emails: string[];
+  updatedAt?: string;
+}
+
+export type TelegramEventKey = 'new_booking' | 'new_registration' | 'booking_cancelled';
+
+export interface TelegramRecipient {
+  id: string;
+  label: string;
+}
+
+export interface TelegramConfig {
+  enabled: boolean;
+  botToken: string;
+  chatIds: TelegramRecipient[];
+  template: string;
+  events: Record<TelegramEventKey, boolean>;
+  updatedAt?: string;
+}
+
+export interface PublicSiteSettings {
+  showPricesOnPublicSite: boolean;
+  allowGuestBooking: boolean;
+  updatedAt?: string;
+}
+
+export type AiPostMode = 'fix_syntax' | 'generate_post';
+
+export type AiCmsDraft =
+  | {
+      kind: 'post';
+      mode: AiPostMode;
+      targetPostId?: string;
+      title: string;
+      body: string;
+      imageUrl?: string;
+      status: 'pending' | 'published' | 'cancelled';
+    }
+  | {
+      kind: 'portfolio';
+      title: string;
+      category: PublicPortfolioCategory;
+      description: string;
+      imageUrl: string;
+      status: 'pending' | 'published' | 'cancelled';
+    };
+
 

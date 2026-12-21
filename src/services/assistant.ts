@@ -1,7 +1,9 @@
 import {
+  AiCmsDraft,
   AssistantAction,
   AssistantContextSnapshot,
   AssistantMessage,
+  ChatAttachment,
 } from '../types';
 import {
   buildAssistantSystemPrompt,
@@ -9,6 +11,7 @@ import {
   parseGeminiAssistantReply,
   resolveGeminiClientApiKey,
 } from '../utils/assistantContext';
+import { extractDataUrlParts } from '../utils/chatAttachments';
 import {
   GEMINI_MODEL_FALLBACK_CHAIN,
   runWithGeminiModelFallback,
@@ -18,6 +21,7 @@ export interface AssistantChatResponse {
   reply: string;
   action: AssistantAction | null;
   actions: AssistantAction[];
+  cmsDraft?: AiCmsDraft | null;
 }
 
 interface GeminiRestResponse {
@@ -34,20 +38,49 @@ interface GeminiRestResponse {
   };
 }
 
+type GeminiContentPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
 async function callGeminiDirectRest(params: {
   apiKey: string;
   model: string;
   message: string;
   history: AssistantMessage[];
   context: AssistantContextSnapshot;
+  attachments?: ChatAttachment[];
 }): Promise<
   | { ok: true; data: AssistantChatResponse }
   | { ok: false; status: number | null; detail: string }
 > {
-  const { apiKey, model, message, history, context } = params;
+  const { apiKey, model, message, history, context, attachments = [] } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const userParts: GeminiContentPart[] = [{ text: message }];
+
+  for (const att of attachments.slice(0, 4)) {
+    if (att.kind === 'image' && att.dataUrl) {
+      const parsed = extractDataUrlParts(att.dataUrl);
+      if (parsed) {
+        userParts.push({
+          inlineData: {
+            mimeType: parsed.mimeType,
+            data: parsed.base64Data,
+          },
+        });
+      }
+    } else if (att.textContent) {
+      userParts.push({
+        text: `\n[მიმაგრებული ფაილი: ${att.name}]\n${att.textContent.slice(0, 6000)}`,
+      });
+    } else {
+      userParts.push({
+        text: `\n[მიმაგრებული ფაილი: ${att.name} (${att.mimeType})]`,
+      });
+    }
+  }
 
   const contents = [
     ...history.slice(-8).map((m) => ({
@@ -56,7 +89,7 @@ async function callGeminiDirectRest(params: {
     })),
     {
       role: 'user',
-      parts: [{ text: message }],
+      parts: userParts,
     },
   ];
 
@@ -123,8 +156,9 @@ export async function sendAssistantMessage(params: {
   history: AssistantMessage[];
   context: AssistantContextSnapshot;
   customGeminiApiKey?: string;
+  attachments?: ChatAttachment[];
 }): Promise<AssistantChatResponse> {
-  const { message, history, context, customGeminiApiKey } = params;
+  const { message, history, context, customGeminiApiKey, attachments } = params;
 
   const clientApiKey = resolveGeminiClientApiKey(
     customGeminiApiKey,
@@ -143,6 +177,7 @@ export async function sendAssistantMessage(params: {
         message,
         history,
         context,
+        attachments,
       }),
     GEMINI_MODEL_FALLBACK_CHAIN
   );

@@ -25,7 +25,12 @@ import {
   Pencil,
   X,
   Image as ImageIcon,
+  ShieldCheck,
+  Plus,
+  Trash2,
+  Lock,
 } from 'lucide-react';
+import { SUPER_ADMIN_EMAIL, sanitizeAdminEmailsList } from '../utils/cmsUtils';
 import {
   BackupFrequency,
   GpsPermissionsState,
@@ -75,6 +80,8 @@ interface SettingsHubViewProps {
   onUploadLocalBackupFile: (file: File) => void;
   onCheckUpdate: () => void;
   externalFocusSection?: { section: 'services' | 'backup'; nonce: number } | null;
+  adminEmails?: string[];
+  onSaveAdminEmails?: (emails: string[]) => Promise<void>;
 }
 
 type CollapsiblePanelKey = 'recurring' | 'workingHours' | 'gps' | 'backup' | 'integrations';
@@ -133,6 +140,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onUploadLocalBackupFile,
   onCheckUpdate,
   externalFocusSection,
+  adminEmails = [],
+  onSaveAdminEmails,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupSectionRef = useRef<HTMLElement>(null);
@@ -176,6 +185,17 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [editingWaAvatar, setEditingWaAvatar] = useState(false);
   const [draftWaAvatarUrl, setDraftWaAvatarUrl] = useState(settings.waAvatarApiUrl || '');
   const [draftWaAvatarKey, setDraftWaAvatarKey] = useState(settings.waAvatarApiKey || '');
+
+  const [editingAdmins, setEditingAdmins] = useState(false);
+  const [draftAdminEmails, setDraftAdminEmails] = useState<string[]>(adminEmails);
+  const [newAdminEmailInput, setNewAdminEmailInput] = useState('');
+  const [savingAdmins, setSavingAdmins] = useState(false);
+
+  useEffect(() => {
+    if (!editingAdmins) {
+      setDraftAdminEmails(adminEmails);
+    }
+  }, [adminEmails, editingAdmins]);
 
   const togglePanel = (key: CollapsiblePanelKey) => {
     setExpandedPanels((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -245,6 +265,33 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     setDraftWaAvatarUrl(settings.waAvatarApiUrl || '');
     setDraftWaAvatarKey(settings.waAvatarApiKey || '');
     setEditingWaAvatar(false);
+  };
+
+  const handleAddDraftAdminEmail = () => {
+    const clean = newAdminEmailInput.trim().toLowerCase();
+    if (!clean || !clean.includes('@') || clean === SUPER_ADMIN_EMAIL) return;
+    setDraftAdminEmails((prev) => sanitizeAdminEmailsList([...prev, clean]));
+    setNewAdminEmailInput('');
+  };
+
+  const handleRemoveDraftAdminEmail = (emailToRemove: string) => {
+    setDraftAdminEmails((prev) => prev.filter((e) => e !== emailToRemove));
+  };
+
+  const handleSaveAdmins = async () => {
+    if (!onSaveAdminEmails) return;
+    setSavingAdmins(true);
+    try {
+      const next = sanitizeAdminEmailsList([
+        ...draftAdminEmails,
+        ...(newAdminEmailInput.trim().includes('@') ? [newAdminEmailInput.trim()] : []),
+      ]);
+      await onSaveAdminEmails(next);
+      setNewAdminEmailInput('');
+      setEditingAdmins(false);
+    } finally {
+      setSavingAdmins(false);
+    }
   };
 
   const activeCar = getActiveCar(settings);
@@ -1120,6 +1167,122 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Compact Read-Only Card: Administrators (Multi-Admin Management) */}
+            {onSaveAdminEmails && (
+              <div
+                data-testid="admins-settings-card"
+                data-readonly={editingAdmins ? 'false' : 'true'}
+                className="rounded-2xl bg-surface-variant/45 border border-outline/80 p-3.5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-on-surface font-bold text-xs sm:text-[13px] min-w-0">
+                    <ShieldCheck className="w-4 h-4 text-primary-deep shrink-0" />
+                    <span className="truncate">ადმინისტრატორები</span>
+                  </div>
+                  {!editingAdmins && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftAdminEmails(adminEmails);
+                        setNewAdminEmailInput('');
+                        setEditingAdmins(true);
+                      }}
+                      className="h-7 px-2.5 rounded-lg bg-surface-card border border-outline/80 hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3 h-3 shrink-0" />
+                      <span>{ka.common.edit}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  {/* Immutable Super Admin */}
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-card border border-outline/70 px-3 py-2 text-xs">
+                    <span className="font-semibold text-on-surface truncate">
+                      {SUPER_ADMIN_EMAIL}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-deep shrink-0">
+                      <Lock className="w-3 h-3" />
+                      <span>შემქმნელი</span>
+                    </span>
+                  </div>
+
+                  {/* Dynamic Admin Emails */}
+                  {(editingAdmins ? draftAdminEmails : adminEmails).map((email) => (
+                    <div
+                      key={email}
+                      className="flex items-center justify-between gap-2 rounded-xl bg-surface-card/85 border border-outline/60 px-3 py-2 text-xs"
+                    >
+                      <span className="text-on-surface truncate">{email}</span>
+                      {editingAdmins ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftAdminEmail(email)}
+                          className="p-1 rounded-lg text-conflict hover:bg-conflict-container cursor-pointer shrink-0"
+                          title="წაშლა"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-on-surface-variant shrink-0">ადმინი</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {editingAdmins && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex gap-1.5">
+                      <input
+                        type="email"
+                        value={newAdminEmailInput}
+                        onChange={(e) => setNewAdminEmailInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddDraftAdminEmail();
+                          }
+                        }}
+                        placeholder="დამატება: admin@gmail.com"
+                        className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddDraftAdminEmail}
+                        className="h-9 px-3 rounded-xl bg-surface-card border border-outline hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>დამატება</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={savingAdmins}
+                        onClick={() => void handleSaveAdmins()}
+                        className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>{savingAdmins ? 'ინახება...' : ka.common.save}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftAdminEmails(adminEmails);
+                          setNewAdminEmailInput('');
+                          setEditingAdmins(false);
+                        }}
+                        className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>{ka.common.cancel}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Update Status / Check for Updates & Version History */}
             <div className="space-y-2.5 pt-1">

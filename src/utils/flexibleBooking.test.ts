@@ -170,12 +170,14 @@ test('buildDailyScheduleMetrics separates timed and TBD-time visits without NaN'
   assert.equal(Number.isNaN(dec25.summary.revenue), false);
   assert.equal(Number.isNaN(dec25.summary.totalDistanceKm), false);
 
-  // 2026-12-21 has 3 TBD-time visits: დიკა, მარინკა, ვიტა
+  // 2026-12-21 has 3 TBD-time visits: დიკა, მარინკა, ვიკა
   const dec21Apts = appointments.filter((a) => a.date === '2026-12-21');
   const dec21 = buildDailyScheduleMetrics(dec21Apts, settings);
   assert.equal(dec21.summary.visits, 3);
   assert.equal(dec21.summary.timedVisits, 0);
   assert.equal(dec21.tbdTimeItems.length, 3);
+  assert.ok(dec21.tbdTimeItems.some((a) => a.clientName === 'ვიკა'));
+  assert.equal(dec21.tbdTimeItems.some((a) => a.clientName === 'ვიტა'), false);
   assert.equal(dec21.summary.totalDistanceKm, 0);
   assert.equal(dec21.summary.revenue, 0);
 });

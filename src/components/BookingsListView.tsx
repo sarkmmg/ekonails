@@ -241,7 +241,16 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                         return (
                           <tr
                             key={`row-${apt.id}`}
-                            className="hover:bg-surface-variant/40 transition-colors"
+                            onClick={() => onEditAppointment(apt)}
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onEditAppointment(apt);
+                              }
+                            }}
+                            title={ka.bookingsList.editBtn}
+                            className="cursor-pointer hover:bg-surface-variant/60 focus-visible:bg-surface-variant/70 focus:outline-none transition-colors"
                           >
                             {/* Date / Time */}
                             <td className="py-3 pl-5 pr-3 whitespace-nowrap align-middle">
@@ -345,7 +354,10 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => onEditAppointment(apt)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onEditAppointment(apt);
+                                  }}
                                   aria-label={`${ka.bookingsList.editBtn}: ${apt.clientName}`}
                                   title={ka.bookingsList.editBtn}
                                   className="h-8 px-2.5 rounded-lg text-xs font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-variant inline-flex items-center gap-1 transition-colors cursor-pointer"
@@ -355,7 +367,10 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => onDeleteAppointment(apt)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteAppointment(apt);
+                                  }}
                                   aria-label={`${ka.bookingsList.deleteBtn}: ${apt.clientName}`}
                                   title={ka.bookingsList.deleteBtn}
                                   className="w-8 h-8 rounded-lg text-conflict hover:bg-conflict-container inline-flex items-center justify-center transition-colors cursor-pointer"
@@ -412,7 +427,16 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                     return (
                       <article
                         key={apt.id}
-                        className="rounded-2xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+                        onClick={() => onEditAppointment(apt)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onEditAppointment(apt);
+                          }
+                        }}
+                        className="rounded-2xl bg-surface-card border border-outline hover:border-primary/45 hover:bg-surface-variant/25 p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)] cursor-pointer transition-colors"
                       >
                         {/* Top row: Date + Time + Price */}
                         <div className="flex items-start justify-between gap-2">
@@ -500,18 +524,24 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-outline/70">
                           <button
                             type="button"
-                            onClick={() => onEditAppointment(apt)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditAppointment(apt);
+                            }}
                             aria-label={`${ka.bookingsList.editBtn}: ${apt.clientName}`}
-                            className="h-9 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                            className="h-9 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5 text-primary-deep shrink-0" />
                             <span>{ka.bookingsList.editBtn}</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => onDeleteAppointment(apt)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteAppointment(apt);
+                            }}
                             aria-label={`${ka.bookingsList.deleteBtn}: ${apt.clientName}`}
-                            className="h-9 px-3 rounded-xl bg-conflict-container/75 hover:bg-conflict-container text-conflict text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                            className="h-9 px-3 rounded-xl bg-conflict-container/75 hover:bg-conflict-container text-conflict text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5 shrink-0" />
                             <span>{ka.bookingsList.deleteBtn}</span>

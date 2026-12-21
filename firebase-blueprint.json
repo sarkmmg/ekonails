@@ -26,25 +26,11 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerId",
-        "theme",
-        "transportMode",
-        "activeCarId",
-        "cars",
-        "taxiAvgFare",
-        "transitFare",
-        "parkingRatePerHour",
-        "setupBufferMinutes",
-        "googleCalendarSync",
-        "autoReminders",
-        "recurringMinDays",
-        "recurringMaxDays",
-        "workStartTime",
-        "workEndTime",
-        "backupFrequency",
-        "lastBackupAt",
-        "gpsTrackingEnabled",
-        "updatedAt"
+        "ownerId", "theme", "transportMode", "activeCarId", "cars",
+        "taxiAvgFare", "transitFare", "parkingRatePerHour", "setupBufferMinutes",
+        "googleCalendarSync", "autoReminders", "recurringMinDays", "recurringMaxDays",
+        "workStartTime", "workEndTime", "backupFrequency", "lastBackupAt",
+        "gpsTrackingEnabled", "updatedAt"
       ]
     },
     "ServiceItem": {
@@ -59,24 +45,15 @@
         "bufferMinutes": { "type": "number" },
         "price": { "type": "number" },
         "sortOrder": { "type": "number" },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "id",
-        "ownerId",
-        "name",
-        "durationMinutes",
-        "bufferMinutes",
-        "price",
-        "sortOrder",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["id", "ownerId", "name", "durationMinutes", "bufferMinutes", "price", "sortOrder", "createdAt", "updatedAt"]
     },
     "Client": {
       "title": "Client",
-      "description": "Client profile with full Georgia address, building access instructions, and nail preferences.",
+      "description": "User profile with full Georgia address, building access instructions, and nail preferences.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -103,22 +80,9 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "ownerId",
-        "name",
-        "phone",
-        "city",
-        "district",
-        "street",
-        "apartment",
-        "accessNotes",
-        "nailNotes",
-        "lat",
-        "lng",
-        "status",
-        "lastVisitDate",
-        "createdAt",
-        "updatedAt"
+        "id", "ownerId", "name", "phone", "city", "district",
+        "street", "apartment", "accessNotes", "nailNotes",
+        "lat", "lng", "status", "lastVisitDate", "createdAt", "updatedAt"
       ]
     },
     "Appointment": {
@@ -161,46 +125,190 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "ownerId",
-        "clientId",
-        "clientName",
-        "clientPhone",
-        "city",
-        "district",
-        "street",
-        "apartment",
-        "accessNotes",
-        "lat",
-        "lng",
-        "date",
-        "startMinutes",
-        "serviceIds",
-        "serviceNames",
-        "baseDurationMinutes",
-        "bufferMinutes",
-        "useBuffer",
-        "totalDurationMinutes",
-        "paidParking",
-        "parkingCost",
-        "price",
-        "travelKm",
-        "travelMinutes",
-        "travelCost",
-        "travelSource",
-        "transportMode",
-        "calendarEventId",
-        "notes",
-        "status",
-        "createdAt",
-        "updatedAt"
+        "id", "ownerId", "clientId", "clientName", "clientPhone",
+        "city", "district", "street", "apartment", "accessNotes",
+        "lat", "lng", "date", "startMinutes", "serviceIds", "serviceNames",
+        "baseDurationMinutes", "bufferMinutes", "useBuffer", "totalDurationMinutes",
+        "paidParking", "parkingCost", "price", "travelKm", "travelMinutes",
+        "travelCost", "travelSource", "transportMode", "calendarEventId",
+        "notes", "status", "createdAt", "updatedAt"
       ]
+    },
+    "AdminsConfig": {
+      "title": "AdminsConfig",
+      "description": "Dynamic list of authorized admin email addresses (excluding immutable Super Admin).",
+      "type": "object",
+      "properties": {
+        "emails": { "type": "array", "description": "Up to 20 additional admin email strings" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emails", "updatedAt"]
+    },
+    "TelegramConfig": {
+      "title": "TelegramConfig",
+      "description": "Admin-only Telegram bot token, recipients, template, and notification event toggles.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "botToken": { "type": "string", "maxLength": 200 },
+        "chatIds": { "type": "array", "description": "Up to 15 Telegram recipient chat objects" },
+        "template": { "type": "string", "maxLength": 1500 },
+        "events": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "botToken", "chatIds", "template", "events", "updatedAt"]
+    },
+    "SiteSettingsConfig": {
+      "title": "SiteSettingsConfig",
+      "description": "Publicly readable, admin-only writable feature toggles for the EkoNails public website.",
+      "type": "object",
+      "properties": {
+        "showPricesOnPublicSite": { "type": "boolean" },
+        "allowGuestBooking": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["showPricesOnPublicSite", "allowGuestBooking", "updatedAt"]
+    },
+    "PublicPortfolioItem": {
+      "title": "PublicPortfolioItem",
+      "description": "Public nail-art portfolio showcase item managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["gel_polish", "pedicure", "extension", "french_design"] },
+        "description": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500000 },
+        "isSample": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "description", "imageUrl", "isSample", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "PublicPost": {
+      "title": "PublicPost",
+      "description": "Public news, announcement, or promotional post managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "imageUrl": { "type": "string", "maxLength": 500000 },
+        "published": { "type": "boolean" },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "imageUrl", "published", "authorName", "createdAt", "updatedAt"]
+    },
+    "PublicServiceItem": {
+      "title": "PublicServiceItem",
+      "description": "Read-only public price list mirrored from Eko's active services.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "durationMinutes": { "type": "number" },
+        "price": { "type": "number" },
+        "sortOrder": { "type": "number" },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "durationMinutes", "price", "sortOrder", "updatedAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Private customer profile containing mandatory phone number and optional default address.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 9, "maxLength": 30 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "phone", "city", "district", "address", "createdAt", "updatedAt"]
+    },
+    "PublicBooking": {
+      "title": "PublicBooking",
+      "description": "Online booking request submitted from the public website, visible only to the requesting customer and admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 9, "maxLength": 30 },
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "servicePrice": { "type": "number" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "time": { "type": "string", "maxLength": 5 },
+        "timeUnknown": { "type": "boolean" },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 220 },
+        "note": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "userEmail", "customerName", "customerPhone",
+        "serviceId", "serviceName", "servicePrice", "date", "time", "timeUnknown",
+        "city", "district", "address", "note", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "DirectChat": {
+      "title": "DirectChat",
+      "description": "1:1 direct message thread between a registered customer and EkoNails admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastMessageSenderRole": { "type": "string", "enum": ["admin", "customer"] },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadByAdmin": { "type": "number" },
+        "unreadByCustomer": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "customerUid", "customerName", "customerEmail", "customerPhone",
+        "lastMessageText", "lastMessageSenderRole", "lastMessageAt",
+        "unreadByAdmin", "unreadByCustomer", "createdAt", "updatedAt"
+      ]
+    },
+    "DirectChatMessage": {
+      "title": "DirectChatMessage",
+      "description": "Individual message inside a direct_chats thread with optional compact file/photo attachments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["admin", "customer"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "attachments": { "type": "array", "description": "Up to 4 compact image/file attachment objects" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderUid", "senderName", "senderRole", "text", "attachments", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}/settings/{docId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
-      "description": "Per-user private preferences document including theme, transport, parking, and integration settings (docId = 'preferences')."
+      "description": "Per-user private preferences document (docId = 'preferences')."
     },
     "/users/{userId}/profile/{docId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
@@ -212,11 +320,51 @@
     },
     "/users/{userId}/clients/{clientId}": {
       "schema": { "$ref": "#/entities/Client" },
-      "description": "Per-user private client directory containing addresses, phone numbers, and nail care notes."
+      "description": "Per-user private user directory containing addresses, phone numbers, and nail care notes."
     },
     "/users/{userId}/appointments/{appointmentId}": {
       "schema": { "$ref": "#/entities/Appointment" },
       "description": "Per-user scheduled mobile visits with timing, pricing, parking, and travel metrics."
+    },
+    "/config/admins": {
+      "schema": { "$ref": "#/entities/AdminsConfig" },
+      "description": "Admin-only dynamic admin email registry."
+    },
+    "/config/telegram": {
+      "schema": { "$ref": "#/entities/TelegramConfig" },
+      "description": "Admin-only Telegram bot token, recipient Chat IDs, template, and event switches."
+    },
+    "/config/site_settings": {
+      "schema": { "$ref": "#/entities/SiteSettingsConfig" },
+      "description": "Publicly readable, admin-only writable toggles controlling public price visibility and guest online booking."
+    },
+    "/public_portfolio/{itemId}": {
+      "schema": { "$ref": "#/entities/PublicPortfolioItem" },
+      "description": "Publicly readable nail-art gallery items managed exclusively by admins."
+    },
+    "/public_posts/{postId}": {
+      "schema": { "$ref": "#/entities/PublicPost" },
+      "description": "Publicly readable published posts and announcements managed exclusively by admins."
+    },
+    "/public_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/PublicServiceItem" },
+      "description": "Publicly readable active services & prices mirrored by admins."
+    },
+    "/customer_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Private customer profile (mandatory phone number & contact details) readable/editable strictly by owner or admin."
+    },
+    "/public_bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/PublicBooking" },
+      "description": "Online customer booking requests readable/queryable strictly by the submitting customer or admins."
+    },
+    "/direct_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChat" },
+      "description": "1:1 customer-to-admin direct chat thread metadata, readable/writable strictly by the owning customer or authorized admins."
+    },
+    "/direct_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectChatMessage" },
+      "description": "Immutable messages inside a direct_chats thread, gated by parent thread ownership or admin access."
     }
   }
 }

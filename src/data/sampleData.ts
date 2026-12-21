@@ -132,7 +132,7 @@ const TBILISI_CENTER = { lat: 41.7151, lng: 44.8271 };
 
 const REAL_CLIENTS_SEED: readonly RealClientSeed[] = [
   { id: 'cli-tamo-vikasi', name: 'თამო (ვიკასი)', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
-  { id: 'cli-vita', name: 'ვიტა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
+  { id: 'cli-vika', name: 'ვიკა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
   { id: 'cli-lika', name: 'ლიკა', district: '', street: '', nailNotes: '', ...TBILISI_CENTER },
   { id: 'cli-sali-qavtaradze', name: 'სალი (ქავთარაძე)', district: 'საბურთალო', street: 'ქავთარაძე', nailNotes: '', lat: 41.7219, lng: 44.7368 },
   { id: 'cli-qeti-dolidze', name: 'ქეთი (დოლიძე)', district: 'საბურთალო', street: 'დოლიძე', nailNotes: '', lat: 41.7176, lng: 44.7782 },
@@ -164,7 +164,7 @@ interface RealVisitSeed {
 const REAL_VISITS_SEED: readonly RealVisitSeed[] = [
   // Completed (< 2026-12-21) — 17 visits
   { date: '2026-12-01', clientId: 'cli-tamo-vikasi', time: '14:00' },
-  { date: '2026-12-01', clientId: 'cli-vita', time: '' },
+  { date: '2026-12-01', clientId: 'cli-vika', time: '' },
   { date: '2026-12-02', clientId: 'cli-lika', time: '' },
   { date: '2026-12-02', clientId: 'cli-sali-qavtaradze', time: '' },
   { date: '2026-12-10', clientId: 'cli-qeti-dolidze', time: '' },
@@ -173,7 +173,7 @@ const REAL_VISITS_SEED: readonly RealVisitSeed[] = [
   { date: '2026-12-13', clientId: 'cli-qeti-mukhiani', time: '' },
   { date: '2026-12-14', clientId: 'cli-kato-kl', time: '' },
   { date: '2026-12-14', clientId: 'cli-ani-zur', time: '19:00' },
-  { date: '2026-12-15', clientId: 'cli-vita', time: '16:00' },
+  { date: '2026-12-15', clientId: 'cli-vika', time: '16:00' },
   { date: '2026-12-16', clientId: 'cli-tako-mukhiani', time: '' },
   { date: '2026-12-16', clientId: 'cli-salo-nakhalovka', time: '16:00' },
   { date: '2026-12-16', clientId: 'cli-sali-qavtaradze', time: '' },
@@ -183,7 +183,7 @@ const REAL_VISITS_SEED: readonly RealVisitSeed[] = [
   // Scheduled (>= 2026-12-21) — 21 visits
   { date: '2026-12-21', clientId: 'cli-dika', time: '' },
   { date: '2026-12-21', clientId: 'cli-marinka', time: '' },
-  { date: '2026-12-21', clientId: 'cli-vita', time: '' },
+  { date: '2026-12-21', clientId: 'cli-vika', time: '' },
   { date: '2026-12-22', clientId: 'cli-nini-tsiklauri', time: '' },
   { date: '2026-12-22', clientId: 'cli-salo-nakhalovka', time: '' },
   { date: '2026-12-24', clientId: 'cli-mata', time: '' },
@@ -198,10 +198,10 @@ const REAL_VISITS_SEED: readonly RealVisitSeed[] = [
   { date: '2026-12-29', clientId: 'cli-ani-zur', time: '' },
   { date: '2026-12-29', clientId: 'cli-qeti-mukhiani', time: '' },
   { date: '2026-12-30', clientId: 'cli-kato-kl', time: '' },
-  { date: '2026-12-30', clientId: 'cli-vita', time: '16:00' },
+  { date: '2026-12-30', clientId: 'cli-vika', time: '16:00' },
   { date: '2027-01-05', clientId: 'cli-mata', time: '09:00' },
   { date: '2027-01-09', clientId: 'cli-nia', time: '' },
-  { date: '2027-01-17', clientId: 'cli-vita', time: '' },
+  { date: '2027-01-17', clientId: 'cli-vika', time: '' },
 ];
 
 const SEED_COMPLETED_CUTOFF = '2026-12-21';

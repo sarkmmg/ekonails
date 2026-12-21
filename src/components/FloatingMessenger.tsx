@@ -1,0 +1,1265 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  BarChart3,
+  Calendar,
+  CalendarPlus,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  FileText,
+  Loader2,
+  MapPin,
+  Maximize2,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Minimize2,
+  Minus,
+  Paperclip,
+  Pencil,
+  Send,
+  Settings,
+  Smile,
+  Sparkles,
+  Trash2,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  AiCmsDraft,
+  AssistantAction,
+  AssistantMessage,
+  ChatAttachment,
+  DirectChatMessage,
+  DirectChatThread,
+  PublicPortfolioCategory,
+} from '../types';
+import { ka } from '../locales/ka';
+import {
+  isVoiceRecognitionSupported,
+  startGeorgianVoiceRecognition,
+} from '../utils/voiceRecognition';
+import {
+  PORTFOLIO_CATEGORIES,
+  extractFirstImageUrlFromText,
+  getPortfolioCategoryLabel,
+} from '../utils/cmsUtils';
+import {
+  MESSENGER_EMOJI_CATEGORIES,
+  formatFileSizeKa,
+  insertEmojiAtCursor,
+  processChatAttachmentFiles,
+} from '../utils/chatAttachments';
+import {
+  markDirectChatReadCloud,
+  sendDirectChatMessageCloud,
+  subscribeAdminDirectChats,
+  subscribeDirectChatMessages,
+} from '../services/directChats';
+
+type MessengerTab = 'ai' | 'customers';
+
+export interface FloatingMessengerProps {
+  open: boolean;
+  hideLauncher?: boolean;
+  hasActiveWorkspaceModal?: boolean;
+  onOpenChange: (open: boolean) => void;
+  messages: AssistantMessage[];
+  isLoading: boolean;
+  error: string | null;
+  prefillPrompt?: { text: string; nonce: number } | null;
+  onSendMessage: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
+  onClearChat: () => void;
+  onExecuteAction: (action: AssistantAction) => void;
+  onApproveCmsDraft?: (messageId: string, draft: AiCmsDraft) => Promise<void>;
+  onCancelCmsDraft?: (messageId: string) => void;
+  currentUserUid?: string | null;
+  currentUserName?: string;
+  isAdminAuthorized?: boolean;
+}
+
+function getActionIcon(type: AssistantAction['type']) {
+  switch (type) {
+    case 'open_new_booking':
+    case 'open_booking':
+      return <CalendarPlus className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_edit_booking':
+      return <Pencil className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_schedule':
+      return <Calendar className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_bookings':
+      return <ClipboardList className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_clients':
+      return <Users className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_districts':
+      return <MapPin className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_stats':
+      return <BarChart3 className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_settings':
+      return <Settings className="w-3.5 h-3.5 shrink-0" />;
+    case 'shift_appointment':
+      return <Clock className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_whatsapp':
+      return <MessageCircle className="w-3.5 h-3.5 shrink-0" />;
+    case 'complete_appointment':
+      return <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />;
+    case 'cancel_appointment':
+      return <XCircle className="w-3.5 h-3.5 shrink-0" />;
+  }
+}
+
+function formatShortTime(iso: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('ka-GE', { hour: '2-digit', minute: '2-digit' });
+}
+
+export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
+  open,
+  hideLauncher = false,
+  hasActiveWorkspaceModal = false,
+  onOpenChange,
+  messages,
+  isLoading,
+  error,
+  prefillPrompt,
+  onSendMessage,
+  onClearChat,
+  onExecuteAction,
+  onApproveCmsDraft,
+  onCancelCmsDraft,
+  currentUserUid = null,
+  currentUserName = 'EkoNails • ეკო',
+  isAdminAuthorized = false,
+}) => {
+  const [activeTab, setActiveTab] = useState<MessengerTab>('ai');
+  const [isMinimized, setIsMinimized] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  const [inputValue, setInputValue] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  // CMS draft editing state
+  const [editingDraftMsgId, setEditingDraftMsgId] = useState<string | null>(null);
+  const [draftEditTitle, setDraftEditTitle] = useState('');
+  const [draftEditBody, setDraftEditBody] = useState('');
+  const [draftEditCategory, setDraftEditCategory] = useState<PublicPortfolioCategory>('gel_polish');
+  const [approvingMsgId, setApprovingMsgId] = useState<string | null>(null);
+
+  // Customer direct chats state (Firestore `direct_chats`)
+  const [directThreads, setDirectThreads] = useState<DirectChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [directMessages, setDirectMessages] = useState<DirectChatMessage[]>([]);
+  const [sendingDirect, setSendingDirect] = useState(false);
+
+  const recognitionHandleRef = useRef<{ stop: () => void } | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const directScrollEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const emojiPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const voiceSupported = isVoiceRecognitionSupported();
+  const isPopupVisible = open && !isMinimized;
+
+  const activeThread = useMemo(
+    () => directThreads.find((t) => t.id === activeThreadId) || null,
+    [directThreads, activeThreadId]
+  );
+
+  const totalUnreadCustomers = useMemo(
+    () => directThreads.reduce((sum, t) => sum + (t.unreadByAdmin || 0), 0),
+    [directThreads]
+  );
+
+  // Un-minimize whenever open transitions true or prefill prompt arrives
+  useEffect(() => {
+    if (open) {
+      setIsMinimized(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (prefillPrompt?.text) {
+      setActiveTab('ai');
+      setIsMinimized(false);
+      setInputValue(prefillPrompt.text);
+      window.setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [prefillPrompt]);
+
+  // Subscribe to Firestore direct_chats threads for authorized admins
+  useEffect(() => {
+    if (!isAdminAuthorized || !currentUserUid) {
+      setDirectThreads([]);
+      return;
+    }
+    const unsub = subscribeAdminDirectChats(
+      (threads) => setDirectThreads(threads),
+      () => {
+        // Keep silent if offline or uninitialized
+      }
+    );
+    return () => unsub();
+  }, [isAdminAuthorized, currentUserUid]);
+
+  // Subscribe to selected thread's messages
+  useEffect(() => {
+    if (!activeThreadId || !isAdminAuthorized || !currentUserUid) {
+      setDirectMessages([]);
+      return;
+    }
+    const unsub = subscribeDirectChatMessages(
+      activeThreadId,
+      (msgs) => setDirectMessages(msgs),
+      () => {
+        // Ignore transient offline errors
+      }
+    );
+    return () => unsub();
+  }, [activeThreadId, isAdminAuthorized, currentUserUid]);
+
+  // Reset admin unread counter when opening a thread with unread messages
+  useEffect(() => {
+    if (
+      isPopupVisible &&
+      activeTab === 'customers' &&
+      activeThread &&
+      activeThread.unreadByAdmin > 0
+    ) {
+      void markDirectChatReadCloud(activeThread.id, 'admin').catch(() => {});
+    }
+  }, [isPopupVisible, activeTab, activeThread]);
+
+  // Scroll to bottom on new messages
+  useEffect(() => {
+    if (isPopupVisible && activeTab === 'ai') {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [isPopupVisible, activeTab, messages, isLoading]);
+
+  useEffect(() => {
+    if (isPopupVisible && activeTab === 'customers' && activeThreadId) {
+      directScrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [isPopupVisible, activeTab, activeThreadId, directMessages]);
+
+  // Stop voice recognition when hidden
+  useEffect(() => {
+    if (!isPopupVisible && isListening) {
+      recognitionHandleRef.current?.stop();
+      recognitionHandleRef.current = null;
+      setIsListening(false);
+    }
+  }, [isPopupVisible, isListening]);
+
+  // Close emoji popover on outside click
+  useEffect(() => {
+    if (!isEmojiOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (emojiPopoverRef.current && !emojiPopoverRef.current.contains(e.target as Node)) {
+        setIsEmojiOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isEmojiOpen]);
+
+  // Escape minimizes/closes popup unless workspace modal is open
+  useEffect(() => {
+    if (!isPopupVisible) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isEmojiOpen) {
+          setIsEmojiOpen(false);
+          return;
+        }
+        if (!hasActiveWorkspaceModal) {
+          onOpenChange(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPopupVisible, isEmojiOpen, hasActiveWorkspaceModal, onOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      recognitionHandleRef.current?.stop();
+    };
+  }, []);
+
+  const addFilesToAttachments = async (files: FileList | File[]) => {
+    if (!files || files.length === 0) return;
+    setLocalError(null);
+    const { attachments: nextItems, errors } = await processChatAttachmentFiles(
+      files,
+      attachments.length
+    );
+    if (nextItems.length > 0) {
+      setAttachments((prev) => [...prev, ...nextItems]);
+    }
+    if (errors.length > 0) {
+      setLocalError(errors[0]);
+    }
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      await addFilesToAttachments(files);
+    }
+    e.target.value = '';
+  };
+
+  const handleRemoveAttachment = (attId: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== attId));
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement | HTMLElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    const imageFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void addFilesToAttachments(imageFiles);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget === e.target) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+    const files = e.dataTransfer?.files;
+    if (files && files.length > 0) {
+      void addFilesToAttachments(files);
+    }
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    const el = inputRef.current;
+    const { nextValue, nextCursor } = insertEmojiAtCursor(
+      inputValue,
+      emoji,
+      el?.selectionStart ?? null,
+      el?.selectionEnd ?? null
+    );
+    setInputValue(nextValue);
+    window.setTimeout(() => {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    }, 0);
+  };
+
+  const handleToggleVoice = () => {
+    if (isListening) {
+      recognitionHandleRef.current?.stop();
+      recognitionHandleRef.current = null;
+      setIsListening(false);
+      return;
+    }
+
+    setLocalError(null);
+    const handle = startGeorgianVoiceRecognition({
+      onStart: () => setIsListening(true),
+      onTranscript: (transcript) => {
+        setInputValue(transcript);
+      },
+      onEnd: () => {
+        setIsListening(false);
+        recognitionHandleRef.current = null;
+        inputRef.current?.focus();
+      },
+      onError: (msg) => {
+        setLocalError(msg);
+        setIsListening(false);
+        recognitionHandleRef.current = null;
+      },
+    });
+    recognitionHandleRef.current = handle;
+  };
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = inputValue.trim();
+
+    if (activeTab === 'customers') {
+      if (!activeThread || !currentUserUid || sendingDirect) return;
+      if (!trimmed && attachments.length === 0) return;
+      if (isListening) {
+        recognitionHandleRef.current?.stop();
+        setIsListening(false);
+      }
+      setLocalError(null);
+      setIsEmojiOpen(false);
+      const pendingAtts = [...attachments];
+      setInputValue('');
+      setAttachments([]);
+      setSendingDirect(true);
+      try {
+        await sendDirectChatMessageCloud({
+          chatId: activeThread.id,
+          customerName: activeThread.customerName,
+          customerEmail: activeThread.customerEmail,
+          customerPhone: activeThread.customerPhone,
+          senderUid: currentUserUid,
+          senderName: currentUserName,
+          senderRole: 'admin',
+          text: trimmed,
+          attachments: pendingAtts,
+        });
+      } catch (err) {
+        setLocalError(
+          err instanceof Error ? err.message : 'შეტყობინების გაგზავნა ვერ მოხერხდა.'
+        );
+      } finally {
+        setSendingDirect(false);
+      }
+      return;
+    }
+
+    // AI Assistant tab
+    const pastedUrl =
+      attachments.every((a) => a.kind !== 'image') ? extractFirstImageUrlFromText(trimmed) : '';
+    const outgoingAttachments: ChatAttachment[] = [...attachments];
+    if (pastedUrl) {
+      outgoingAttachments.push({
+        id: `att-url-${Date.now()}`,
+        name: 'ბმულის ფოტო',
+        mimeType: 'image/jpeg',
+        sizeBytes: 0,
+        kind: 'image',
+        dataUrl: pastedUrl,
+      });
+    }
+
+    if ((!trimmed && outgoingAttachments.length === 0) || isLoading) return;
+    if (isListening) {
+      recognitionHandleRef.current?.stop();
+      setIsListening(false);
+    }
+
+    setLocalError(null);
+    setIsEmojiOpen(false);
+    setInputValue('');
+    setAttachments([]);
+
+    const fallbackText =
+      outgoingAttachments.some((a) => a.kind === 'image')
+        ? 'მომიმზადე მონახაზი ამ ფოტოსთვის (ნამუშევარი ან სიახლე საიტისთვის)'
+        : 'გააანალიზე მიმაგრებული ფაილი და ამოიღე საჭირო ინფორმაცია';
+
+    await onSendMessage(trimmed || fallbackText, outgoingAttachments);
+  };
+
+  const startEditingDraft = (msgId: string, draft: AiCmsDraft) => {
+    setEditingDraftMsgId(msgId);
+    setDraftEditTitle(draft.title);
+    setDraftEditBody(draft.kind === 'portfolio' ? draft.description : draft.body);
+    setDraftEditCategory(draft.kind === 'portfolio' ? draft.category : 'gel_polish');
+  };
+
+  const confirmDraft = async (msgId: string, draft: AiCmsDraft) => {
+    if (!onApproveCmsDraft) return;
+    setApprovingMsgId(msgId);
+    try {
+      let finalDraft: AiCmsDraft = draft;
+      if (editingDraftMsgId === msgId) {
+        if (draft.kind === 'portfolio') {
+          finalDraft = {
+            ...draft,
+            title: draftEditTitle.trim() || draft.title,
+            description: draftEditBody.trim() || draft.description,
+            category: draftEditCategory,
+          };
+        } else {
+          finalDraft = {
+            ...draft,
+            title: draftEditTitle.trim() || draft.title,
+            body: draftEditBody.trim() || draft.body,
+          };
+        }
+      }
+      await onApproveCmsDraft(msgId, finalDraft);
+      setEditingDraftMsgId(null);
+    } finally {
+      setApprovingMsgId(null);
+    }
+  };
+
+  const showComposer = activeTab === 'ai' || Boolean(activeThread);
+  const isBusy = activeTab === 'ai' ? isLoading : sendingDirect;
+
+  return (
+    <>
+      {/* Sleek Bottom-Right Floating Messenger Launcher (Desktop, Tablet & Mobile) */}
+      {!isPopupVisible && !hideLauncher && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsMinimized(false);
+            onOpenChange(true);
+          }}
+          aria-label={ka.assistant.launcherAria}
+          title={ka.assistant.title}
+          data-testid="floating-messenger-launcher"
+          className="fixed right-[14px] bottom-[calc(84px+var(--app-safe-bottom))] md:right-[20px] md:bottom-[20px] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 flex items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+        >
+          <span className="relative flex items-center justify-center">
+            <Sparkles className="w-5 h-5 shrink-0" />
+            {(totalUnreadCustomers > 0 || (open && isMinimized)) && (
+              <span
+                className={`absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-primary-deep ${
+                  totalUnreadCustomers > 0
+                    ? 'bg-emerald-500 text-white'
+                    : 'bg-amber-300 text-stone-900'
+                }`}
+              >
+                {totalUnreadCustomers > 0 ? totalUnreadCustomers : '•'}
+              </span>
+            )}
+          </span>
+          <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">
+            {open && isMinimized ? 'ჩატი' : 'AI ჩატი'}
+          </span>
+        </button>
+      )}
+
+      {/* Facebook Messenger Web–style Floating Chat Card (NEVER pushes or squeezes main workspace) */}
+      {isPopupVisible && (
+        <section
+          role="dialog"
+          aria-modal="false"
+          aria-label={ka.assistant.title}
+          data-testid="floating-messenger-popup"
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          onPaste={handlePaste}
+          className={`fixed right-[12px] sm:right-[20px] bottom-[12px] sm:bottom-[20px] z-[80] flex flex-col overflow-hidden rounded-[18px] border border-outline/90 bg-surface-card shadow-[0_16px_48px_rgba(0,0,0,0.35)] transition-[width,height] duration-200 ${
+            isExpanded
+              ? 'w-[min(560px,calc(100vw-24px))] h-[min(740px,calc(100vh-48px))]'
+              : 'w-[min(390px,calc(100vw-24px))] h-[min(560px,calc(100vh-96px))]'
+          }`}
+        >
+          {/* Drag & Drop Visual Overlay */}
+          {isDragOver && (
+            <div className="pointer-events-none absolute inset-0 z-40 bg-primary-deep/90 text-white flex flex-col items-center justify-center gap-2 p-6 text-center backdrop-blur-[2px]">
+              <Paperclip className="w-8 h-8" />
+              <p className="text-sm font-bold">ჩააგდე ფოტო ან ფაილი აქ</p>
+              <p className="text-xs opacity-90">ფოტოები (JPG/PNG/WebP), .txt, .csv, .pdf</p>
+            </div>
+          )}
+
+          {/* Messenger Header */}
+          <header className="shrink-0 bg-surface-variant/80 border-b border-outline px-3.5 pt-3 pb-2.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative w-9 h-9 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shrink-0 shadow-xs">
+                  {activeTab === 'ai' ? (
+                    <Sparkles className="w-4 h-4" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4" />
+                  )}
+                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-[13.5px] font-bold text-on-surface truncate leading-tight">
+                    {activeTab === 'ai'
+                      ? ka.assistant.title
+                      : activeThread
+                        ? activeThread.customerName
+                        : 'მომხმარებლების ჩატი'}
+                  </h2>
+                  <p className="text-[11px] text-on-surface-variant truncate leading-tight mt-0.5">
+                    {activeTab === 'ai'
+                      ? ka.assistant.subtitle
+                      : activeThread
+                        ? activeThread.customerPhone || activeThread.customerEmail || 'პირდაპირი მიმოწერა'
+                        : 'პირდაპირი შეტყობინებები'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Header Window Controls: Clear (AI), Minimize (—), Expand (⤢), Close (✕) */}
+              <div className="flex items-center gap-0.5 shrink-0">
+                {activeTab === 'ai' && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearChat}
+                    title={ka.assistant.clearChat}
+                    aria-label={ka.assistant.clearChat}
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-card transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsMinimized(true)}
+                  title="ჩაკეცვა"
+                  aria-label="ჩაკეცვა"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-card transition-colors cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded((v) => !v)}
+                  title={isExpanded ? 'კომპაქტური ზომა' : 'გადიდება'}
+                  aria-label={isExpanded ? 'კომპაქტური ზომა' : 'გადიდება'}
+                  className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-card transition-colors cursor-pointer"
+                >
+                  {isExpanded ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMinimized(false);
+                    setIsEmojiOpen(false);
+                    onOpenChange(false);
+                  }}
+                  title={ka.common.close}
+                  aria-label={ka.common.close}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-card transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Top Switcher: Tab 1 (AI ასისტენტი) + Tab 2 (მომხმარებლები) */}
+            <div
+              role="tablist"
+              aria-label="ჩატის არხები"
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface/80 border border-outline/70"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'ai'}
+                onClick={() => setActiveTab('ai')}
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'ai'
+                    ? 'bg-primary-deep text-on-primary-deep shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>AI ასისტენტი</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'customers'}
+                onClick={() => setActiveTab('customers')}
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'customers'
+                    ? 'bg-primary-deep text-on-primary-deep shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
+                }`}
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>მომხმარებლები</span>
+                {totalUnreadCustomers > 0 && (
+                  <span
+                    className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${
+                      activeTab === 'customers'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {totalUnreadCustomers}
+                  </span>
+                )}
+              </button>
+            </div>
+          </header>
+
+          {/* TAB 1: AI ASSISTANT CONVERSATION */}
+          {activeTab === 'ai' ? (
+            <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3 bg-surface/50">
+              {messages.length === 0 && (
+                <div className="space-y-2.5">
+                  <div className="p-3 rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-xs leading-relaxed text-on-surface shadow-xs">
+                    {ka.assistant.welcomeGreeting}
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {ka.assistant.starterPrompts.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => void onSendMessage(prompt)}
+                        className="text-left px-3 py-2 rounded-xl border border-outline bg-surface-card hover:border-primary/60 hover:bg-primary-container/50 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {messages.map((msg) => {
+                const isUser = msg.role === 'user';
+                const draft = msg.cmsDraft;
+                const isEditingThisDraft = editingDraftMsgId === msg.id;
+                const msgAttachments = msg.attachments || [];
+                const imageUrls =
+                  msgAttachments.filter((a) => a.kind === 'image' && a.dataUrl).length > 0
+                    ? msgAttachments
+                        .filter((a) => a.kind === 'image' && a.dataUrl)
+                        .map((a) => ({ id: a.id, url: a.dataUrl!, name: a.name }))
+                    : msg.imagePreviewUrl
+                      ? [{ id: `${msg.id}-img`, url: msg.imagePreviewUrl, name: 'ფოტო' }]
+                      : [];
+                const fileAtts = msgAttachments.filter((a) => a.kind === 'file');
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                  >
+                    {imageUrls.length > 0 && (
+                      <div className="mb-1.5 flex flex-wrap justify-end gap-1.5 max-w-[86%]">
+                        {imageUrls.map((img) => (
+                          <img
+                            key={img.id}
+                            src={img.url}
+                            alt={img.name}
+                            className="max-h-36 max-w-[180px] rounded-2xl border border-outline object-cover"
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {fileAtts.length > 0 && (
+                      <div className="mb-1.5 flex flex-wrap justify-end gap-1.5 max-w-[86%]">
+                        {fileAtts.map((f) => (
+                          <span
+                            key={f.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-surface-card border border-outline text-[11px] font-medium text-on-surface"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                            <span className="truncate max-w-[150px]">{f.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div
+                      className={`max-w-[88%] px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                        isUser
+                          ? 'rounded-2xl rounded-tr-sm bg-primary-deep text-on-primary-deep font-medium'
+                          : 'rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-on-surface shadow-xs'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+
+                    {/* Inline CMS Draft Preview Card */}
+                    {!isUser && draft && (
+                      <div className="mt-2 w-full max-w-[95%] rounded-2xl border-2 border-primary/40 bg-surface-card p-3 shadow-sm space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-primary-deep">
+                            {draft.kind === 'portfolio'
+                              ? 'გალერეის მონახაზი'
+                              : 'პოსტის მონახაზი'}
+                          </span>
+                          <span className="text-[10px] font-semibold text-on-surface-variant">
+                            {draft.status === 'published'
+                              ? '✓ გამოქვეყნებულია'
+                              : draft.status === 'cancelled'
+                                ? 'გაუქმებულია'
+                                : 'გადახედვა'}
+                          </span>
+                        </div>
+
+                        {draft.imageUrl && (
+                          <img
+                            src={draft.imageUrl}
+                            alt={draft.title}
+                            className="max-h-36 w-full rounded-xl object-cover"
+                          />
+                        )}
+
+                        {isEditingThisDraft ? (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={draftEditTitle}
+                              onChange={(e) => setDraftEditTitle(e.target.value)}
+                              className="w-full rounded-lg border border-outline bg-surface-variant px-2.5 py-1.5 text-xs font-bold text-on-surface"
+                            />
+                            {draft.kind === 'portfolio' && (
+                              <select
+                                value={draftEditCategory}
+                                onChange={(e) =>
+                                  setDraftEditCategory(e.target.value as PublicPortfolioCategory)
+                                }
+                                className="w-full rounded-lg border border-outline bg-surface-variant px-2.5 py-1.5 text-xs text-on-surface"
+                              >
+                                {PORTFOLIO_CATEGORIES.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.label}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <textarea
+                              rows={3}
+                              value={draftEditBody}
+                              onChange={(e) => setDraftEditBody(e.target.value)}
+                              className="w-full rounded-lg border border-outline bg-surface-variant px-2.5 py-1.5 text-xs text-on-surface"
+                            />
+                          </div>
+                        ) : (
+                          <div>
+                            {draft.kind === 'portfolio' && draft.category && (
+                              <p className="text-[10px] font-semibold text-primary-deep">
+                                {getPortfolioCategoryLabel(draft.category)}
+                              </p>
+                            )}
+                            <p className="text-xs font-bold text-on-surface">{draft.title}</p>
+                            {(draft.kind === 'portfolio' ? draft.description : draft.body) && (
+                              <p className="mt-1 whitespace-pre-line text-xs text-on-surface-variant">
+                                {draft.kind === 'portfolio' ? draft.description : draft.body}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {draft.status === 'pending' && (
+                          <div className="flex flex-wrap gap-1.5 pt-1 border-t border-outline/60">
+                            <button
+                              type="button"
+                              disabled={approvingMsgId === msg.id}
+                              onClick={() => void confirmDraft(msg.id, draft)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>გამოქვეყნება / შენახვა</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditingThisDraft
+                                  ? setEditingDraftMsgId(null)
+                                  : startEditingDraft(msg.id, draft)
+                              }
+                              className="inline-flex items-center gap-1 rounded-xl border border-outline bg-surface-variant px-2.5 py-1.5 text-[11px] font-semibold text-on-surface cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{isEditingThisDraft ? 'დასრულება' : 'ჩასწორება'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDraftMsgId(null);
+                                onCancelCmsDraft?.(msg.id);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-conflict/30 bg-conflict-container px-2.5 py-1.5 text-[11px] font-semibold text-on-conflict-container cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                              <span>გაუქმება</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Chips */}
+                    {!isUser && msg.actions && msg.actions.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 max-w-[92%]">
+                        {msg.actions.map((action, idx) => {
+                          const isDanger = action.type === 'cancel_appointment';
+                          const isWhatsapp = action.type === 'open_whatsapp';
+                          return (
+                            <button
+                              key={`${msg.id}-act-${idx}`}
+                              type="button"
+                              onClick={() => onExecuteAction(action)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                isDanger
+                                  ? 'border-conflict/30 bg-conflict-container text-on-conflict-container hover:brightness-95'
+                                  : isWhatsapp
+                                    ? 'border-fits/35 bg-fits-container text-on-fits-container hover:brightness-95'
+                                    : 'border-primary/35 bg-primary-container text-on-primary-container hover:brightness-95'
+                              }`}
+                            >
+                              {getActionIcon(action.type)}
+                              <span>{action.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {isLoading && (
+                <div className="flex items-start">
+                  <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-xs text-on-surface-variant flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-primary-deep" />
+                    <span>{ka.assistant.thinking}</span>
+                  </div>
+                </div>
+              )}
+
+              {(error || localError) && (
+                <div className="p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-conflict" />
+                  <span className="break-words">{error || localError}</span>
+                </div>
+              )}
+
+              <div ref={scrollEndRef} />
+            </div>
+          ) : (
+            /* TAB 2: CUSTOMERS DIRECT CHAT INBOX (Firestore `direct_chats`) */
+            <div className="flex-1 overflow-y-auto bg-surface/50 flex flex-col">
+              {activeThread ? (
+                <>
+                  <div className="shrink-0 px-3 py-2 border-b border-outline/70 bg-surface-card/90 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveThreadId(null)}
+                      aria-label="დიალოგების სიაში დაბრუნება"
+                      className="w-7 h-7 rounded-lg bg-surface-variant hover:bg-outline/50 flex items-center justify-center text-on-surface cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-on-surface truncate">
+                        {activeThread.customerName}
+                      </div>
+                      {activeThread.customerPhone && (
+                        <div className="text-[10.5px] text-on-surface-variant tabular-nums truncate">
+                          {activeThread.customerPhone}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
+                    {directMessages.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-on-surface-variant">
+                        ჯერ შეტყობინებები არ არის. მიწერეთ მომხმარებელს ქვემოთ.
+                      </div>
+                    ) : (
+                      directMessages.map((msg) => {
+                        const isMine = msg.senderRole === 'admin';
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                          >
+                            {msg.attachments.length > 0 && (
+                              <div className="mb-1 flex flex-wrap gap-1.5 max-w-[85%]">
+                                {msg.attachments.map((att) =>
+                                  att.kind === 'image' && att.dataUrl ? (
+                                    <img
+                                      key={att.id}
+                                      src={att.dataUrl}
+                                      alt={att.name}
+                                      className="max-h-36 max-w-[170px] rounded-xl border border-outline object-cover"
+                                    />
+                                  ) : (
+                                    <span
+                                      key={att.id}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-surface-card border border-outline text-[11px] text-on-surface"
+                                    >
+                                      <FileText className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                                      <span className="truncate max-w-[140px]">{att.name}</span>
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                            )}
+                            {msg.text && (
+                              <div
+                                className={`max-w-[86%] px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                                  isMine
+                                    ? 'rounded-2xl rounded-tr-sm bg-primary-deep text-on-primary-deep font-medium'
+                                    : 'rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-on-surface'
+                                }`}
+                              >
+                                {msg.text}
+                              </div>
+                            )}
+                            <span className="text-[10px] text-on-surface-variant/75 mt-0.5 px-1 tabular-nums">
+                              {formatShortTime(msg.createdAt)}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+
+                    {localError && (
+                      <div className="p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-conflict" />
+                        <span>{localError}</span>
+                      </div>
+                    )}
+
+                    <div ref={directScrollEndRef} />
+                  </div>
+                </>
+              ) : directThreads.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
+                  <div className="w-12 h-12 rounded-2xl bg-primary-container/70 text-primary-deep flex items-center justify-center">
+                    <MessageCircle className="w-6 h-6" />
+                  </div>
+                  <p className="text-xs font-bold text-on-surface">
+                    მომხმარებლების შეტყობინებები აქ გამოჩნდება
+                  </p>
+                  <p className="text-[11px] text-on-surface-variant max-w-[260px] leading-relaxed">
+                    საიტზე დარეგისტრირებული მომხმარებლების პირადი მიმოწერები, ფოტოები და ფაილები
+                    ავტომატურად სინქრონდება ამ ფანჯარაში.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-2.5 space-y-1.5">
+                  {directThreads.map((thread) => (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      onClick={() => setActiveThreadId(thread.id)}
+                      className="w-full p-2.5 rounded-xl bg-surface-card border border-outline hover:border-primary/50 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-primary-container text-primary-deep text-xs font-bold flex items-center justify-center shrink-0">
+                        {(thread.customerName || 'მ').slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-on-surface truncate">
+                            {thread.customerName}
+                          </span>
+                          <span className="text-[10px] text-on-surface-variant tabular-nums shrink-0">
+                            {formatShortTime(thread.lastMessageAt)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <p className="text-[11px] text-on-surface-variant truncate">
+                            {thread.lastMessageText || 'ახალი დიალოგი'}
+                          </p>
+                          {thread.unreadByAdmin > 0 && (
+                            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums">
+                              {thread.unreadByAdmin}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Composer Area (Attachment Preview Chips + Emoji Popover + Action Row) */}
+          {showComposer && (
+            <div className="shrink-0 relative border-t border-outline bg-surface-card">
+              {/* Compact Emoji Picker Popover */}
+              {isEmojiOpen && (
+                <div
+                  ref={emojiPopoverRef}
+                  data-testid="messenger-emoji-popover"
+                  className="absolute bottom-full left-2.5 right-2.5 mb-2 rounded-2xl border border-outline bg-surface-card shadow-xl p-3 space-y-2.5 z-30"
+                >
+                  {MESSENGER_EMOJI_CATEGORIES.map((cat) => (
+                    <div key={cat.id} className="space-y-1.5">
+                      <div className="text-[10.5px] font-bold text-on-surface-variant">
+                        {cat.label}
+                      </div>
+                      <div className="grid grid-cols-8 sm:grid-cols-10 gap-1">
+                        {cat.emojis.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => handleInsertEmoji(emoji)}
+                            className="h-8 w-8 rounded-lg hover:bg-surface-variant text-base flex items-center justify-center transition-transform active:scale-90 cursor-pointer"
+                            aria-label={`ემოჯი ${emoji}`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Compact Attachment Preview Chips Strip */}
+              {attachments.length > 0 && (
+                <div className="px-3 pt-2.5 pb-1 flex flex-wrap gap-1.5 bg-surface-variant/45 border-b border-outline/60">
+                  {attachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-xl bg-surface-card border border-outline max-w-[180px]"
+                    >
+                      {att.kind === 'image' && att.dataUrl ? (
+                        <img
+                          src={att.dataUrl}
+                          alt={att.name}
+                          className="w-7 h-7 rounded-lg object-cover shrink-0 border border-outline/60"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-lg bg-primary-container/70 text-primary-deep flex items-center justify-center shrink-0">
+                          <FileText className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 leading-tight">
+                        <div className="text-[10.5px] font-semibold text-on-surface truncate">
+                          {att.name}
+                        </div>
+                        {att.sizeBytes > 0 && (
+                          <div className="text-[9.5px] text-on-surface-variant tabular-nums">
+                            {formatFileSizeKa(att.sizeBytes)}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAttachment(att.id)}
+                        aria-label={`წაშლა: ${att.name}`}
+                        className="w-5 h-5 rounded-md flex items-center justify-center text-on-surface-variant hover:text-conflict hover:bg-conflict-container/60 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Single-Row Composer Bar: 📎 Attach | 😊 Emoji | Text Input | 🎤 Mic | ➤ Send */}
+              <form
+                onSubmit={handleSubmit}
+                className="p-2.5 flex items-center gap-1.5"
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*,.txt,.pdf,.csv"
+                  onChange={handleFileInputChange}
+                  className="hidden"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="ფოტოს ან ფაილის მიმაგრება"
+                  aria-label="ფოტოს ან ფაილის მიმაგრება"
+                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-surface-variant text-on-surface-variant border border-outline hover:border-primary hover:text-primary-deep transition-colors cursor-pointer"
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsEmojiOpen((v) => !v)}
+                  title="ემოჯის არჩევა"
+                  aria-label="ემოჯის არჩევა"
+                  aria-expanded={isEmojiOpen}
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border transition-colors cursor-pointer ${
+                    isEmojiOpen
+                      ? 'bg-primary-container text-primary-deep border-primary/50'
+                      : 'bg-surface-variant text-on-surface-variant border-outline hover:border-primary hover:text-primary-deep'
+                  }`}
+                >
+                  <Smile className="w-4 h-4" />
+                </button>
+
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={inputValue}
+                  onChange={(e) => setInputValue(e.target.value)}
+                  onPaste={handlePaste}
+                  placeholder={
+                    isListening
+                      ? ka.assistant.listeningPlaceholder
+                      : activeTab === 'customers'
+                        ? 'მიწერე მომხმარებელს...'
+                        : ka.assistant.placeholder
+                  }
+                  disabled={isBusy}
+                  className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-surface-variant border border-outline text-xs text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none focus:border-primary"
+                />
+
+                <button
+                  type="button"
+                  onClick={handleToggleVoice}
+                  aria-label={
+                    isListening ? ka.assistant.voiceStopAria : ka.assistant.voiceStartAria
+                  }
+                  title={isListening ? ka.assistant.voiceStopAria : ka.assistant.voiceStartAria}
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border transition-all cursor-pointer ${
+                    isListening
+                      ? 'bg-conflict text-white border-conflict animate-pulse shadow-sm'
+                      : voiceSupported
+                        ? 'bg-surface-variant text-on-surface-variant border-outline hover:border-primary hover:text-primary-deep'
+                        : 'bg-surface-variant text-on-surface-variant border-outline opacity-60'
+                  }`}
+                >
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isBusy || (!inputValue.trim() && attachments.length === 0)}
+                  aria-label={ka.assistant.sendAria}
+                  className="w-8 h-8 rounded-xl bg-primary-deep text-on-primary-deep flex items-center justify-center shrink-0 hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed transition-all cursor-pointer"
+                >
+                  {isBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </form>
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+};

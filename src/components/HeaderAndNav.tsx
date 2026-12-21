@@ -17,6 +17,7 @@ import {
   Flower2,
   Car,
   Bot,
+  Globe,
 } from 'lucide-react';
 import { SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
@@ -184,7 +185,9 @@ export interface UnifiedNavProps {
     todayVisits: number;
     upcomingBookings: number;
     clientsCount: number;
+    pendingSiteBookings?: number;
   };
+  onOpenPublicWebsite?: () => void;
 }
 
 interface MobileNavigationDrawerProps extends UnifiedNavProps {
@@ -235,6 +238,8 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
   onToggleTheme,
   userEmail,
   isOnline,
+  counts,
+  onOpenPublicWebsite,
   onAfterNavigate,
   showCloseButton,
   onClose,
@@ -258,6 +263,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
     icon: React.ComponentType<{ className?: string }>;
     active: boolean;
     onClick: () => void;
+    badgeCount?: number;
   }> = [
     {
       key: 'schedule',
@@ -293,6 +299,14 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
       icon: BarChart3,
       active: !isSettingsOpen && activeTab === 'analytics',
       onClick: wrap(() => onSelectTab('analytics')),
+    },
+    {
+      key: 'site_cms',
+      label: 'საიტის მართვა',
+      icon: Globe,
+      active: !isSettingsOpen && activeTab === 'site_cms',
+      onClick: wrap(() => onSelectTab('site_cms')),
+      badgeCount: counts.pendingSiteBookings || 0,
     },
   ];
 
@@ -411,14 +425,21 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
                 key={item.key}
                 type="button"
                 onClick={item.onClick}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer text-left ${
                   item.active
                     ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
                     : 'text-on-surface-variant hover:bg-surface-variant/80 hover:text-on-surface'
                 }`}
               >
-                <Icon className="w-[16px] h-[16px] shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-[16px] h-[16px] shrink-0" />
+                  <span className="leading-snug whitespace-normal break-words">{item.label}</span>
+                </span>
+                {item.badgeCount && item.badgeCount > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shrink-0">
+                    {item.badgeCount}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -437,7 +458,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
                 type="button"
                 onClick={item.onClick}
                 data-testid={item.key}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[12.5px] font-semibold transition-colors cursor-pointer text-left ${
                   item.active
                     ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
                     : 'text-on-surface-variant hover:bg-surface-variant/80 hover:text-on-surface'
@@ -445,7 +466,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Icon className="w-[15px] h-[15px] shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="leading-snug whitespace-normal break-words">{item.label}</span>
                 </span>
                 {item.badge && (
                   <span className="text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded-md bg-primary-container/80 text-on-primary-container shrink-0">
@@ -458,8 +479,18 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         </nav>
       </div>
 
-      {/* Bottom Footer: Google account status, theme toggle, app version */}
+      {/* Bottom Footer: Public Website toggle (Web only), Google account status, theme toggle, app version */}
       <div className="pt-3 mt-3 border-t border-outline space-y-2 shrink-0">
+        {onOpenPublicWebsite && (
+          <button
+            type="button"
+            onClick={wrap(onOpenPublicWebsite)}
+            className="w-full h-9 px-2.5 rounded-xl border border-outline bg-surface-variant/70 hover:bg-primary-container/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Globe className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+            <span>საჯარო საიტი</span>
+          </button>
+        )}
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -507,7 +538,7 @@ export const DesktopSidebar: React.FC<UnifiedNavProps> = (props) => {
   return (
     <aside
       aria-label="გვერდითი ნავიგაცია"
-      className="hidden md:flex flex-col w-[248px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3.5 py-4"
+      className="hidden md:flex flex-col w-[248px] shrink-0 sticky top-0 h-screen border-r border-outline bg-[#FFFFFF] dark:bg-[#161210] px-3 py-4"
     >
       <NavigationMenuContent {...props} />
     </aside>

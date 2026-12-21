@@ -302,6 +302,11 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
   const toggleService = (serviceId: string) => {
     setAutoFilledServices(false);
+    if (serviceUnknown) {
+      setServiceUnknown(false);
+      setSelectedServiceIds([serviceId]);
+      return;
+    }
     setSelectedServiceIds((prev) => {
       const next = prev.includes(serviceId)
         ? prev.filter((id) => id !== serviceId)
@@ -316,8 +321,10 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       const next = !prev;
       if (next) {
         setTimeStr('');
-      } else if (!timeStr.trim()) {
-        setTimeStr('12:00');
+      } else {
+        window.setTimeout(() => {
+          timeInputRef.current?.focus();
+        }, 0);
       }
       return next;
     });
@@ -775,7 +782,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     <div
       className={
         dockedBesideAssistant
-          ? 'fixed inset-0 md:left-[224px] md:right-[360px] lg:right-[390px] z-50 md:z-30 bg-black/55 md:bg-black/25 backdrop-blur-xs md:backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4'
+          ? 'fixed inset-0 min-[1380px]:left-[248px] min-[1380px]:right-[390px] z-50 min-[1380px]:z-30 bg-black/55 min-[1380px]:bg-black/25 backdrop-blur-xs min-[1380px]:backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4'
           : 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4'
       }
       role="dialog"
@@ -1123,9 +1130,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                       <button
                         type="button"
                         onClick={handleToggleTimeUnknown}
-                        aria-pressed={effectiveTimeUnknown}
+                        aria-pressed={timeUnknown}
                         className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-                          effectiveTimeUnknown
+                          timeUnknown
                             ? 'bg-[#9E5242] text-white border-[#9E5242]'
                             : 'bg-surface-variant text-on-surface-variant border-outline hover:text-on-surface'
                         }`}
@@ -1137,15 +1144,22 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                       ref={timeInputRef}
                       id="booking-time"
                       type="time"
-                      disabled={timeUnknown}
-                      value={timeUnknown ? '' : timeStr}
+                      value={timeStr}
+                      onFocus={() => {
+                        if (timeUnknown) setTimeUnknown(false);
+                      }}
+                      onClick={() => {
+                        if (timeUnknown) setTimeUnknown(false);
+                      }}
                       onChange={(e) => {
                         const val = e.target.value;
                         setTimeStr(val);
-                        setTimeUnknown(!val.trim());
+                        if (val.trim()) {
+                          setTimeUnknown(false);
+                        }
                       }}
-                      className={`w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40 ${
-                        timeUnknown ? 'opacity-50 cursor-not-allowed' : ''
+                      className={`w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer ${
+                        timeUnknown ? 'ring-1 ring-tight/40' : ''
                       }`}
                     />
                   </div>
