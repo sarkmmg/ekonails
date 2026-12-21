@@ -495,6 +495,7 @@ export interface PublicPost {
 }
 
 export type PublicBookingStatus = 'pending' | 'confirmed' | 'rejected' | 'cancelled';
+export type PublicBookingSource = 'web_form' | 'ai_chat';
 
 export interface PublicBooking {
   id: string;
@@ -513,6 +514,8 @@ export interface PublicBooking {
   address: string;
   note: string;
   status: PublicBookingStatus;
+  source?: PublicBookingSource;
+  isGuest?: boolean;
   createdAt: string;
   updatedAt?: string;
 }
@@ -554,6 +557,38 @@ export interface PublicSiteSettings {
   showPricesOnPublicSite: boolean;
   allowGuestBooking: boolean;
   updatedAt?: string;
+}
+
+export interface PublicAiConfig {
+  enabled: boolean;
+  allowChatBooking: boolean;
+  welcomeMessage: string;
+  bookingRules: string;
+  updatedAt?: string;
+}
+
+export interface PublicAiBookingDraft {
+  customerName: string;
+  customerPhone: string;
+  serviceId: string;
+  serviceName: string;
+  servicePrice: number;
+  city: string;
+  district: string;
+  address: string;
+  date: string; // YYYY-MM-DD or ''
+  time: string; // HH:MM or ''
+  timeUnknown: boolean;
+  note: string;
+  status: 'pending' | 'submitted';
+}
+
+export interface PublicAiMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  bookingDraft?: PublicAiBookingDraft | null;
+  createdAt: string;
 }
 
 export type AiPostMode = 'fix_syntax' | 'generate_post';

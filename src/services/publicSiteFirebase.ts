@@ -14,7 +14,9 @@ import {
 } from 'firebase/firestore';
 import {
   CustomerProfile,
+  PublicAiConfig,
   PublicBooking,
+  PublicBookingSource,
   PublicBookingStatus,
   PublicPortfolioCategory,
   PublicPortfolioItem,
@@ -24,16 +26,20 @@ import {
   TelegramConfig,
 } from '../types';
 import {
+  DEFAULT_PUBLIC_AI_CONFIG,
   DEFAULT_PUBLIC_SITE_SETTINGS,
   DEFAULT_TELEGRAM_CONFIG,
   SUPER_ADMIN_EMAIL,
   convertExternalImageUrl,
   isAuthorizedAdminEmail,
+  loadCachedPublicAiConfig,
   loadCachedPublicSiteSettings,
   normalizeGeorgianPhone,
   sanitizeAdminEmailsList,
+  sanitizePublicAiConfig,
   sanitizePublicSiteSettings,
   sanitizeTelegramConfig,
+  saveCachedPublicAiConfig,
   saveCachedPublicSiteSettings,
 } from '../utils/cmsUtils';
 import {
@@ -204,6 +210,71 @@ export async function savePublicSiteSettingsCloud(
       {
         showPricesOnPublicSite: sanitized.showPricesOnPublicSite,
         allowGuestBooking: sanitized.allowGuestBooking,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return {
+      ...sanitized,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribePublicAiConfig(
+  onConfig: (config: PublicAiConfig) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onConfig(loadCachedPublicAiConfig());
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'config', 'public_ai'),
+    (snap) => {
+      if (!snap.exists()) {
+        const defaults = { ...DEFAULT_PUBLIC_AI_CONFIG };
+        saveCachedPublicAiConfig(defaults);
+        onConfig(defaults);
+        return;
+      }
+      const data = snap.data();
+      const next = sanitizePublicAiConfig({
+        enabled: data.enabled !== false,
+        allowChatBooking: data.allowChatBooking !== false,
+        welcomeMessage: typeof data.welcomeMessage === 'string' ? data.welcomeMessage : undefined,
+        bookingRules: typeof data.bookingRules === 'string' ? data.bookingRules : undefined,
+        updatedAt: timestampToIso(data.updatedAt),
+      });
+      saveCachedPublicAiConfig(next);
+      onConfig(next);
+    },
+    (err) => {
+      onConfig(loadCachedPublicAiConfig());
+      if (onError) onError(err as Error);
+    }
+  );
+}
+
+export async function savePublicAiConfigCloud(
+  config: PublicAiConfig
+): Promise<PublicAiConfig> {
+  const { db } = getFirebaseInstances();
+  const sanitized = sanitizePublicAiConfig(config);
+  saveCachedPublicAiConfig(sanitized);
+  if (!db) return sanitized;
+  const path = 'config/public_ai';
+  try {
+    await setDoc(
+      doc(db, 'config', 'public_ai'),
+      {
+        enabled: sanitized.enabled,
+        allowChatBooking: sanitized.allowChatBooking,
+        welcomeMessage: sanitized.welcomeMessage,
+        bookingRules: sanitized.bookingRules,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -563,6 +634,10 @@ function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicB
   const status = (['pending', 'confirmed', 'rejected', 'cancelled'].includes(String(data.status))
     ? data.status
     : 'pending') as PublicBookingStatus;
+  const source: PublicBookingSource =
+    data.source === 'ai_chat' ? 'ai_chat' : 'web_form';
+  const isGuest =
+    typeof data.isGuest === 'boolean' ? data.isGuest : String(data.userId || '') === 'guest';
   return {
     id: String(data.id || id),
     userId: String(data.userId || ''),
@@ -580,6 +655,8 @@ function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicB
     address: String(data.address || ''),
     note: String(data.note || ''),
     status,
+    source,
+    isGuest,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
   };
@@ -643,6 +720,9 @@ export async function createPublicBookingCloud(
     throw new Error('ტელეფონის ნომერი აუცილებელია (მაგ: 599 12 34 56)');
   }
   const nowIso = new Date().toISOString();
+  const source: PublicBookingSource = booking.source === 'ai_chat' ? 'ai_chat' : 'web_form';
+  const isGuest =
+    typeof booking.isGuest === 'boolean' ? booking.isGuest : booking.userId === 'guest';
   const cleanBooking: PublicBooking = {
     ...booking,
     customerName: clampStr(booking.customerName.trim() || 'მომხმარებელი', 120),
@@ -659,6 +739,8 @@ export async function createPublicBookingCloud(
     address: clampStr(booking.address.trim(), 220),
     note: clampStr(booking.note.trim(), 500),
     status: 'pending',
+    source,
+    isGuest,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -683,6 +765,8 @@ export async function createPublicBookingCloud(
       address: cleanBooking.address,
       note: cleanBooking.note,
       status: 'pending',
+      source: cleanBooking.source,
+      isGuest: cleanBooking.isGuest,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

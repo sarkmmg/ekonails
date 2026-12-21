@@ -3,6 +3,10 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  GEMINI_MODEL_FALLBACK_CHAIN,
+  runWithGeminiModelFallback,
+} from './src/utils/geminiFallback';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -461,6 +465,243 @@ ${contextJson}`;
       error: `AI ასისტენტის შეცდომა (HTTP ${httpStatus}): ${msg}`,
     });
   }
+});
+
+/**
+ * Server-side Public Website AI Consultant ("✨ ეკოს კონსულტანტი").
+ * Strictly isolated from all private admin data: only receives public services,
+ * published posts, working hours, price visibility flag, and admin's public AI rules.
+ * Uses the fallback chain: gemini-3.5-flash-lite -> gemini-3.5-flash -> gemini-2.5-flash.
+ */
+app.post('/api/public-ai/chat', async (req, res) => {
+  const { message, history, publicContext } = req.body as {
+    message?: string;
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    publicContext?: {
+      todayIso?: string;
+      workingHours?: string;
+      showPricesOnPublicSite?: boolean;
+      allowChatBooking?: boolean;
+      bookingRules?: string;
+      services?: Array<{
+        id: string;
+        name: string;
+        durationMinutes: number;
+        price?: number | null;
+      }>;
+      posts?: Array<{
+        title: string;
+        body: string;
+        createdAt?: string;
+      }>;
+      visitorPrefill?: {
+        name?: string;
+        phone?: string;
+        city?: string;
+        district?: string;
+        address?: string;
+      } | null;
+    };
+  };
+
+  const trimmed = (message || '').trim().slice(0, 1200);
+  if (!trimmed) {
+    return res.status(400).json({ error: 'გთხოვთ დაწეროთ შეკითხვა.' });
+  }
+
+  let ai: GoogleGenAI;
+  try {
+    ai = getGeminiClient();
+  } catch {
+    return res.status(503).json({
+      error: 'AI კონსულტანტი დროებით მიუწვდომელია (სერვერის გასაღები არ არის მითითებული).',
+    });
+  }
+
+  const showPrices = publicContext?.showPricesOnPublicSite === true;
+  const allowChatBooking = publicContext?.allowChatBooking !== false;
+  const todayIso =
+    typeof publicContext?.todayIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(publicContext.todayIso)
+      ? publicContext.todayIso
+      : new Date().toISOString().slice(0, 10);
+  const workingHours = String(publicContext?.workingHours || '09:00–21:00').slice(0, 60);
+  const adminRules = String(publicContext?.bookingRules || '').trim().slice(0, 4000);
+
+  // Strip prices completely if showPricesOnPublicSite is false so prices can NEVER leak
+  const safeServices = Array.isArray(publicContext?.services)
+    ? publicContext.services.slice(0, 40).map((s) => ({
+        id: String(s.id || '').slice(0, 80),
+        name: String(s.name || '').slice(0, 120),
+        durationMinutes: Number(s.durationMinutes) || 60,
+        ...(showPrices && typeof s.price === 'number' && Number.isFinite(s.price)
+          ? { priceGel: s.price }
+          : {}),
+      }))
+    : [];
+
+  const safePosts = Array.isArray(publicContext?.posts)
+    ? publicContext.posts.slice(0, 8).map((p) => ({
+        title: String(p.title || '').slice(0, 160),
+        body: String(p.body || '').slice(0, 500),
+        createdAt: String(p.createdAt || '').slice(0, 30),
+      }))
+    : [];
+
+  const visitorPrefill = publicContext?.visitorPrefill
+    ? {
+        name: String(publicContext.visitorPrefill.name || '').slice(0, 100),
+        phone: String(publicContext.visitorPrefill.phone || '').slice(0, 30),
+        city: String(publicContext.visitorPrefill.city || '').slice(0, 60),
+        district: String(publicContext.visitorPrefill.district || '').slice(0, 60),
+        address: String(publicContext.visitorPrefill.address || '').slice(0, 180),
+      }
+    : null;
+
+  const safeHistory = Array.isArray(history)
+    ? history
+        .slice(-10)
+        .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
+        .map((h) => `${h.role === 'user' ? 'მომხმარებელი' : 'კონსულტანტი'}: ${h.text.slice(0, 600)}`)
+        .join('\n')
+    : '';
+
+  const systemInstruction = [
+    'შენ ხარ „ეკოს კონსულტანტი“ — EkoNails-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
+    'უპასუხე მხოლოდ ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (მაქსიმუმ 3–5 მოკლე წინადადება).',
+    'ყოველთვის გამოიყენე სიტყვა „მომხმარებელი“ და არასოდეს „კლიენტი“.',
+    'მკაცრი კონფიდენციალურობა: შენ არ გაქვს წვდომა ეკოს პირად განრიგზე, თავისუფალ კონკრეტულ ფანჯრებზე, შემოსავლებზე ან სხვა მომხმარებლების მონაცემებზე — არასოდეს გამოიგონო ისინი.',
+    showPrices
+      ? 'ფასების ჩვენება ჩართულია: შეგიძლია დაასახელო ქვემოთ მოცემული სერვისების ზუსტი ფასები ლარში (₾).'
+      : 'ფასების ჩვენება გამორთულია: არავითარ შემთხვევაში არ დაასახელო ან არ ივარაუდო ფასები ლარში! უთხარი მომხმარებელს, რომ ზუსტ ფასს ეკო ინდივიდუალურად დაუდასტურებს დაკავშირებისას.',
+    allowChatBooking
+      ? [
+          'ჩაწერის / ზარის მოთხოვნის პროცესი (ჩართულია):',
+          'როცა მომხმარებელს სურს ჩაწერა, შეკვეთა ან ზარის მოთხოვნა, თბილად შეაგროვე:',
+          '1) სახელი (სავალდებულო)',
+          '2) ტელეფონის ნომერი ფორმატით 5XX XX XX XX (სავალდებულო)',
+          '3) სასურველი პროცედურა (ან „ჯერ არ ვიცი“)',
+          '4) უბანი/მისამართი და სასურველი თარიღი/დრო (ან „დასაზუსტებელია“).',
+          `დღევანდელი თარიღია ${todayIso}. თუ მომხმარებელი ამბობს „დღეს“, „ხვალ“ ან „ზეგ“, გამოთვალე YYYY-MM-DD თარიღი.`,
+          'როგორც კი დიალოგში (ან ავტორიზებული მომხმარებლის მონაცემებიდან) უკვე გაქვს მინიმუმ სახელი და 9-ნიშნა ქართული მობილურის ნომერი (5XXXXXXXX) და მომხმარებელი ითხოვს ჩაწერას/ზარს, დააბრუნე bookingDraft ობიექტი readyToConfirm: true მნიშვნელობით და უთხარი, რომ შეამოწმოს ქვემოთ მოცემული ბარათი და დააჭიროს „დადასტურება და გაგზავნა“ ღილაკს.',
+          'თუ სახელი ან სწორი ტელეფონის ნომერი ჯერ არ გაქვს, bookingDraft იყოს null და ზრდილობიანად სთხოვე აკლია ინფორმაცია.',
+        ].join('\n')
+      : 'ჩატით ჩაწერა დროებით გამორთულია: ყოველთვის დააბრუნე bookingDraft: null და სთხოვე მომხმარებელს ისარგებლოს საიტის „ონლაინ ჩაწერა“ სექციით.',
+    adminRules ? `ადმინისტრატორის სპეციალური ინსტრუქცია და პირობები:\n${adminRules}` : '',
+    `სამუშაო საათები: ${workingHours}`,
+    `საჯარო მომსახურებები (JSON): ${JSON.stringify(safeServices)}`,
+    safePosts.length > 0 ? `ბოლო სიახლეები და აქციები (JSON): ${JSON.stringify(safePosts)}` : '',
+    visitorPrefill && (visitorPrefill.name || visitorPrefill.phone)
+      ? `ამავე მომხმარებლის საკუთარი პროფილის მონაცემები (მხოლოდ მისივე ჩაწერის გასამარტივებლად): ${JSON.stringify(visitorPrefill)}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const promptInput = safeHistory
+    ? `წინა მიმოწერა:\n${safeHistory}\n\nმომხმარებლის ახალი შეტყობინება: ${trimmed}`
+    : trimmed;
+
+  const responseSchema = {
+    type: 'object',
+    properties: {
+      reply: {
+        type: 'string',
+        description: 'თბილი და ლაკონური პასუხი ქართულ ენაზე',
+      },
+      bookingDraft: {
+        type: 'object',
+        description:
+          'შეავსე მხოლოდ მაშინ, როცა მომხმარებელს სურს ჩაწერა/ზარი და უკვე მოცემულია სახელი და მოქმედი 5XX XX XX XX ტელეფონის ნომერი.',
+        properties: {
+          readyToConfirm: { type: 'boolean' },
+          customerName: { type: 'string' },
+          customerPhone: { type: 'string' },
+          serviceId: { type: 'string' },
+          serviceName: { type: 'string' },
+          city: { type: 'string' },
+          district: { type: 'string' },
+          address: { type: 'string' },
+          date: { type: 'string', description: 'YYYY-MM-DD ან ცარიელი თუ დასაზუსტებელია' },
+          time: { type: 'string', description: 'HH:MM ან ცარიელი თუ დასაზუსტებელია' },
+          timeUnknown: { type: 'boolean' },
+          note: { type: 'string' },
+        },
+        required: ['readyToConfirm', 'customerName', 'customerPhone', 'serviceName'],
+      },
+    },
+    required: ['reply'],
+  };
+
+  const fallbackResult = await runWithGeminiModelFallback(
+    async (model) => {
+      try {
+        const interaction = await ai.interactions.create({
+          model,
+          input: promptInput,
+          system_instruction: systemInstruction,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: responseSchema,
+          },
+        });
+        const raw = (interaction.output_text || '{}').trim();
+        const parsed = JSON.parse(raw) as {
+          reply?: unknown;
+          bookingDraft?: Record<string, unknown> | null;
+        };
+        const replyText =
+          typeof parsed.reply === 'string' && parsed.reply.trim()
+            ? parsed.reply.trim()
+            : '';
+        if (!replyText) {
+          return {
+            ok: false as const,
+            status: 502,
+            detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
+          };
+        }
+        return {
+          ok: true as const,
+          data: {
+            reply: replyText,
+            bookingDraft:
+              allowChatBooking && parsed.bookingDraft && typeof parsed.bookingDraft === 'object'
+                ? parsed.bookingDraft
+                : null,
+          },
+        };
+      } catch (err: unknown) {
+        const statusCandidate =
+          typeof err === 'object' && err !== null && 'status' in err
+            ? Number((err as { status?: unknown }).status)
+            : NaN;
+        const status =
+          Number.isFinite(statusCandidate) && statusCandidate >= 400 && statusCandidate <= 599
+            ? statusCandidate
+            : 503;
+        return {
+          ok: false as const,
+          status,
+          detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+        };
+      }
+    },
+    GEMINI_MODEL_FALLBACK_CHAIN
+  );
+
+  if (fallbackResult.ok) {
+    return res.json(fallbackResult.data);
+  }
+
+  const httpStatus =
+    fallbackResult.status && fallbackResult.status >= 400 && fallbackResult.status <= 599
+      ? fallbackResult.status
+      : 503;
+  return res.status(httpStatus).json({
+    error: `AI კონსულტანტი დროებით გადატვირთულია (HTTP ${httpStatus}). სცადეთ რამდენიმე წამში.`,
+  });
 });
 
 async function startServer() {

@@ -282,9 +282,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPublicAiConfig(data) {
+      return data.keys().hasAll(['enabled', 'allowChatBooking', 'welcomeMessage', 'bookingRules', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'allowChatBooking', 'welcomeMessage', 'bookingRules', 'updatedAt'])
+        && data.enabled is bool
+        && data.allowChatBooking is bool
+        && data.welcomeMessage is string && data.welcomeMessage.size() >= 1 && data.welcomeMessage.size() <= 1000
+        && data.bookingRules is string && data.bookingRules.size() >= 1 && data.bookingRules.size() <= 4000
+        && data.updatedAt is timestamp;
+    }
+
     function isGuestBookingAllowed() {
       return exists(/databases/$(database)/documents/config/site_settings)
         && get(/databases/$(database)/documents/config/site_settings).data.allowGuestBooking == true;
+    }
+
+    function isAiChatBookingAllowed() {
+      return !exists(/databases/$(database)/documents/config/public_ai)
+        || (
+          get(/databases/$(database)/documents/config/public_ai).data.enabled == true
+          && get(/databases/$(database)/documents/config/public_ai).data.allowChatBooking == true
+        );
     }
 
     function isValidPublicPortfolioItem(data, itemId) {
@@ -371,7 +389,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'userId', 'userEmail', 'customerName', 'customerPhone',
           'serviceId', 'serviceName', 'servicePrice', 'date', 'time', 'timeUnknown',
-          'city', 'district', 'address', 'note', 'status', 'createdAt', 'updatedAt'
+          'city', 'district', 'address', 'note', 'status', 'source', 'isGuest',
+          'createdAt', 'updatedAt'
         ])
         && data.id == bookingId
         && isValidId(data.id)
@@ -390,6 +409,8 @@ service cloud.firestore {
         && data.address is string && data.address.size() <= 220
         && data.note is string && data.note.size() <= 500
         && data.status in ['pending', 'confirmed', 'rejected', 'cancelled']
+        && (!('source' in data) || data.source in ['web_form', 'ai_chat'])
+        && (!('isGuest' in data) || data.isGuest is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -544,11 +565,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Dynamic Config Documents (config/admins & config/telegram = Admin-Only; config/site_settings = Public Read, Admin Write)
+    // Dynamic Config Documents (config/admins & config/telegram = Admin-Only; config/site_settings & config/public_ai = Public Read, Admin Write)
     match /config/{configId} {
       allow get: if isValidId(configId)
         && (
-          configId == 'site_settings'
+          configId in ['site_settings', 'public_ai']
           || (configId in ['admins', 'telegram'] && isAdmin())
         );
       allow list, delete: if false;
@@ -559,6 +580,7 @@ service cloud.firestore {
           (configId == 'admins' && isValidAdminsConfig(incoming()))
           || (configId == 'telegram' && isValidTelegramConfig(incoming()))
           || (configId == 'site_settings' && isValidSiteSettingsConfig(incoming()))
+          || (configId == 'public_ai' && isValidPublicAiConfig(incoming()))
         );
       allow update: if isValidId(configId)
         && isAdmin()
@@ -583,6 +605,14 @@ service cloud.firestore {
             && isValidSiteSettingsConfig(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            configId == 'public_ai'
+            && isValidPublicAiConfig(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'enabled', 'allowChatBooking', 'welcomeMessage', 'bookingRules', 'updatedAt'
             ])
           )
         );
@@ -733,8 +763,20 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (isSignedIn() && incoming().userId == request.auth.uid)
-          || (!isSignedIn() && incoming().userId == 'guest' && isGuestBookingAllowed())
+          (
+            isSignedIn()
+            && incoming().userId == request.auth.uid
+            && (!('isGuest' in incoming()) || incoming().isGuest == false)
+          )
+          || (
+            !isSignedIn()
+            && incoming().userId == 'guest'
+            && (!('isGuest' in incoming()) || incoming().isGuest == true)
+            && (
+              isGuestBookingAllowed()
+              || (('source' in incoming()) && incoming().source == 'ai_chat' && isAiChatBookingAllowed())
+            )
+          )
         );
       allow update: if isValidId(bookingId)
         && isSignedIn()

@@ -19,6 +19,8 @@ import {
   GpsDelayAlert,
   GpsPermissionsState,
   ParsedNoteItem,
+  PublicAiBookingDraft,
+  PublicAiConfig,
   PublicBooking,
   PublicPortfolioItem,
   PublicPost,
@@ -72,12 +74,14 @@ import {
   PublicServiceCatalogItem,
   saveAdminEmailsCloud,
   saveCustomerProfileCloud,
+  savePublicAiConfigCloud,
   savePublicPortfolioItemCloud,
   savePublicPostCloud,
   savePublicSiteSettingsCloud,
   saveTelegramConfigCloud,
   subscribeAllPublicBookings,
   subscribeMyPublicBookings,
+  subscribePublicAiConfig,
   subscribePublicPortfolio,
   subscribePublicPosts,
   subscribePublicServices,
@@ -88,6 +92,7 @@ import {
 import { notifyTelegramEvent } from './services/telegram';
 import {
   DEFAULT_TELEGRAM_CONFIG,
+  loadCachedPublicAiConfig,
   loadCachedPublicSiteSettings,
   normalizeGeorgianPhone,
 } from './utils/cmsUtils';
@@ -446,6 +451,9 @@ function EkoNailsWorkspace() {
   const [publicSiteSettings, setPublicSiteSettings] = useState(() =>
     loadCachedPublicSiteSettings()
   );
+  const [publicAiConfig, setPublicAiConfig] = useState<PublicAiConfig>(() =>
+    loadCachedPublicAiConfig()
+  );
   const cloudPurgeRanForUidRef = useRef<Set<string>>(new Set());
   const cloudReconcileSigRef = useRef<Set<string>>(new Set());
 
@@ -667,15 +675,17 @@ function EkoNailsWorkspace() {
     };
   }, []);
 
-  // Subscribe to Public Portfolio, Services Catalog & Live Site Settings (safe for all visitors & admins)
+  // Subscribe to Public Portfolio, Services Catalog, Site Settings & Public AI Config (safe for all visitors & admins)
   useEffect(() => {
     const unsubPortfolio = subscribePublicPortfolio(setPublicPortfolio);
     const unsubPublicServices = subscribePublicServices(setPublicServicesCatalog);
     const unsubSiteSettings = subscribePublicSiteSettings(setPublicSiteSettings);
+    const unsubPublicAi = subscribePublicAiConfig(setPublicAiConfig);
     return () => {
       unsubPortfolio();
       unsubPublicServices();
       unsubSiteSettings();
+      unsubPublicAi();
     };
   }, []);
 
@@ -3517,6 +3527,8 @@ function EkoNailsWorkspace() {
       district: params.district,
       address: params.address,
       note: params.note,
+      source: 'web_form',
+      isGuest: !firebaseUser,
     });
 
     void notifyTelegramEvent({
@@ -3532,6 +3544,63 @@ function EkoNailsWorkspace() {
         date: created.date,
         time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
         note: created.note,
+      },
+    });
+  };
+
+  const handleSubmitAiChatBooking = async (draft: PublicAiBookingDraft) => {
+    if (!publicAiConfig.enabled || !publicAiConfig.allowChatBooking) {
+      throw new Error('ჩატით ჩაწერა დროებით გამორთულია.');
+    }
+    const cleanName = draft.customerName.trim();
+    const phoneCheck = normalizeGeorgianPhone(draft.customerPhone);
+    if (!cleanName) {
+      throw new Error('გთხოვთ მიუთითოთ თქვენი სახელი.');
+    }
+    if (!phoneCheck.valid) {
+      throw new Error('აუცილებელია ქართული მობილურის ნომერი (5XX XX XX XX).');
+    }
+
+    const isGuest = !firebaseUser;
+    const resolvedDate =
+      draft.date && /^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? draft.date : getLocalIsoDate(1);
+    const dateTbdSuffix = !draft.date ? 'თარიღი დასაზუსტებელია' : '';
+    const combinedNote = [draft.note.trim(), dateTbdSuffix].filter(Boolean).join(' · ');
+
+    const created = await createPublicBookingCloud({
+      id: `pbook-ai-${Date.now()}`,
+      userId: firebaseUser ? firebaseUser.uid : 'guest',
+      userEmail: firebaseUser?.email || '',
+      customerName: cleanName,
+      customerPhone: phoneCheck.formatted,
+      serviceId: draft.serviceId || '',
+      serviceName: draft.serviceName.trim() || 'ჯერ არ ვიცი',
+      servicePrice: Math.max(0, Number(draft.servicePrice) || 0),
+      date: resolvedDate,
+      time: draft.timeUnknown ? '' : draft.time,
+      timeUnknown: Boolean(draft.timeUnknown || !draft.time),
+      city: draft.city.trim() || 'თბილისი',
+      district: draft.district.trim(),
+      address: draft.address.trim(),
+      note: combinedNote,
+      source: 'ai_chat',
+      isGuest,
+    });
+
+    const telegramNote = combinedNote ? `[AI ჩატიდან] ${combinedNote}` : '[AI ჩატიდან]';
+    void notifyTelegramEvent({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      event: 'new_booking',
+      vars: {
+        name: created.customerName,
+        phone: created.customerPhone,
+        district: created.district || created.city,
+        address: created.address || 'დასაზუსტებელია',
+        service: created.serviceName,
+        date: draft.date ? created.date : 'დასაზუსტებელია',
+        time: created.timeUnknown || !created.time ? 'დასაზუსტებელია' : created.time,
+        note: telegramNote,
       },
     });
   };
@@ -3697,6 +3766,12 @@ function EkoNailsWorkspace() {
     showToast('საიტის პარამეტრები შენახულია და განახლდა');
   };
 
+  const handleSavePublicAiConfig = async (next: PublicAiConfig) => {
+    const saved = await savePublicAiConfigCloud(next);
+    setPublicAiConfig(saved);
+    showToast('საჯარო AI პარამეტრები შენახულია და განახლდა');
+  };
+
   const showPublicWebsite = !isNativeApp && (!isAdminUser || webViewMode === 'public');
 
   if (showPublicWebsite) {
@@ -3706,6 +3781,7 @@ function EkoNailsWorkspace() {
         isAdmin={isAdminUser}
         onOpenAdminPanel={() => setWebViewMode('admin')}
         siteSettings={publicSiteSettings}
+        publicAiConfig={publicAiConfig}
         portfolioItems={publicPortfolio}
         posts={publicPosts}
         publicServices={publicServicesCatalog}
@@ -3718,6 +3794,7 @@ function EkoNailsWorkspace() {
         onSignOut={handleSignOutGoogle}
         onSaveCustomerProfile={handleSavePublicCustomerProfile}
         onSubmitPublicBooking={handleSubmitPublicBooking}
+        onSubmitAiChatBooking={handleSubmitAiChatBooking}
         onCancelPublicBooking={handleCancelPublicBooking}
       />
     );
@@ -4022,6 +4099,7 @@ function EkoNailsWorkspace() {
               posts={publicPosts}
               telegramConfig={telegramConfig}
               siteSettings={publicSiteSettings}
+              publicAiConfig={publicAiConfig}
               waApiBaseUrl={settings.waAvatarApiUrl || ''}
               waApiKey={settings.waAvatarApiKey || ''}
               onConfirmBooking={handleConfirmSiteBooking}
@@ -4032,6 +4110,7 @@ function EkoNailsWorkspace() {
               onDeletePost={handleDeletePublicPost}
               onSaveTelegramConfig={handleSaveTelegramConfig}
               onSaveSiteSettings={handleSavePublicSiteSettings}
+              onSavePublicAiConfig={handleSavePublicAiConfig}
               onOpenAiAssistantWithPrompt={(promptText) => {
                 setAssistantPrefill({ text: promptText, nonce: Date.now() });
                 setIsAssistantOpen(true);

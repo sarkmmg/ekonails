@@ -26,6 +26,8 @@ import {
 import { createDefaultServices, getLocalIsoDate } from '../data/sampleData';
 import {
   CustomerProfile,
+  PublicAiBookingDraft,
+  PublicAiConfig,
   PublicBooking,
   PublicBookingStatus,
   PublicPortfolioCategory,
@@ -40,12 +42,14 @@ import {
 } from '../utils/cmsUtils';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
 import { EkoLogo } from './EkoLogo';
+import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 
 interface PublicWebsiteViewProps {
   firebaseUser: User | null;
   isAdmin: boolean;
   onOpenAdminPanel: () => void;
   siteSettings: PublicSiteSettings;
+  publicAiConfig: PublicAiConfig;
   portfolioItems: PublicPortfolioItem[];
   posts: PublicPost[];
   publicServices: PublicServiceCatalogItem[];
@@ -85,6 +89,7 @@ interface PublicWebsiteViewProps {
     guestName?: string;
     guestPhone?: string;
   }) => Promise<void>;
+  onSubmitAiChatBooking: (draft: PublicAiBookingDraft) => Promise<void>;
   onCancelPublicBooking: (booking: PublicBooking) => Promise<void>;
 }
 
@@ -155,6 +160,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   isAdmin,
   onOpenAdminPanel,
   siteSettings,
+  publicAiConfig,
   portfolioItems,
   posts,
   publicServices,
@@ -167,6 +173,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   onSignOut,
   onSaveCustomerProfile,
   onSubmitPublicBooking,
+  onSubmitAiChatBooking,
   onCancelPublicBooking,
 }) => {
   const starterPortfolio = useMemo(() => createStarterPortfolioItems(), []);
@@ -1675,6 +1682,17 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Public Floating AI Consultant Chat Widget (strictly public data only) */}
+      <PublicAiConsultantWidget
+        publicAiConfig={publicAiConfig}
+        siteSettings={siteSettings}
+        services={visibleServices}
+        posts={visiblePosts}
+        customerProfile={customerProfile}
+        customerDisplayName={firebaseUser?.displayName || ''}
+        onConfirmAiBooking={onSubmitAiChatBooking}
+      />
     </div>
   );
 };

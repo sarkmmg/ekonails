@@ -26,6 +26,7 @@ import {
 import {
   AiCmsDraft,
   AiPostMode,
+  PublicAiConfig,
   PublicBooking,
   PublicBookingStatus,
   PublicPortfolioCategory,
@@ -36,6 +37,8 @@ import {
   TelegramEventKey,
 } from '../types';
 import {
+  DEFAULT_PUBLIC_AI_BOOKING_RULES,
+  DEFAULT_PUBLIC_AI_WELCOME_MESSAGE,
   DEFAULT_TELEGRAM_TEMPLATE,
   PORTFOLIO_CATEGORIES,
   TELEGRAM_TEMPLATE_VARIABLES,
@@ -48,7 +51,7 @@ import { generateAiPostDraft } from '../services/aiPostStudio';
 import { detectTelegramChats, sendTelegramTestMessage } from '../services/telegram';
 import { createStarterPortfolioItems } from '../data/publicStarterData';
 
-type CmsSubTab = 'bookings' | 'portfolio' | 'posts' | 'telegram' | 'settings';
+type CmsSubTab = 'bookings' | 'portfolio' | 'posts' | 'telegram' | 'public_ai' | 'settings';
 
 interface SiteCmsViewProps {
   bookings: PublicBooking[];
@@ -56,6 +59,7 @@ interface SiteCmsViewProps {
   posts: PublicPost[];
   telegramConfig: TelegramConfig;
   siteSettings: PublicSiteSettings;
+  publicAiConfig: PublicAiConfig;
   waApiBaseUrl: string;
   waApiKey: string;
   onConfirmBooking: (booking: PublicBooking) => Promise<void>;
@@ -66,6 +70,7 @@ interface SiteCmsViewProps {
   onDeletePost: (postId: string) => Promise<void>;
   onSaveTelegramConfig: (config: TelegramConfig) => Promise<void>;
   onSaveSiteSettings: (settings: PublicSiteSettings) => Promise<void>;
+  onSavePublicAiConfig: (config: PublicAiConfig) => Promise<void>;
   onOpenAiAssistantWithPrompt: (prefillPrompt: string) => void;
   onOpenPublicWebsite?: () => void;
 }
@@ -89,6 +94,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   posts,
   telegramConfig,
   siteSettings,
+  publicAiConfig,
   waApiBaseUrl,
   waApiKey,
   onConfirmBooking,
@@ -99,6 +105,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   onDeletePost,
   onSaveTelegramConfig,
   onSaveSiteSettings,
+  onSavePublicAiConfig,
   onOpenAiAssistantWithPrompt,
   onOpenPublicWebsite,
 }) => {
@@ -154,6 +161,15 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     text: string;
   } | null>(null);
 
+  // --- Public AI Consultant Read-Only protected state ---
+  const [publicAiEditing, setPublicAiEditing] = useState(false);
+  const [publicAiDraft, setPublicAiDraft] = useState<PublicAiConfig>(publicAiConfig);
+  const [publicAiSaving, setPublicAiSaving] = useState(false);
+  const [publicAiFeedback, setPublicAiFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!tgEditing) {
       setTgDraft(telegramConfig);
@@ -165,6 +181,12 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
       setSiteSettingsDraft(siteSettings);
     }
   }, [siteSettings, siteSettingsEditing]);
+
+  useEffect(() => {
+    if (!publicAiEditing) {
+      setPublicAiDraft(publicAiConfig);
+    }
+  }, [publicAiConfig, publicAiEditing]);
 
   const pendingBookingsCount = useMemo(
     () => bookings.filter((b) => b.status === 'pending').length,
@@ -580,6 +602,26 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     }
   };
 
+  const handleSavePublicAiConfig = async () => {
+    setPublicAiSaving(true);
+    setPublicAiFeedback(null);
+    try {
+      await onSavePublicAiConfig(publicAiDraft);
+      setPublicAiEditing(false);
+      setPublicAiFeedback({
+        type: 'ok',
+        text: '✓ საჯარო AI კონსულტანტის პარამეტრები შენახულია და საიტზე მყისიერად აისახა.',
+      });
+    } catch (err) {
+      setPublicAiFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'AI პარამეტრების შენახვა ვერ მოხერხდა.',
+      });
+    } finally {
+      setPublicAiSaving(false);
+    }
+  };
+
   const sampleRenderedTelegram = useMemo(
     () =>
       renderTelegramTemplate(tgDraft.template || DEFAULT_TELEGRAM_TEMPLATE, {
@@ -633,6 +675,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
             { id: 'portfolio', label: 'ნამუშევრები', icon: ImageIcon, badge: 0 },
             { id: 'posts', label: 'სიახლეები და AI', icon: Newspaper, badge: 0 },
             { id: 'telegram', label: 'Telegram მართვა', icon: Send, badge: 0 },
+            { id: 'public_ai', label: '🤖 საჯარო AI', icon: Bot, badge: 0 },
             { id: 'settings', label: '⚙️ საიტის პარამეტრები', icon: Settings, badge: 0 },
           ] as { id: CmsSubTab; label: string; icon: React.ComponentType<{ className?: string }>; badge: number }[]
         ).map((tab) => {
@@ -729,9 +772,21 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                            {booking.customerName}
-                          </h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                              {booking.customerName}
+                            </h3>
+                            {booking.source === 'ai_chat' && (
+                              <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800">
+                                🤖 AI ჩატი
+                              </span>
+                            )}
+                            {booking.isGuest && (
+                              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                სტუმარი
+                              </span>
+                            )}
+                          </div>
                           <a
                             href={`tel:${booking.customerPhone.replace(/\s+/g, '')}`}
                             className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
@@ -1615,7 +1670,258 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
         </div>
       )}
 
-      {/* ================= TAB 5: PUBLIC SITE SETTINGS (READ-ONLY LOCKED) ================= */}
+      {/* ================= TAB 5: PUBLIC AI CONSULTANT (READ-ONLY LOCKED) ================= */}
+      {subTab === 'public_ai' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Bot className="h-4 w-4 text-rose-600" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  🤖 საჯარო AI კონსულტანტი (ვებსაიტის ჩატი)
+                </h3>
+                {!publicAiEditing && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                    <Lock className="h-3 w-3" />
+                    დაცულია
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                მართეთ საიტის მარჯვენა ქვედა ჩატი („✨ ეკოს კონსულტანტი“), მისალმება და შეკვეთის პირობები კოდის გარეშე. კონსულტანტს არ აქვს წვდომა პირად განრიგზე ან მომხმარებელთა ბაზაზე.
+              </p>
+            </div>
+
+            {!publicAiEditing ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPublicAiDraft(publicAiConfig);
+                  setPublicAiEditing(true);
+                  setPublicAiFeedback(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>✏️ რედაქტირება</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={publicAiSaving}
+                  onClick={() => void handleSavePublicAiConfig()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{publicAiSaving ? 'ინახება...' : '✓ შენახვა'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPublicAiDraft(publicAiConfig);
+                    setPublicAiEditing(false);
+                    setPublicAiFeedback(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>✕ გაუქმება</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 space-y-4">
+            {/* Toggle 1: Enable Public AI Chat */}
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    საჯარო AI ჩატი ჩართულია
+                  </p>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      publicAiDraft.enabled
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {publicAiDraft.enabled ? 'ჩართულია' : 'გამორთულია'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  ჩართულ მდგომარეობაში საიტის სტუმრები და რეგისტრირებული მომხმარებლები ხედავენ „✨ ეკოს კონსულტანტი“ ჩატს.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={publicAiDraft.enabled}
+                aria-label="საჯარო AI ჩატი ჩართულია"
+                disabled={!publicAiEditing}
+                onClick={() =>
+                  setPublicAiDraft((prev) => ({
+                    ...prev,
+                    enabled: !prev.enabled,
+                  }))
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500/40 ${
+                  publicAiDraft.enabled ? 'bg-rose-600' : 'bg-slate-300 dark:bg-slate-600'
+                } ${!publicAiEditing ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    publicAiDraft.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Toggle 2: Allow Booking / Callback Request via Chat */}
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    შეკვეთის / ზარის მოთხოვნის მიღება ჩატით (დაურეგისტრირებლისთვისაც)
+                  </p>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      publicAiDraft.allowChatBooking
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {publicAiDraft.allowChatBooking ? 'ჩართულია' : 'გამორთულია'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  AI აგროვებს სახელს, ნომერს, პროცედურასა და უბანს, ხოლო დადასტურების შემდეგ შეკვეთა იგზავნება როგორც ადმინ-პანელში, ისე Telegram-ში.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={publicAiDraft.allowChatBooking}
+                aria-label="შეკვეთის / ზარის მოთხოვნის მიღება ჩატით"
+                disabled={!publicAiEditing}
+                onClick={() =>
+                  setPublicAiDraft((prev) => ({
+                    ...prev,
+                    allowChatBooking: !prev.allowChatBooking,
+                  }))
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500/40 ${
+                  publicAiDraft.allowChatBooking ? 'bg-rose-600' : 'bg-slate-300 dark:bg-slate-600'
+                } ${!publicAiEditing ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    publicAiDraft.allowChatBooking ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Welcome Message */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-900 dark:text-white">
+                  მისალმების ტექსტი
+                </label>
+                {publicAiEditing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPublicAiDraft((prev) => ({
+                        ...prev,
+                        welcomeMessage: DEFAULT_PUBLIC_AI_WELCOME_MESSAGE,
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-rose-600 hover:underline"
+                  >
+                    სტანდარტულის აღდგენა
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={3}
+                disabled={!publicAiEditing}
+                maxLength={1000}
+                value={publicAiDraft.welcomeMessage}
+                onChange={(e) =>
+                  setPublicAiDraft((prev) => ({
+                    ...prev,
+                    welcomeMessage: e.target.value,
+                  }))
+                }
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-rose-500 disabled:bg-slate-100 disabled:text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:disabled:bg-slate-800/60"
+              />
+            </div>
+
+            {/* AI Rules & Booking Instructions */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-900 dark:text-white">
+                  AI-ის პირობები და ინსტრუქცია შეკვეთისას
+                </label>
+                {publicAiEditing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPublicAiDraft((prev) => ({
+                        ...prev,
+                        bookingRules: DEFAULT_PUBLIC_AI_BOOKING_RULES,
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-rose-600 hover:underline"
+                  >
+                    სტანდარტულის აღდგენა
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={6}
+                disabled={!publicAiEditing}
+                maxLength={4000}
+                value={publicAiDraft.bookingRules}
+                onChange={(e) =>
+                  setPublicAiDraft((prev) => ({
+                    ...prev,
+                    bookingRules: e.target.value,
+                  }))
+                }
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-rose-500 disabled:bg-slate-100 disabled:text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:disabled:bg-slate-800/60"
+              />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                შეგიძლიათ ნებისმიერ დროს შეცვალოთ ტონი, აქციების პირობები ან დამატებითი შეკითხვები, რომლებსაც კონსულტანტი სტუმარს დაუსვამს.
+              </p>
+            </div>
+
+            {!publicAiEditing && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                პარამეტრების შესაცვლელად დააჭირეთ ღილაკს „✏️ რედაქტირება“ ზედა მარჯვენა კუთხეში.
+              </p>
+            )}
+
+            {publicAiFeedback && (
+              <div
+                className={`rounded-xl border px-4 py-3 text-xs font-medium ${
+                  publicAiFeedback.type === 'ok'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                    : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+                }`}
+              >
+                {publicAiFeedback.text}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 6: PUBLIC SITE SETTINGS (READ-ONLY LOCKED) ================= */}
       {subTab === 'settings' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">

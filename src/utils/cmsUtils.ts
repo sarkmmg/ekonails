@@ -1,4 +1,5 @@
 import {
+  PublicAiConfig,
   PublicPortfolioCategory,
   PublicSiteSettings,
   TelegramConfig,
@@ -95,6 +96,56 @@ export function saveCachedPublicSiteSettings(settings: PublicSiteSettings): Publ
   const sanitized = sanitizePublicSiteSettings(settings);
   try {
     localStorage.setItem(PUBLIC_SITE_SETTINGS_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota/private mode errors
+  }
+  return sanitized;
+}
+
+export const PUBLIC_AI_CONFIG_STORAGE_KEY = 'ekonails_public_ai_config_v1';
+
+export const DEFAULT_PUBLIC_AI_WELCOME_MESSAGE =
+  'გამარჯობა! 💅 მე ვარ EkoNails-ის AI კონსულტანტი. მკითხეთ პროცედურების შესახებ ან მომწერეთ და დაგეხმარებით ჩაწერაში.';
+
+export const DEFAULT_PUBLIC_AI_BOOKING_RULES =
+  'იყავი თბილი, ზრდილობიანი და ლაკონური. უთხარი, რომ ეკო მუშაობს გამოძახებით თბილისსა და რეგიონებში სრულიად სტერილური ინსტრუმენტებით. თუ სტუმარს სურს ჩაწერა, აუცილებლად სთხოვე სახელი, ტელეფონის ნომერი დასაკავშირებლად, სასურველი პროცედურა და უბანი/თარიღი. ფასები მხოლოდ მაშინ დაასახელე, თუ ფასების ჩვენება ჩართულია, სხვა შემთხვევაში უთხარი, რომ ფასს ეკო ზუსტად დაუდასტურებს ზარზე.';
+
+export const DEFAULT_PUBLIC_AI_CONFIG: PublicAiConfig = {
+  enabled: true,
+  allowChatBooking: true,
+  welcomeMessage: DEFAULT_PUBLIC_AI_WELCOME_MESSAGE,
+  bookingRules: DEFAULT_PUBLIC_AI_BOOKING_RULES,
+};
+
+export function sanitizePublicAiConfig(
+  raw: Partial<PublicAiConfig> | null | undefined
+): PublicAiConfig {
+  const welcomeRaw = typeof raw?.welcomeMessage === 'string' ? raw.welcomeMessage.trim() : '';
+  const rulesRaw = typeof raw?.bookingRules === 'string' ? raw.bookingRules.trim() : '';
+  return {
+    enabled: raw?.enabled !== false,
+    allowChatBooking: raw?.allowChatBooking !== false,
+    welcomeMessage: (welcomeRaw || DEFAULT_PUBLIC_AI_WELCOME_MESSAGE).slice(0, 1000),
+    bookingRules: (rulesRaw || DEFAULT_PUBLIC_AI_BOOKING_RULES).slice(0, 4000),
+    ...(typeof raw?.updatedAt === 'string' && raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
+export function loadCachedPublicAiConfig(): PublicAiConfig {
+  try {
+    const raw = localStorage.getItem(PUBLIC_AI_CONFIG_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PUBLIC_AI_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<PublicAiConfig>;
+    return sanitizePublicAiConfig(parsed);
+  } catch {
+    return { ...DEFAULT_PUBLIC_AI_CONFIG };
+  }
+}
+
+export function saveCachedPublicAiConfig(config: PublicAiConfig): PublicAiConfig {
+  const sanitized = sanitizePublicAiConfig(config);
+  try {
+    localStorage.setItem(PUBLIC_AI_CONFIG_STORAGE_KEY, JSON.stringify(sanitized));
   } catch {
     // Ignore storage quota/private mode errors
   }

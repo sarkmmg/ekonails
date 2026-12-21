@@ -169,6 +169,19 @@
       },
       "required": ["showPricesOnPublicSite", "allowGuestBooking", "updatedAt"]
     },
+    "PublicAiConfig": {
+      "title": "PublicAiConfig",
+      "description": "Publicly readable, admin-only writable configuration for the EkoNails public website AI consultant widget.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowChatBooking": { "type": "boolean" },
+        "welcomeMessage": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "bookingRules": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "allowChatBooking", "welcomeMessage", "bookingRules", "updatedAt"]
+    },
     "PublicPortfolioItem": {
       "title": "PublicPortfolioItem",
       "description": "Public nail-art portfolio showcase item managed by admins.",
@@ -255,6 +268,8 @@
         "address": { "type": "string", "maxLength": 220 },
         "note": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["pending", "confirmed", "rejected", "cancelled"] },
+        "source": { "type": "string", "enum": ["web_form", "ai_chat"] },
+        "isGuest": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -337,6 +352,10 @@
     "/config/site_settings": {
       "schema": { "$ref": "#/entities/SiteSettingsConfig" },
       "description": "Publicly readable, admin-only writable toggles controlling public price visibility and guest online booking."
+    },
+    "/config/public_ai": {
+      "schema": { "$ref": "#/entities/PublicAiConfig" },
+      "description": "Publicly readable, admin-only writable configuration for the EkoNails public website AI consultant widget."
     },
     "/public_portfolio/{itemId}": {
       "schema": { "$ref": "#/entities/PublicPortfolioItem" },
