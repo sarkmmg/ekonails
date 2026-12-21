@@ -232,7 +232,7 @@
     },
     "CustomerProfile": {
       "title": "CustomerProfile",
-      "description": "Private customer profile containing mandatory phone number and optional default address.",
+      "description": "Private customer profile containing mandatory phone number, optional address, notes for Eko, and custom avatar.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -242,6 +242,8 @@
         "city": { "type": "string", "maxLength": 80 },
         "district": { "type": "string", "maxLength": 80 },
         "address": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 500 },
+        "customAvatar": { "type": "string", "maxLength": 120000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -267,7 +269,7 @@
         "district": { "type": "string", "maxLength": 80 },
         "address": { "type": "string", "maxLength": 220 },
         "note": { "type": "string", "maxLength": 500 },
-        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected", "cancelled"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "completed", "rejected", "cancelled"] },
         "source": { "type": "string", "enum": ["web_form", "ai_chat"] },
         "isGuest": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },

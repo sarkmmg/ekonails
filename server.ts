@@ -4,8 +4,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
+  DEFAULT_GEMINI_FALLBACK_DELAY_MS,
   GEMINI_MODEL_FALLBACK_CHAIN,
+  GEORGIAN_TRANSLIT_SYSTEM_RULE,
+  RawGeminiHistoryMessage,
   runWithGeminiModelFallback,
+  sanitizeGeminiContents,
 } from './src/utils/geminiFallback';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -331,6 +335,44 @@ app.post('/api/parse-notes', async (req, res) => {
   }
 });
 
+function parseJsonObjectLenient(rawText: string): Record<string, unknown> | null {
+  const cleaned = (rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  if (!cleaned) return null;
+  try {
+    const parsed = JSON.parse(cleaned);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(cleaned.slice(start, end + 1));
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function extractGeminiSdkErrorStatus(err: unknown): number | null {
+  if (typeof err === 'object' && err !== null && 'status' in err) {
+    const candidate = Number((err as { status?: unknown }).status);
+    if (Number.isFinite(candidate) && candidate >= 400 && candidate <= 599) {
+      return candidate;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const match = msg.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
+  if (match) return Number(match[1]);
+  return null;
+}
+
 /**
  * Server-side Gemini AI Assistant for EkoNails ("ეკოს AI ასისტენტი").
  * Receives real live app schedule/clients/services/analytics snapshot and returns
@@ -339,7 +381,7 @@ app.post('/api/parse-notes', async (req, res) => {
 app.post('/api/assistant/chat', async (req, res) => {
   const { message, history, context } = req.body as {
     message?: string;
-    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    history?: RawGeminiHistoryMessage[];
     context?: Record<string, unknown>;
   };
 
@@ -357,132 +399,114 @@ app.post('/api/assistant/chat', async (req, res) => {
     });
   }
 
-  const safeHistory = Array.isArray(history)
-    ? history
-        .slice(-8)
-        .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
-        .map((h) => `${h.role === 'user' ? 'ეკო' : 'ასისტენტი'}: ${h.text.slice(0, 600)}`)
-        .join('\n')
-    : '';
+  const sanitizedContents = sanitizeGeminiContents(history, trimmed, {
+    maxMessages: 10,
+    maxCharsPerMessage: 800,
+  });
 
   const contextJson = JSON.stringify(context ?? {}).slice(0, 22000);
 
   const systemInstruction = `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
-გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, კლიენტები ან ციფრები.
-ყურადღება მიაქციე ზუსტ თბილისის თარიღსა და დროს (tbilisiDateTime), მიმდინარე თვეს (currentMonthYear), კლიენტების რაოდენობას (totalClientsCount), ამ თვისა და მომავალ ჩაწერებს (thisMonthAppointments, upcomingAppointments), უბნებს, სერვისების ფასებს, სამუშაო საათებს, ტრანსპორტისა და პარკინგის ხარჯებს და წმინდა მოგებას.
+გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, მომხმარებლები ან ციფრები.
+ყურადღება მიაქციე ზუსტ თბილისის თარიღსა და დროს (tbilisiDateTime), მიმდინარე თვეს (currentMonthYear), მომხმარებლების რაოდენობას (totalClientsCount), ამ თვისა და მომავალ ჩაწერებს (thisMonthAppointments, upcomingAppointments), უბნებს, სერვისების ფასებს, სამუშაო საათებს, ტრანსპორტისა და პარკინგის ხარჯებს და წმინდა მოგებას.
+
+${GEORGIAN_TRANSLIT_SYSTEM_RULE}
 
 მოქმედების ღილაკები (actions) დაამატე მხოლოდ მაშინ, როცა ისინი პირდაპირ გამოადგება მომხმარებელს (მაქსიმუმ 3 ღილაკი):
 - "shift_appointment": თუ ეკო აგვიანებს ან ითხოვს ვიზიტის გადაწევას (მიუთითე ზუსტი appointmentId კონტექსტიდან და shiftMinutes მაგ. 15 ან 30)
-- "open_whatsapp": თუ საჭიროა კლიენტთან დაკავშირება / შეტყობინების გაგზავნა (მიუთითე clientPhone ან clientName კონტექსტიდან და whatsappText ქართულად)
-- "complete_appointment": თუ მომხმარებელი ამბობს რომ ვიზიტი დასრულდა (მიუთითე appointmentId)
-- "cancel_appointment": თუ მომხმარებელი ითხოვს ვიზიტის გაუქმებას (მიუთითე appointmentId)
+- "open_whatsapp": თუ საჭიროა მომხმარებელთან დაკავშირება / შეტყობინების გაგზავნა (მიუთითე clientPhone ან clientName კონტექსტიდან და whatsappText ქართულად)
+- "complete_appointment": თუ ეკო ამბობს რომ ვიზიტი დასრულდა (მიუთითე appointmentId)
+- "cancel_appointment": თუ ეკო ითხოვს ვიზიტის გაუქმებას (მიუთითე appointmentId)
 - "open_booking": თუ იპოვე თავისუფალი დრო ახალი ჩაწერისთვის (შეგიძლია მიუთითო date YYYY-MM-DD და startTime HH:MM)
 - "open_schedule": განრიგის კონკრეტულ დღეზე გადასვლისთვის (მიუთითე date YYYY-MM-DD)
-- "open_districts": კლიენტებისა და უბნების სანახავად
+- "open_districts": მომხმარებლებისა და უბნების სანახავად
+
+უპასუხე მხოლოდ ვალიდური JSON ობიექტით:
+{"reply": "მკაფიო, ლაკონური პასუხი ქართულ ენაზე", "actions": []}
 
 აპლიკაციის მიმდინარე რეალური მონაცემები (JSON):
 ${contextJson}`;
 
-  const promptInput = safeHistory
-    ? `წინა მიმოწერა:\n${safeHistory}\n\nახალი შეკითხვა (ეკო): ${trimmed}`
-    : trimmed;
-
-  try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: promptInput,
-      system_instruction: systemInstruction,
-      store: false,
-      generation_config: {
-        thinking_level: 'low',
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            reply: {
-              type: 'string',
-              description: 'მკაფიო, ლაკონური პასუხი ქართულ ენაზე',
-            },
-            actions: {
-              type: 'array',
-              description: '0-დან 3-მდე სწრაფი მოქმედების ღილაკი',
-              items: {
-                type: 'object',
-                properties: {
-                  type: {
-                    type: 'string',
-                    description:
-                      'shift_appointment | open_whatsapp | complete_appointment | cancel_appointment | open_booking | open_schedule | open_districts',
-                  },
-                  label: {
-                    type: 'string',
-                    description: 'მოკლე ქართული წარწერა ღილაკზე (მაგ. გადაწევა +15 წთ)',
-                  },
-                  appointmentId: { type: 'string' },
-                  clientName: { type: 'string' },
-                  clientPhone: { type: 'string' },
-                  shiftMinutes: { type: 'number' },
-                  date: { type: 'string' },
-                  startTime: { type: 'string' },
-                  whatsappText: { type: 'string' },
-                },
-                required: ['type', 'label'],
-              },
-            },
+  const fallbackResult = await runWithGeminiModelFallback(
+    async (model) => {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: sanitizedContents,
+          config: {
+            systemInstruction,
+            temperature: 0.3,
+            responseMimeType: 'application/json',
           },
-          required: ['reply', 'actions'],
-        },
-      },
-    });
+        });
+        const raw = (response.text || '').trim();
+        const parsed = parseJsonObjectLenient(raw);
+        const replyText =
+          typeof parsed?.reply === 'string' && parsed.reply.trim()
+            ? parsed.reply.trim()
+            : raw && !raw.startsWith('{')
+              ? raw
+              : '';
+        if (!replyText) {
+          return {
+            ok: false as const,
+            status: 502,
+            detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
+          };
+        }
+        return {
+          ok: true as const,
+          data: {
+            reply: replyText,
+            actions: Array.isArray(parsed?.actions) ? parsed.actions.slice(0, 3) : [],
+          },
+        };
+      } catch (err: unknown) {
+        return {
+          ok: false as const,
+          status: extractGeminiSdkErrorStatus(err),
+          detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+        };
+      }
+    },
+    GEMINI_MODEL_FALLBACK_CHAIN,
+    {
+      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+      logPrefix: 'AdminAiServer',
+    }
+  );
 
-    const raw = (interaction.output_text || '{}').trim();
-    const parsed = JSON.parse(raw) as { reply?: string; actions?: unknown[] };
-    const reply =
-      typeof parsed.reply === 'string' && parsed.reply.trim()
-        ? parsed.reply.trim()
-        : 'ბოდიში, პასუხის ფორმირება ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.';
-
-    return res.json({
-      reply,
-      actions: Array.isArray(parsed.actions) ? parsed.actions.slice(0, 3) : [],
-    });
-  } catch (err: unknown) {
-    console.error('Gemini assistant chat error:', err);
-    const statusCandidate =
-      typeof err === 'object' && err !== null && 'status' in err
-        ? Number((err as { status?: unknown }).status)
-        : NaN;
-    const httpStatus =
-      Number.isFinite(statusCandidate) && statusCandidate >= 400 && statusCandidate <= 599
-        ? statusCandidate
-        : 502;
-    const msg = err instanceof Error ? err.message : 'უცნობი შეცდომა';
-    return res.status(httpStatus).json({
-      error: `AI ასისტენტის შეცდომა (HTTP ${httpStatus}): ${msg}`,
-    });
+  if (fallbackResult.ok) {
+    return res.json(fallbackResult.data);
   }
+
+  const httpStatus =
+    fallbackResult.status && fallbackResult.status >= 400 && fallbackResult.status <= 599
+      ? fallbackResult.status
+      : 503;
+  return res.status(httpStatus).json({
+    error: `AI ასისტენტი დროებით გადატვირთულია (HTTP ${httpStatus}). სცადეთ რამდენიმე წამში.`,
+  });
 });
 
 /**
  * Server-side Public Website AI Consultant ("✨ ეკოს კონსულტანტი").
  * Strictly isolated from all private admin data: only receives public services,
  * published posts, working hours, price visibility flag, and admin's public AI rules.
- * Uses the fallback chain: gemini-3.5-flash-lite -> gemini-3.5-flash -> gemini-2.5-flash.
+ * Uses sanitized contents and fallback chain: gemini-2.5-flash-lite -> gemini-2.5-flash -> gemini-2.0-flash.
  */
 app.post('/api/public-ai/chat', async (req, res) => {
   const { message, history, publicContext } = req.body as {
     message?: string;
-    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    history?: RawGeminiHistoryMessage[];
     publicContext?: {
       todayIso?: string;
       workingHours?: string;
       showPricesOnPublicSite?: boolean;
       allowChatBooking?: boolean;
       bookingRules?: string;
+      welcomeMessage?: string;
       services?: Array<{
         id: string;
         name: string;
@@ -557,18 +581,17 @@ app.post('/api/public-ai/chat', async (req, res) => {
       }
     : null;
 
-  const safeHistory = Array.isArray(history)
-    ? history
-        .slice(-10)
-        .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
-        .map((h) => `${h.role === 'user' ? 'მომხმარებელი' : 'კონსულტანტი'}: ${h.text.slice(0, 600)}`)
-        .join('\n')
-    : '';
+  const sanitizedContents = sanitizeGeminiContents(history, trimmed, {
+    maxMessages: 10,
+    maxCharsPerMessage: 800,
+    welcomeText: publicContext?.welcomeMessage,
+  });
 
   const systemInstruction = [
     'შენ ხარ „ეკოს კონსულტანტი“ — EkoNails-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
-    'უპასუხე მხოლოდ ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (მაქსიმუმ 3–5 მოკლე წინადადება).',
+    'უპასუხე ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (მაქსიმუმ 3–5 მოკლე წინადადება).',
     'ყოველთვის გამოიყენე სიტყვა „მომხმარებელი“ და არასოდეს „კლიენტი“.',
+    GEORGIAN_TRANSLIT_SYSTEM_RULE,
     'მკაცრი კონფიდენციალურობა: შენ არ გაქვს წვდომა ეკოს პირად განრიგზე, თავისუფალ კონკრეტულ ფანჯრებზე, შემოსავლებზე ან სხვა მომხმარებლების მონაცემებზე — არასოდეს გამოიგონო ისინი.',
     showPrices
       ? 'ფასების ჩვენება ჩართულია: შეგიძლია დაასახელო ქვემოთ მოცემული სერვისების ზუსტი ფასები ლარში (₾).'
@@ -581,7 +604,7 @@ app.post('/api/public-ai/chat', async (req, res) => {
           '2) ტელეფონის ნომერი ფორმატით 5XX XX XX XX (სავალდებულო)',
           '3) სასურველი პროცედურა (ან „ჯერ არ ვიცი“)',
           '4) უბანი/მისამართი და სასურველი თარიღი/დრო (ან „დასაზუსტებელია“).',
-          `დღევანდელი თარიღია ${todayIso}. თუ მომხმარებელი ამბობს „დღეს“, „ხვალ“ ან „ზეგ“, გამოთვალე YYYY-MM-DD თარიღი.`,
+          `დღევანდელი თარიღია ${todayIso}. თუ მომხმარებელი ამბობს „დღეს“, „ხვალ“ ან „ზეგ“ (ან ლათინურად dges/xval/zeg), გამოთვალე YYYY-MM-DD თარიღი.`,
           'როგორც კი დიალოგში (ან ავტორიზებული მომხმარებლის მონაცემებიდან) უკვე გაქვს მინიმუმ სახელი და 9-ნიშნა ქართული მობილურის ნომერი (5XXXXXXXX) და მომხმარებელი ითხოვს ჩაწერას/ზარს, დააბრუნე bookingDraft ობიექტი readyToConfirm: true მნიშვნელობით და უთხარი, რომ შეამოწმოს ქვემოთ მოცემული ბარათი და დააჭიროს „დადასტურება და გაგზავნა“ ღილაკს.',
           'თუ სახელი ან სწორი ტელეფონის ნომერი ჯერ არ გაქვს, bookingDraft იყოს null და ზრდილობიანად სთხოვე აკლია ინფორმაცია.',
         ].join('\n')
@@ -593,68 +616,31 @@ app.post('/api/public-ai/chat', async (req, res) => {
     visitorPrefill && (visitorPrefill.name || visitorPrefill.phone)
       ? `ამავე მომხმარებლის საკუთარი პროფილის მონაცემები (მხოლოდ მისივე ჩაწერის გასამარტივებლად): ${JSON.stringify(visitorPrefill)}`
       : '',
+    'უპასუხე მხოლოდ ვალიდური JSON ფორმატით: {"reply":"...","bookingDraft":null | {"readyToConfirm":true,"customerName":"...","customerPhone":"5XX XX XX XX","serviceId":"","serviceName":"...","city":"თბილისი","district":"","address":"","date":"YYYY-MM-DD ან ცარიელი","time":"HH:MM ან ცარიელი","timeUnknown":true,"note":""}}',
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const promptInput = safeHistory
-    ? `წინა მიმოწერა:\n${safeHistory}\n\nმომხმარებლის ახალი შეტყობინება: ${trimmed}`
-    : trimmed;
-
-  const responseSchema = {
-    type: 'object',
-    properties: {
-      reply: {
-        type: 'string',
-        description: 'თბილი და ლაკონური პასუხი ქართულ ენაზე',
-      },
-      bookingDraft: {
-        type: 'object',
-        description:
-          'შეავსე მხოლოდ მაშინ, როცა მომხმარებელს სურს ჩაწერა/ზარი და უკვე მოცემულია სახელი და მოქმედი 5XX XX XX XX ტელეფონის ნომერი.',
-        properties: {
-          readyToConfirm: { type: 'boolean' },
-          customerName: { type: 'string' },
-          customerPhone: { type: 'string' },
-          serviceId: { type: 'string' },
-          serviceName: { type: 'string' },
-          city: { type: 'string' },
-          district: { type: 'string' },
-          address: { type: 'string' },
-          date: { type: 'string', description: 'YYYY-MM-DD ან ცარიელი თუ დასაზუსტებელია' },
-          time: { type: 'string', description: 'HH:MM ან ცარიელი თუ დასაზუსტებელია' },
-          timeUnknown: { type: 'boolean' },
-          note: { type: 'string' },
-        },
-        required: ['readyToConfirm', 'customerName', 'customerPhone', 'serviceName'],
-      },
-    },
-    required: ['reply'],
-  };
-
   const fallbackResult = await runWithGeminiModelFallback(
     async (model) => {
       try {
-        const interaction = await ai.interactions.create({
+        const response = await ai.models.generateContent({
           model,
-          input: promptInput,
-          system_instruction: systemInstruction,
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: responseSchema,
+          contents: sanitizedContents,
+          config: {
+            systemInstruction,
+            temperature: 0.35,
+            responseMimeType: 'application/json',
           },
         });
-        const raw = (interaction.output_text || '{}').trim();
-        const parsed = JSON.parse(raw) as {
-          reply?: unknown;
-          bookingDraft?: Record<string, unknown> | null;
-        };
+        const raw = (response.text || '').trim();
+        const parsed = parseJsonObjectLenient(raw);
         const replyText =
-          typeof parsed.reply === 'string' && parsed.reply.trim()
+          typeof parsed?.reply === 'string' && parsed.reply.trim()
             ? parsed.reply.trim()
-            : '';
+            : raw && !raw.startsWith('{')
+              ? raw
+              : '';
         if (!replyText) {
           return {
             ok: false as const,
@@ -667,28 +653,24 @@ app.post('/api/public-ai/chat', async (req, res) => {
           data: {
             reply: replyText,
             bookingDraft:
-              allowChatBooking && parsed.bookingDraft && typeof parsed.bookingDraft === 'object'
-                ? parsed.bookingDraft
+              allowChatBooking && parsed?.bookingDraft && typeof parsed.bookingDraft === 'object'
+                ? (parsed.bookingDraft as Record<string, unknown>)
                 : null,
           },
         };
       } catch (err: unknown) {
-        const statusCandidate =
-          typeof err === 'object' && err !== null && 'status' in err
-            ? Number((err as { status?: unknown }).status)
-            : NaN;
-        const status =
-          Number.isFinite(statusCandidate) && statusCandidate >= 400 && statusCandidate <= 599
-            ? statusCandidate
-            : 503;
         return {
           ok: false as const,
-          status,
+          status: extractGeminiSdkErrorStatus(err),
           detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
         };
       }
     },
-    GEMINI_MODEL_FALLBACK_CHAIN
+    GEMINI_MODEL_FALLBACK_CHAIN,
+    {
+      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+      logPrefix: 'PublicAiServer',
+    }
   );
 
   if (fallbackResult.ok) {

@@ -11,7 +11,6 @@ import {
   Phone,
   Settings,
   Sparkles,
-  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -41,6 +40,8 @@ import {
   normalizeGeorgianPhone,
 } from '../utils/cmsUtils';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
+import { getClientInitials } from '../utils/avatarUtils';
+import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfileModal';
 import { EkoLogo } from './EkoLogo';
 import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 
@@ -68,13 +69,7 @@ interface PublicWebsiteViewProps {
     address: string;
   }) => Promise<void>;
   onSignOut: () => Promise<void>;
-  onSaveCustomerProfile: (params: {
-    name: string;
-    phone: string;
-    city: string;
-    district: string;
-    address: string;
-  }) => Promise<void>;
+  onSaveCustomerProfile: (params: SaveCustomerProfileInput) => Promise<void>;
   onSubmitPublicBooking: (params: {
     serviceId: string;
     serviceName: string;
@@ -98,22 +93,27 @@ const STATUS_META: Record<
   { label: string; dotClass: string; textClass: string }
 > = {
   pending: {
-    label: 'მოლოდინშია',
+    label: '⏳ მოლოდინშია',
     dotClass: 'bg-amber-500',
     textClass: 'text-amber-700',
   },
   confirmed: {
-    label: 'დადასტურებულია',
+    label: '✅ დადასტურებულია',
     dotClass: 'bg-emerald-600',
     textClass: 'text-emerald-700',
   },
+  completed: {
+    label: '💅 დასრულებულია',
+    dotClass: 'bg-[#9E2A4A]',
+    textClass: 'text-[#9E2A4A]',
+  },
   rejected: {
-    label: 'უარყოფილია',
+    label: '✕ უარყოფილია',
     dotClass: 'bg-rose-600',
     textClass: 'text-rose-700',
   },
   cancelled: {
-    label: 'გაუქმებულია',
+    label: '✕ გაუქმებულია',
     dotClass: 'bg-stone-400',
     textClass: 'text-stone-600',
   },
@@ -211,15 +211,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Mandatory phone completion / profile edit modal
+  // Customer personal profile modal ("ჩემი კაბინეტი")
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profileName, setProfileName] = useState('');
-  const [profilePhone, setProfilePhone] = useState('');
-  const [profileCity, setProfileCity] = useState('თბილისი');
-  const [profileDistrict, setProfileDistrict] = useState('საბურთალო');
-  const [profileAddress, setProfileAddress] = useState('');
-  const [profileBusy, setProfileBusy] = useState(false);
-  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileModalTab, setProfileModalTab] = useState<'profile' | 'bookings'>('profile');
+  const [navPhotoBroken, setNavPhotoBroken] = useState(false);
 
   // Booking form state
   const [guestName, setGuestName] = useState<string>('');
@@ -251,26 +246,29 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     firebaseUser && customerProfileLoaded && !hasSavedValidPhone
   );
 
-  // Sync profile fields whenever customerProfile or firebaseUser changes
+  const customerDisplayName =
+    customerProfile?.name || firebaseUser?.displayName || 'მომხმარებელი';
+  const customerAvatarSrc =
+    customerProfile?.customAvatar ||
+    (!navPhotoBroken && firebaseUser?.photoURL ? firebaseUser.photoURL : '');
+  const customerInitials = getClientInitials(customerDisplayName);
+
+  // Sync booking form defaults whenever customerProfile or firebaseUser changes
   useEffect(() => {
+    setNavPhotoBroken(false);
     if (customerProfile) {
-      setProfileName(customerProfile.name || firebaseUser?.displayName || '');
-      setProfilePhone(customerProfile.phone || '');
-      setProfileCity(customerProfile.city || 'თბილისი');
-      setProfileDistrict(customerProfile.district || '');
-      setProfileAddress(customerProfile.address || '');
-      setBookingCity((prev) => customerProfile.city || prev || 'თბილისი');
-      setBookingDistrict((prev) => customerProfile.district || prev || 'საბურთალო');
-      setBookingAddress((prev) => (prev ? prev : customerProfile.address || ''));
-    } else if (firebaseUser) {
-      setProfileName(firebaseUser.displayName || '');
-      setProfilePhone('');
+      if (customerProfile.city) setBookingCity(customerProfile.city);
+      if (customerProfile.district) setBookingDistrict(customerProfile.district);
+      if (customerProfile.address) {
+        setBookingAddress((prev) => (prev ? prev : customerProfile.address || ''));
+      }
     }
   }, [customerProfile, firebaseUser]);
 
   // Automatically prompt phone completion after first Google login (for non-admin customers or anyone trying to book)
   useEffect(() => {
     if (needsPhoneCompletion && !isAdmin) {
+      setProfileModalTab('profile');
       setProfileModalOpen(true);
     }
   }, [needsPhoneCompletion, isAdmin]);
@@ -295,10 +293,17 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     [bookingCity]
   );
 
-  const profileDistrictOptions = useMemo(
-    () => GEORGIA_DISTRICTS.filter((d) => d.city === profileCity),
-    [profileCity]
-  );
+  const openCustomerProfile = (tab: 'profile' | 'bookings' = 'profile') => {
+    setProfileModalTab(tab);
+    setProfileModalOpen(true);
+  };
+
+  const handleSaveProfileAndAutofill = async (params: SaveCustomerProfileInput) => {
+    await onSaveCustomerProfile(params);
+    if (params.city) setBookingCity(params.city);
+    setBookingDistrict(params.district || '');
+    setBookingAddress(params.address || '');
+  };
 
   const scrollToSection = (sectionId: string) => {
     const el = document.getElementById(sectionId);
@@ -366,35 +371,6 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       setAuthError(mapFirebaseAuthError(err));
     } finally {
       setAuthBusy(false);
-    }
-  };
-
-  const handleSaveProfileSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setProfileError(null);
-    if (!profileName.trim()) {
-      setProfileError('შეიყვანეთ თქვენი სახელი.');
-      return;
-    }
-    const normalized = normalizeGeorgianPhone(profilePhone);
-    if (!normalized.valid) {
-      setProfileError('შეიყვანეთ ქართული მობილურის ნომერი (მაგ: 599 12 34 56).');
-      return;
-    }
-    setProfileBusy(true);
-    try {
-      await onSaveCustomerProfile({
-        name: profileName.trim(),
-        phone: normalized.formatted,
-        city: profileCity || 'თბილისი',
-        district: profileDistrict.trim(),
-        address: profileAddress.trim(),
-      });
-      setProfileModalOpen(false);
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'პროფილის შენახვა ვერ მოხერხდა.');
-    } finally {
-      setProfileBusy(false);
     }
   };
 
@@ -548,16 +524,35 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             )}
 
             {firebaseUser ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
-                  onClick={() => setProfileModalOpen(true)}
-                  className="hidden items-center gap-1.5 rounded-xl border border-[#E5DDD8] bg-white px-3 py-2 text-xs font-medium text-[#3F373B] transition-colors hover:border-[#9E2A4A]/40 sm:inline-flex"
-                  title="პროფილის რედაქტირება"
+                  onClick={() => openCustomerProfile('profile')}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#E5DDD8] bg-white py-1 pl-1 pr-3 text-left transition-all hover:border-[#9E2A4A]/50 hover:bg-[#FAF6F4]"
+                  title="ჩემი პროფილი"
                 >
-                  <UserCheck className="h-3.5 w-3.5 text-[#9E2A4A]" />
-                  <span className="max-w-[120px] truncate">
-                    {customerProfile?.name || firebaseUser.displayName || 'პროფილი'}
+                  {customerAvatarSrc ? (
+                    <img
+                      src={customerAvatarSrc}
+                      alt={customerDisplayName}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!customerProfile?.customAvatar) setNavPhotoBroken(true);
+                      }}
+                      className="h-7 w-7 shrink-0 rounded-full border border-[#9E2A4A]/20 object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F7E8EC] text-[11px] font-bold text-[#9E2A4A]">
+                      {customerInitials}
+                    </span>
+                  )}
+                  <span className="flex min-w-0 flex-col leading-tight">
+                    <span className="max-w-[84px] truncate text-xs font-semibold text-[#1E1B1E] sm:max-w-[130px]">
+                      {customerDisplayName}
+                    </span>
+                    <span className="hidden text-[10px] font-medium text-[#9E2A4A] sm:block">
+                      ჩემი პროფილი
+                    </span>
                   </span>
                 </button>
                 <button
@@ -898,27 +893,39 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 {firebaseUser ? (
                   /* Signed-In Customer Contact Strip */
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EFE9E5] bg-[#FAF8F6] px-4 py-3">
-                    <div className="text-xs text-[#574E52]">
-                      <p className="font-bold text-[#1E1B1E]">
-                        {customerProfile?.name || firebaseUser.displayName || 'მომხმარებელი'}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-1.5">
-                        <Phone className="h-3.5 w-3.5 text-[#9E2A4A]" />
-                        {hasSavedValidPhone && customerProfile?.phone ? (
-                          <span>{customerProfile.phone}</span>
-                        ) : (
-                          <span className="font-semibold text-rose-600">
-                            ტელეფონის ნომერი (5XX XX XX XX) აუცილებელია
-                          </span>
-                        )}
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      {customerAvatarSrc ? (
+                        <img
+                          src={customerAvatarSrc}
+                          alt={customerDisplayName}
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-10 shrink-0 rounded-full border border-[#9E2A4A]/20 object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F7E8EC] text-xs font-bold text-[#9E2A4A]">
+                          {customerInitials}
+                        </span>
+                      )}
+                      <div className="min-w-0 text-xs text-[#574E52]">
+                        <p className="truncate font-bold text-[#1E1B1E]">{customerDisplayName}</p>
+                        <p className="mt-0.5 flex items-center gap-1.5">
+                          <Phone className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A]" />
+                          {hasSavedValidPhone && customerProfile?.phone ? (
+                            <span>{customerProfile.phone}</span>
+                          ) : (
+                            <span className="font-semibold text-rose-600">
+                              ტელეფონის ნომერი (5XX XX XX XX) აუცილებელია
+                            </span>
+                          )}
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setProfileModalOpen(true)}
-                      className="rounded-lg border border-[#D9CFC9] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E1B1E] hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
+                      onClick={() => openCustomerProfile('profile')}
+                      className="rounded-lg border border-[#D9CFC9] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
                     >
-                      {hasSavedValidPhone ? 'ნომრის შეცვლა' : 'ნომრის დამატება'}
+                      {hasSavedValidPhone ? 'ჩემი პროფილი' : 'ნომრის დამატება'}
                     </button>
                   </div>
                 ) : (
@@ -1117,7 +1124,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   </div>
 
                   {bookingError && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 break-words [overflow-wrap:anywhere]">
                       {bookingError}
                     </div>
                   )}
@@ -1536,151 +1543,22 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         </div>
       )}
 
-      {/* Mandatory Phone Completion / Profile Modal */}
-      {profileModalOpen && firebaseUser && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => {
-            if (!needsPhoneCompletion) setProfileModalOpen(false);
-          }}
-        >
-          <div
-            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl sm:p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-[#1E1B1E]">
-                {needsPhoneCompletion
-                  ? 'დაამატეთ მობილურის ნომერი'
-                  : 'საკონტაქტო მონაცემები'}
-              </h3>
-              {!needsPhoneCompletion && (
-                <button
-                  type="button"
-                  onClick={() => setProfileModalOpen(false)}
-                  className="rounded-lg p-1.5 text-[#756A6F] hover:bg-[#F5F0ED]"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              )}
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#6B6166]">
-              ონლაინ ჩაწერის დასადასტურებლად აუცილებელია მოქმედი მობილურის ნომერი (5XX XX XX XX).
-            </p>
-
-            <form onSubmit={handleSaveProfileSubmit} className="mt-5 space-y-3.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#574E52]">
-                  სახელი და გვარი *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
-                  className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#574E52]">
-                  მობილურის ნომერი (5XX XX XX XX) *
-                </label>
-                <input
-                  type="tel"
-                  required
-                  value={profilePhone}
-                  onChange={(e) => setProfilePhone(e.target.value)}
-                  placeholder="599 12 34 56"
-                  className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#574E52]">ქალაქი</label>
-                  <select
-                    value={profileCity}
-                    onChange={(e) => {
-                      setProfileCity(e.target.value);
-                      const first = GEORGIA_DISTRICTS.find((d) => d.city === e.target.value);
-                      setProfileDistrict(first?.name || '');
-                    }}
-                    className="w-full rounded-xl border border-[#DED5D0] bg-white px-3 py-2 text-xs outline-none focus:border-[#9E2A4A]"
-                  >
-                    {GEORGIA_CITIES.map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#574E52]">უბანი</label>
-                  {profileDistrictOptions.length > 0 ? (
-                    <select
-                      value={profileDistrict}
-                      onChange={(e) => setProfileDistrict(e.target.value)}
-                      className="w-full rounded-xl border border-[#DED5D0] bg-white px-3 py-2 text-xs outline-none focus:border-[#9E2A4A]"
-                    >
-                      <option value="">აირჩიეთ</option>
-                      {profileDistrictOptions.map((d) => (
-                        <option key={`${d.city}-${d.name}`} value={d.name}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={profileDistrict}
-                      onChange={(e) => setProfileDistrict(e.target.value)}
-                      className="w-full rounded-xl border border-[#DED5D0] px-3 py-2 text-xs outline-none focus:border-[#9E2A4A]"
-                    />
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#574E52]">
-                  მისამართი (არასავალდებულო)
-                </label>
-                <input
-                  type="text"
-                  value={profileAddress}
-                  onChange={(e) => setProfileAddress(e.target.value)}
-                  placeholder="ქუჩა, კორპუსი, ბინა"
-                  className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
-                />
-              </div>
-
-              {profileError && (
-                <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-                  {profileError}
-                </p>
-              )}
-
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={profileBusy}
-                  className="flex-1 rounded-xl bg-[#9E2A4A] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
-                >
-                  {profileBusy ? 'ინახება...' : 'შენახვა და გაგრძელება'}
-                </button>
-                {needsPhoneCompletion && (
-                  <button
-                    type="button"
-                    onClick={() => void onSignOut()}
-                    className="rounded-xl border border-[#DED5D0] px-3.5 py-3 text-xs font-semibold text-[#574E52]"
-                  >
-                    გასვლა
-                  </button>
-                )}
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* Customer Personal Profile Modal / Drawer ("ჩემი კაბინეტი") */}
+      {firebaseUser && (
+        <CustomerProfileModal
+          open={profileModalOpen}
+          initialTab={profileModalTab}
+          firebaseUser={firebaseUser}
+          customerProfile={customerProfile}
+          needsPhoneCompletion={needsPhoneCompletion}
+          showPricesOnPublicSite={siteSettings.showPricesOnPublicSite}
+          myBookings={myBookings}
+          onClose={() => setProfileModalOpen(false)}
+          onSignOut={onSignOut}
+          onSaveProfile={handleSaveProfileAndAutofill}
+          onCancelBooking={onCancelPublicBooking}
+          onGoToBooking={() => scrollToSection('booking')}
+        />
       )}
 
       {/* Public Floating AI Consultant Chat Widget (strictly public data only) */}

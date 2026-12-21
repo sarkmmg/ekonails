@@ -8,8 +8,11 @@ import {
 import { getLocalIsoDate } from '../data/sampleData';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import {
+  DEFAULT_GEMINI_FALLBACK_DELAY_MS,
   GEMINI_MODEL_FALLBACK_CHAIN,
+  GEORGIAN_TRANSLIT_SYSTEM_RULE,
   runWithGeminiModelFallback,
+  sanitizeGeminiContents,
 } from '../utils/geminiFallback';
 import { PublicServiceCatalogItem } from './publicSiteFirebase';
 
@@ -170,18 +173,28 @@ function buildPublicPayload(params: {
 
   // STRICT PRIVACY ISOLATION: only public catalog, published posts, and admin's public AI rules.
   // Prices are completely stripped when showPricesOnPublicSite is false.
+  const sanitizedHistory = sanitizeGeminiContents(history, undefined, {
+    maxMessages: 10,
+    maxCharsPerMessage: 600,
+    welcomeText: publicAiConfig.welcomeMessage,
+  }).map((entry) => ({
+    role: entry.role,
+    text: entry.parts
+      .map((p) => ('text' in p ? p.text : ''))
+      .join('\n')
+      .trim(),
+  }));
+
   return {
     message: message.trim().slice(0, 1200),
-    history: history.slice(-10).map((m) => ({
-      role: m.role,
-      text: m.text.slice(0, 600),
-    })),
+    history: sanitizedHistory,
     publicContext: {
       todayIso,
       workingHours: '09:00–21:00',
       showPricesOnPublicSite: showPrices,
       allowChatBooking: publicAiConfig.allowChatBooking !== false,
       bookingRules: publicAiConfig.bookingRules,
+      welcomeMessage: publicAiConfig.welcomeMessage,
       services: services.slice(0, 40).map((s) => ({
         id: s.id,
         name: s.name,
@@ -213,7 +226,8 @@ async function callStaticDirectFallback(params: {
 
   const systemText = [
     'შენ ხარ „ეკოს კონსულტანტი“ — EkoNails-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
-    'უპასუხე მხოლოდ ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (3–5 მოკლე წინადადება). ყოველთვის გამოიყენე „მომხმარებელი“ და არასოდეს „კლიენტი“.',
+    'უპასუხე ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (3–5 მოკლე წინადადება). ყოველთვის გამოიყენე „მომხმარებელი“ და არასოდეს „კლიენტი“.',
+    GEORGIAN_TRANSLIT_SYSTEM_RULE,
     showPrices
       ? 'ფასების ჩვენება ჩართულია: შეგიძლია დაასახელო ქვემოთ მოცემული სერვისების ფასები ლარში (₾).'
       : 'ფასების ჩვენება გამორთულია: არ დაასახელო ფასები ლარში! უთხარი, რომ ფასს ეკო ზუსტად დაუდასტურებს დაკავშირებისას.',
@@ -230,16 +244,11 @@ async function callStaticDirectFallback(params: {
     .filter(Boolean)
     .join('\n\n');
 
-  const contents = [
-    ...payload.history.map((h) => ({
-      role: h.role === 'user' ? 'user' : 'model',
-      parts: [{ text: h.text }],
-    })),
-    {
-      role: 'user',
-      parts: [{ text: payload.message }],
-    },
-  ];
+  const contents = sanitizeGeminiContents(payload.history, payload.message, {
+    maxMessages: 10,
+    maxCharsPerMessage: 800,
+    welcomeText: ctx.welcomeMessage,
+  });
 
   const result = await runWithGeminiModelFallback(async (model) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -283,7 +292,12 @@ async function callStaticDirectFallback(params: {
       .trim();
 
     const parsed = parseJsonObjectLenient(text);
-    const reply = typeof parsed?.reply === 'string' ? parsed.reply.trim() : '';
+    const reply =
+      typeof parsed?.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : text && !text.startsWith('{')
+          ? text
+          : '';
     if (!reply) {
       return {
         ok: false as const,
@@ -303,7 +317,10 @@ async function callStaticDirectFallback(params: {
         ),
       },
     };
-  }, GEMINI_MODEL_FALLBACK_CHAIN);
+  }, GEMINI_MODEL_FALLBACK_CHAIN, {
+    retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+    logPrefix: 'PublicAiDirect',
+  });
 
   if (result.ok) return result.data;
   throw new Error('AI კონსულტანტი დროებით გადატვირთულია. სცადეთ რამდენიმე წამში.');

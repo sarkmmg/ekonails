@@ -13,8 +13,12 @@ import {
 } from '../utils/assistantContext';
 import { extractDataUrlParts } from '../utils/chatAttachments';
 import {
+  DEFAULT_GEMINI_FALLBACK_DELAY_MS,
   GEMINI_MODEL_FALLBACK_CHAIN,
+  GeminiContentPart,
+  appendPartsToLastUserContent,
   runWithGeminiModelFallback,
+  sanitizeGeminiContents,
 } from '../utils/geminiFallback';
 
 export interface AssistantChatResponse {
@@ -38,10 +42,6 @@ interface GeminiRestResponse {
   };
 }
 
-type GeminiContentPart =
-  | { text: string }
-  | { inlineData: { mimeType: string; data: string } };
-
 async function callGeminiDirectRest(params: {
   apiKey: string;
   model: string;
@@ -58,13 +58,13 @@ async function callGeminiDirectRest(params: {
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const userParts: GeminiContentPart[] = [{ text: message }];
+  const attachmentParts: GeminiContentPart[] = [];
 
   for (const att of attachments.slice(0, 4)) {
     if (att.kind === 'image' && att.dataUrl) {
       const parsed = extractDataUrlParts(att.dataUrl);
       if (parsed) {
-        userParts.push({
+        attachmentParts.push({
           inlineData: {
             mimeType: parsed.mimeType,
             data: parsed.base64Data,
@@ -72,26 +72,21 @@ async function callGeminiDirectRest(params: {
         });
       }
     } else if (att.textContent) {
-      userParts.push({
+      attachmentParts.push({
         text: `\n[მიმაგრებული ფაილი: ${att.name}]\n${att.textContent.slice(0, 6000)}`,
       });
     } else {
-      userParts.push({
+      attachmentParts.push({
         text: `\n[მიმაგრებული ფაილი: ${att.name} (${att.mimeType})]`,
       });
     }
   }
 
-  const contents = [
-    ...history.slice(-8).map((m) => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: m.text.slice(0, 600) }],
-    })),
-    {
-      role: 'user',
-      parts: userParts,
-    },
-  ];
+  const baseContents = sanitizeGeminiContents(history, message, {
+    maxMessages: 10,
+    maxCharsPerMessage: 800,
+  });
+  const contents = appendPartsToLastUserContent(baseContents, attachmentParts);
 
   let response: Response;
   try {
@@ -179,7 +174,11 @@ export async function sendAssistantMessage(params: {
         context,
         attachments,
       }),
-    GEMINI_MODEL_FALLBACK_CHAIN
+    GEMINI_MODEL_FALLBACK_CHAIN,
+    {
+      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+      logPrefix: 'AdminAiDirect',
+    }
   );
 
   if (result.ok) {

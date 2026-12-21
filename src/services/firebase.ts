@@ -644,6 +644,15 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
   }
   const encoded = encodeAppointmentForFirestore(apt);
 
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(apt.date || '').trim())
+    ? String(apt.date).trim()
+    : new Date().toISOString().slice(0, 10);
+  const safeTravelSource = apt.travelSource === 'live' ? 'live' : 'offline';
+  const safeTransportMode =
+    apt.transportMode === 'taxi' || apt.transportMode === 'transit' ? apt.transportMode : 'car';
+  const safeStatus =
+    apt.status === 'completed' || apt.status === 'cancelled' ? apt.status : 'scheduled';
+
   const payload = {
     id: apt.id,
     ownerId: uid,
@@ -657,7 +666,7 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
     accessNotes: clampStr(apt.accessNotes, 300),
     lat: clampCoord(apt.lat, 40, 44, 41.7151),
     lng: clampCoord(apt.lng, 39, 47, 44.8271),
-    date: apt.date,
+    date: safeDate,
     startMinutes: encoded.startMinutes,
     serviceIds: encoded.serviceIds,
     serviceNames: encoded.serviceNames,
@@ -671,11 +680,11 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
     travelKm: Math.max(0, Math.min(1000, Number(apt.travelKm) || 0)),
     travelMinutes: Math.max(0, Math.min(1000, Number(apt.travelMinutes) || 0)),
     travelCost: Math.max(0, Math.min(1000, Number(apt.travelCost) || 0)),
-    travelSource: apt.travelSource,
-    transportMode: apt.transportMode,
+    travelSource: safeTravelSource,
+    transportMode: safeTransportMode,
     calendarEventId: encoded.calendarEventId,
     notes: clampStr(apt.notes, 500),
-    status: apt.status,
+    status: safeStatus,
     updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };

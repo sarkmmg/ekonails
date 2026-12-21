@@ -366,7 +366,8 @@ service cloud.firestore {
           'uid', 'email', 'name', 'phone', 'city', 'district', 'address', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'email', 'name', 'phone', 'city', 'district', 'address', 'createdAt', 'updatedAt'
+          'uid', 'email', 'name', 'phone', 'city', 'district', 'address',
+          'note', 'customAvatar', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -376,6 +377,8 @@ service cloud.firestore {
         && data.city is string && data.city.size() <= 80
         && data.district is string && data.district.size() <= 80
         && data.address is string && data.address.size() <= 200
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && (!('customAvatar' in data) || (data.customAvatar is string && data.customAvatar.size() <= 120000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -408,7 +411,7 @@ service cloud.firestore {
         && data.district is string && data.district.size() <= 80
         && data.address is string && data.address.size() <= 220
         && data.note is string && data.note.size() <= 500
-        && data.status in ['pending', 'confirmed', 'rejected', 'cancelled']
+        && data.status in ['pending', 'confirmed', 'completed', 'rejected', 'cancelled']
         && (!('source' in data) || data.source in ['web_form', 'ai_chat'])
         && (!('isGuest' in data) || data.isGuest is bool)
         && data.createdAt is timestamp
@@ -518,7 +521,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            existing().status == 'scheduled'
+            existing().status in ['scheduled', 'completed']
+            && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'clientId', 'clientName', 'clientPhone', 'city', 'district',
               'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
@@ -530,15 +534,30 @@ service cloud.firestore {
           )
           ||
           (
-            existing().status == 'scheduled'
-            && incoming().status in ['completed', 'cancelled']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            (
+              (existing().status == 'scheduled' && incoming().status in ['completed', 'cancelled'])
+              || (existing().status == 'completed' && incoming().status == 'scheduled')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientId', 'clientName', 'clientPhone', 'city', 'district',
+              'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
+              'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
+              'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
+              'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
+              'travelSource', 'transportMode', 'calendarEventId', 'notes', 'status', 'updatedAt'
+            ])
           )
           ||
           (
-            existing().status == 'completed'
-            && incoming().status == 'scheduled'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientId', 'clientName', 'clientPhone', 'city', 'district',
+              'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
+              'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
+              'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
+              'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
+              'travelSource', 'transportMode', 'calendarEventId', 'notes', 'status', 'updatedAt'
+            ])
           )
         );
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appointmentId);
@@ -695,7 +714,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'email', 'name', 'phone', 'city', 'district', 'address', 'updatedAt'
+          'email', 'name', 'phone', 'city', 'district', 'address', 'note', 'customAvatar', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isAdmin();
     }

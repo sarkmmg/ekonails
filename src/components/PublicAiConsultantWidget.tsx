@@ -87,6 +87,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
             id: 'welcome-0',
             role: 'assistant',
             text: publicAiConfig.welcomeMessage,
+            isWelcome: true,
             createdAt: new Date().toISOString(),
           },
         ];
@@ -96,12 +97,22 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
           {
             ...prev[0],
             text: publicAiConfig.welcomeMessage,
+            isWelcome: true,
           },
         ];
       }
       return prev;
     });
   }, [publicAiConfig.welcomeMessage]);
+
+  // Immediately collapse popup & popovers if admin disables Public AI in real time
+  useEffect(() => {
+    if (!publicAiConfig.enabled) {
+      setIsOpen(false);
+      setIsMinimized(false);
+      setIsEmojiOpen(false);
+    }
+  }, [publicAiConfig.enabled]);
 
   const isPopupVisible = isOpen && !isMinimized;
 
@@ -166,6 +177,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
         id: 'welcome-0',
         role: 'assistant',
         text: publicAiConfig.welcomeMessage,
+        isWelcome: true,
         createdAt: new Date().toISOString(),
       },
     ]);

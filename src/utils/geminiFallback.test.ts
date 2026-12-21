@@ -3,23 +3,29 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
   GEMINI_MODEL_FALLBACK_CHAIN,
+  GEORGIAN_TRANSLIT_SYSTEM_RULE,
+  appendPartsToLastUserContent,
   runWithGeminiModelFallback,
+  sanitizeGeminiContents,
   shouldFallbackGeminiAttempt,
 } from './geminiFallback';
 
-test('uses gemini-3.5-flash-lite as primary model with exact 3-model fallback chain and 350ms default pause', () => {
+test('uses gemini-2.5-flash-lite -> gemini-2.5-flash -> gemini-2.0-flash fallback chain and 1000ms default pause', () => {
   assert.deepEqual([...GEMINI_MODEL_FALLBACK_CHAIN], [
-    'gemini-3.5-flash-lite',
-    'gemini-3.5-flash',
+    'gemini-2.5-flash-lite',
     'gemini-2.5-flash',
+    'gemini-2.0-flash',
   ]);
-  assert.equal(DEFAULT_GEMINI_FALLBACK_DELAY_MS, 350);
+  assert.equal(DEFAULT_GEMINI_FALLBACK_DELAY_MS, 1000);
+  assert.ok(GEORGIAN_TRANSLIT_SYSTEM_RULE.includes('gamarjoba'));
+  assert.ok(GEORGIAN_TRANSLIT_SYSTEM_RULE.includes('ქართული ანბანით'));
 });
 
-test('shouldFallbackGeminiAttempt returns true for 503, 429, 404, and network errors, false for 400/401/403', () => {
+test('shouldFallbackGeminiAttempt returns true for 503, 429, 404, 5xx, and network errors, false for 400/401/403', () => {
   assert.equal(shouldFallbackGeminiAttempt(503), true);
   assert.equal(shouldFallbackGeminiAttempt(429), true);
   assert.equal(shouldFallbackGeminiAttempt(404), true);
+  assert.equal(shouldFallbackGeminiAttempt(500), true);
   assert.equal(shouldFallbackGeminiAttempt(null), true);
   assert.equal(shouldFallbackGeminiAttempt(400), false);
   assert.equal(shouldFallbackGeminiAttempt(401), false);
@@ -31,10 +37,10 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
   const res = await runWithGeminiModelFallback(
     async (model) => {
       attempted.push(model);
-      if (model === 'gemini-3.5-flash-lite') {
+      if (model === 'gemini-2.5-flash-lite') {
         return { ok: false, status: 503, detail: 'Model overloaded' };
       }
-      if (model === 'gemini-3.5-flash') {
+      if (model === 'gemini-2.5-flash') {
         return { ok: false, status: 429, detail: 'RESOURCE_EXHAUSTED' };
       }
       return { ok: true, data: `ok:${model}` };
@@ -44,11 +50,11 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
   );
 
   assert.deepEqual(attempted, [
-    'gemini-3.5-flash-lite',
-    'gemini-3.5-flash',
+    'gemini-2.5-flash-lite',
     'gemini-2.5-flash',
+    'gemini-2.0-flash',
   ]);
-  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.5-flash' });
+  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.0-flash' });
 });
 
 test('falls back through all models on HTTP 404 and transient thrown network errors until one succeeds', async () => {
@@ -56,10 +62,10 @@ test('falls back through all models on HTTP 404 and transient thrown network err
   const res = await runWithGeminiModelFallback(
     async (model) => {
       attempted.push(model);
-      if (model === 'gemini-3.5-flash-lite') {
+      if (model === 'gemini-2.5-flash-lite') {
         throw new Error('Failed to fetch');
       }
-      if (model === 'gemini-3.5-flash') {
+      if (model === 'gemini-2.5-flash') {
         return { ok: false, status: 404, detail: 'not found' };
       }
       return { ok: true, data: `ok:${model}` };
@@ -69,11 +75,11 @@ test('falls back through all models on HTTP 404 and transient thrown network err
   );
 
   assert.deepEqual(attempted, [
-    'gemini-3.5-flash-lite',
-    'gemini-3.5-flash',
+    'gemini-2.5-flash-lite',
     'gemini-2.5-flash',
+    'gemini-2.0-flash',
   ]);
-  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.5-flash' });
+  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.0-flash' });
 });
 
 test('stops immediately on auth errors (401/403) without pointless retries', async () => {
@@ -87,7 +93,7 @@ test('stops immediately on auth errors (401/403) without pointless retries', asy
     { retryDelayMs: 0 }
   );
 
-  assert.deepEqual(attempted, ['gemini-3.5-flash-lite']);
+  assert.deepEqual(attempted, ['gemini-2.5-flash-lite']);
   assert.deepEqual(res, { ok: false, status: 401, detail: 'API_KEY_INVALID' });
 });
 
@@ -103,5 +109,57 @@ test('returns last failure only after all 3 models fail on 503', async () => {
   );
 
   assert.equal(attempted.length, 3);
-  assert.deepEqual(res, { ok: false, status: 503, detail: '503 for gemini-2.5-flash' });
+  assert.deepEqual(res, { ok: false, status: 503, detail: '503 for gemini-2.0-flash' });
+});
+
+test('sanitizeGeminiContents strips welcome/error bubbles, maps roles to user/model, drops leading model, and merges consecutive turns', () => {
+  const contents = sanitizeGeminiContents(
+    [
+      { id: 'welcome-0', role: 'assistant', text: 'გამარჯობა! რით დაგეხმაროთ?' },
+      { id: 'a-0', role: 'assistant', text: 'წინა მისალმება' },
+      { id: 'u-1', role: 'user', text: '   ' },
+      { id: 'u-2', role: 'user', text: 'gamarjoba' },
+      { id: 'u-3', role: 'user', text: 'gel laqi minda' },
+      { id: 'err-1', role: 'assistant', text: 'შეცდომა', isError: true },
+      { id: 'a-1', role: 'assistant', text: 'გამარჯობა! სიამოვნებით დაგეხმარებით.' },
+      { id: 'a-2', role: 'model', text: 'რა დღეს გირჩევნიათ?' },
+    ],
+    'xval 4 stze'
+  );
+
+  assert.equal(contents.length, 3);
+  assert.equal(contents[0].role, 'user');
+  assert.deepEqual(contents[0].parts, [{ text: 'gamarjoba\ngel laqi minda' }]);
+  assert.equal(contents[1].role, 'model');
+  assert.deepEqual(contents[1].parts, [
+    { text: 'გამარჯობა! სიამოვნებით დაგეხმარებით.\nრა დღეს გირჩევნიათ?' },
+  ]);
+  assert.equal(contents[2].role, 'user');
+  assert.deepEqual(contents[2].parts, [{ text: 'xval 4 stze' }]);
+});
+
+test('sanitizeGeminiContents keeps at most 10 messages and ensures contents[0] is user after slicing', () => {
+  const history = [];
+  for (let i = 1; i <= 8; i++) {
+    history.push({ id: `u-${i}`, role: 'user', text: `user ${i}` });
+    history.push({ id: `a-${i}`, role: 'assistant', text: `model ${i}` });
+  }
+  const contents = sanitizeGeminiContents(history, 'latest user');
+  assert.ok(contents.length <= 10);
+  assert.equal(contents[0].role, 'user');
+  assert.equal(contents[contents.length - 1].role, 'user');
+  assert.deepEqual(contents[contents.length - 1].parts, [{ text: 'latest user' }]);
+  for (let i = 1; i < contents.length; i++) {
+    assert.notEqual(contents[i].role, contents[i - 1].role);
+  }
+});
+
+test('appendPartsToLastUserContent appends multimodal parts to existing last user message', () => {
+  const base = sanitizeGeminiContents([], 'შემიქმენი პოსტი');
+  const withImg = appendPartsToLastUserContent(base, [
+    { inlineData: { mimeType: 'image/jpeg', data: 'abc123' } },
+  ]);
+  assert.equal(withImg.length, 1);
+  assert.equal(withImg[0].role, 'user');
+  assert.equal(withImg[0].parts.length, 2);
 });

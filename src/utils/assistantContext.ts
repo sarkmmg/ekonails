@@ -23,6 +23,7 @@ import {
   isTimeUnknown,
 } from './flexibleBooking';
 import { formatDurationKa, minutesToTime, timeToMinutes } from './scheduling';
+import { GEORGIAN_TRANSLIT_SYSTEM_RULE } from './geminiFallback';
 
 const VALID_ACTION_TYPES: ReadonlySet<AssistantActionType> = new Set([
   'open_new_booking',
@@ -505,6 +506,8 @@ export function buildAssistantSystemPrompt(context: AssistantContextSnapshot): s
   return `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
 გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, მომხმარებლები ან ციფრები.
+
+${GEORGIAN_TRANSLIT_SYSTEM_RULE}
 
 === ზუსტი მიმდინარე დრო და სამუშაო ფანჯარა ===
 - currentDate: ${context.currentDate} | currentTime: ${context.currentTime} | სრული დრო: ${context.tbilisiDateTime}

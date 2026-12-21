@@ -79,6 +79,7 @@ import {
   savePublicPostCloud,
   savePublicSiteSettingsCloud,
   saveTelegramConfigCloud,
+  subscribeAllCustomerProfiles,
   subscribeAllPublicBookings,
   subscribeMyPublicBookings,
   subscribePublicAiConfig,
@@ -445,6 +446,7 @@ function EkoNailsWorkspace() {
   const [customerProfileLoaded, setCustomerProfileLoaded] = useState<boolean>(false);
   const [myPublicBookings, setMyPublicBookings] = useState<PublicBooking[]>([]);
   const [allPublicBookings, setAllPublicBookings] = useState<PublicBooking[]>([]);
+  const [customerAvatarsByUid, setCustomerAvatarsByUid] = useState<Record<string, string>>({});
   const [telegramConfig, setTelegramConfig] = useState<TelegramConfig>(() => ({
     ...DEFAULT_TELEGRAM_CONFIG,
   }));
@@ -702,6 +704,7 @@ function EkoNailsWorkspace() {
     let unsubSettings: (() => void) | null = null;
     let unsubMyBookings: (() => void) | null = null;
     let unsubAllBookings: (() => void) | null = null;
+    let unsubCustomerProfiles: (() => void) | null = null;
     let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
@@ -943,12 +946,17 @@ function EkoNailsWorkspace() {
         unsubAllBookings();
         unsubAllBookings = null;
       }
+      if (unsubCustomerProfiles) {
+        unsubCustomerProfiles();
+        unsubCustomerProfiles = null;
+      }
 
       if (!user) {
         setCustomerProfile(null);
         setCustomerProfileLoaded(true);
         setMyPublicBookings([]);
         setAllPublicBookings([]);
+        setCustomerAvatarsByUid({});
         setAdminEmails([]);
         const nativeFallback = isNativePlatformSafe();
         setIsAdminUser(nativeFallback);
@@ -992,6 +1000,16 @@ function EkoNailsWorkspace() {
         // 3. ONLY authorized admins (or native Android APK) attach private studio listeners & CMS admin streams
         unsubAllBookings = subscribeAllPublicBookings((items) => {
           if (currentEpoch === authEpoch) setAllPublicBookings(items);
+        });
+        unsubCustomerProfiles = subscribeAllCustomerProfiles((profiles) => {
+          if (currentEpoch !== authEpoch) return;
+          const map: Record<string, string> = {};
+          for (const p of profiles) {
+            if (p.uid && p.customAvatar) {
+              map[p.uid] = p.customAvatar;
+            }
+          }
+          setCustomerAvatarsByUid(map);
         });
 
         void loadTelegramConfigCloud()
@@ -1154,6 +1172,7 @@ function EkoNailsWorkspace() {
       if (unsubSettings) unsubSettings();
       if (unsubMyBookings) unsubMyBookings();
       if (unsubAllBookings) unsubAllBookings();
+      if (unsubCustomerProfiles) unsubCustomerProfiles();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -3436,6 +3455,8 @@ function EkoNailsWorkspace() {
     city: string;
     district: string;
     address: string;
+    note?: string;
+    customAvatar?: string;
   }) => {
     if (!firebaseUser) return;
     const wasNew = !customerProfile;
@@ -3447,6 +3468,11 @@ function EkoNailsWorkspace() {
       city: params.city,
       district: params.district,
       address: params.address,
+      note: params.note ?? customerProfile?.note ?? '',
+      customAvatar:
+        params.customAvatar !== undefined
+          ? params.customAvatar
+          : customerProfile?.customAvatar ?? '',
     });
     setCustomerProfile(saved);
     setCustomerProfileLoaded(true);
@@ -4095,6 +4121,7 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'site_cms' ? (
             <SiteCmsView
               bookings={allPublicBookings}
+              customerAvatarsByUid={customerAvatarsByUid}
               portfolioItems={publicPortfolio}
               posts={publicPosts}
               telegramConfig={telegramConfig}

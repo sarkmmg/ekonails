@@ -1,19 +1,45 @@
 export const GEMINI_MODEL_FALLBACK_CHAIN = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-2.0-flash',
 ] as const;
 
-export const DEFAULT_GEMINI_FALLBACK_DELAY_MS = 350;
+export const DEFAULT_GEMINI_FALLBACK_DELAY_MS = 1000;
 
-const RETRYABLE_HTTP_STATUSES = new Set([404, 429, 502, 503, 504]);
+export const GEORGIAN_TRANSLIT_SYSTEM_RULE = [
+  'ქართული ტრანსლიტერაციის (ინგლისური/ლათინური ასოებით დაწერილი ქართულის) წესი:',
+  'მომხმარებლებმა შეიძლება მოგწერონ ქართული სიტყვები ლათინური კლავიატურით (მაგ.: "gamarjoba", "xval chawera minda", "saburtaloze gel laqi", "pedikuri ramdenia", "chemi nomeria 599...", "dges 4 stze", "manikuri gamodzaxebit", სადაც w=წ, ch=ჭ/ჩ, sh=შ, gh=ღ, kh/x=ხ, ts/c=ც/წ, dz=ძ, t=თ/ტ, k=ქ/კ, p=ფ/პ, j=ჯ, zh=ჟ).',
+  'ყოველთვის ზუსტად და თავისუფლად გაიგე ლათინური ასოებით დაწერილი ქართული შეტყობინებები — არასოდეს დაიბნე და არასოდეს სთხოვო მომხმარებელს კლავიატურის ან შრიფტის შეცვლა!',
+  'ლათინური ქართულით (translit) მოწერილ შეტყობინებებზე ყოველთვის უპასუხე ბუნებრივი, გამართული ქართული ანბანით (ქართულად).',
+  'თუ მომხმარებელი ნამდვილად წერს ინგლისურ ან რუსულ ენაზე (და არა ქართულ ტრანსლიტზე), ზრდილობიანად უპასუხე იმავე ენაზე.',
+].join('\n');
+
+const RETRYABLE_HTTP_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
 
 export type GeminiModelAttemptResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number | null; detail: string };
 
+export interface RawGeminiHistoryMessage {
+  id?: string;
+  role?: string;
+  text?: string;
+  isWelcome?: boolean;
+  isError?: boolean;
+}
+
+export type GeminiContentPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
+export interface SanitizedGeminiContent {
+  role: 'user' | 'model';
+  parts: GeminiContentPart[];
+}
+
 export function shouldFallbackGeminiAttempt(status: number | null): boolean {
   if (status === null || status === 0) return true; // transient network error
+  if (status >= 500 && status <= 599) return true;
   return RETRYABLE_HTTP_STATUSES.has(status);
 }
 
@@ -21,19 +47,147 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isStaticWelcomeOrErrorMessage(
+  msg: RawGeminiHistoryMessage,
+  welcomeTextNormalized?: string
+): boolean {
+  if (msg.isWelcome || msg.isError) return true;
+  const idLower = typeof msg.id === 'string' ? msg.id.trim().toLowerCase() : '';
+  if (
+    idLower.startsWith('welcome') ||
+    idLower.startsWith('greeting') ||
+    idLower.startsWith('err') ||
+    idLower.startsWith('error')
+  ) {
+    return true;
+  }
+  const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+  if (!text) return true;
+  if (
+    welcomeTextNormalized &&
+    msg.role !== 'user' &&
+    text === welcomeTextNormalized
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strictly sanitizes chat history + current user message for Gemini `contents`:
+ * 1. Excludes static welcome/greeting bubbles and error bubbles;
+ * 2. Maps roles strictly to `'user'` or `'model'` (never `'assistant'`);
+ * 3. Skips empty/whitespace-only text parts;
+ * 4. Merges consecutive same-role messages with `\n`;
+ * 5. Drops any leading `'model'` message so `contents[0]` is ALWAYS `'user'`;
+ * 6. Keeps only the last `maxMessages` (default 10) messages, ensuring `contents[0]` remains `'user'`.
+ */
+export function sanitizeGeminiContents(
+  history: ReadonlyArray<RawGeminiHistoryMessage> | null | undefined,
+  currentUserMessage?: string,
+  options?: {
+    maxMessages?: number;
+    maxCharsPerMessage?: number;
+    welcomeText?: string;
+  }
+): SanitizedGeminiContent[] {
+  const maxMessages = Math.max(1, options?.maxMessages ?? 10);
+  const maxChars = Math.max(100, options?.maxCharsPerMessage ?? 1200);
+  const welcomeTextNormalized = (options?.welcomeText || '').trim();
+
+  const normalized: Array<{ role: 'user' | 'model'; text: string }> = [];
+
+  if (Array.isArray(history)) {
+    for (const item of history) {
+      if (!item || typeof item !== 'object') continue;
+      if (isStaticWelcomeOrErrorMessage(item, welcomeTextNormalized)) continue;
+
+      const rawRole = typeof item.role === 'string' ? item.role.trim().toLowerCase() : '';
+      let mappedRole: 'user' | 'model' | null = null;
+      if (rawRole === 'user') {
+        mappedRole = 'user';
+      } else if (rawRole === 'model' || rawRole === 'assistant') {
+        mappedRole = 'model';
+      }
+      if (!mappedRole) continue;
+
+      const cleanText = typeof item.text === 'string' ? item.text.trim().slice(0, maxChars) : '';
+      if (!cleanText) continue;
+
+      normalized.push({ role: mappedRole, text: cleanText });
+    }
+  }
+
+  const trimmedCurrent =
+    typeof currentUserMessage === 'string' ? currentUserMessage.trim().slice(0, maxChars) : '';
+  if (trimmedCurrent) {
+    normalized.push({ role: 'user', text: trimmedCurrent });
+  }
+
+  // Merge consecutive same-role messages with `\n`
+  const merged: Array<{ role: 'user' | 'model'; text: string }> = [];
+  for (const entry of normalized) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === entry.role) {
+      prev.text = `${prev.text}\n${entry.text}`;
+    } else {
+      merged.push({ ...entry });
+    }
+  }
+
+  // Keep only the last N messages
+  let windowed = merged.slice(-maxMessages);
+
+  // Drop any leading 'model' message so contents[0] is ALWAYS 'user'
+  while (windowed.length > 0 && windowed[0].role !== 'user') {
+    windowed = windowed.slice(1);
+  }
+
+  return windowed.map((entry) => ({
+    role: entry.role,
+    parts: [{ text: entry.text }],
+  }));
+}
+
+/**
+ * Appends extra multimodal parts (images / attached file text) to the final 'user' turn
+ * without creating consecutive 'user' turns.
+ */
+export function appendPartsToLastUserContent(
+  contents: SanitizedGeminiContent[],
+  extraParts: GeminiContentPart[]
+): SanitizedGeminiContent[] {
+  if (!extraParts.length) return contents;
+  if (contents.length === 0) {
+    return [{ role: 'user', parts: [...extraParts] }];
+  }
+  const copy = contents.map((item) => ({
+    role: item.role,
+    parts: [...item.parts],
+  }));
+  const last = copy[copy.length - 1];
+  if (last.role === 'user') {
+    last.parts.push(...extraParts);
+  } else {
+    copy.push({ role: 'user', parts: [...extraParts] });
+  }
+  return copy;
+}
+
 /**
  * Tries Gemini models in priority order and silently falls back to the next model
- * (after a short pause) on HTTP 503, 429, 404, transient 5xx, or network errors.
+ * (after waiting `retryDelayMs`, default 1000ms) on HTTP 429, 503, 404, 5xx, or network errors.
  */
 export async function runWithGeminiModelFallback<T>(
   attempt: (model: string) => Promise<GeminiModelAttemptResult<T>>,
   models: readonly string[] = GEMINI_MODEL_FALLBACK_CHAIN,
-  options?: { retryDelayMs?: number }
+  options?: { retryDelayMs?: number; logPrefix?: string }
 ): Promise<GeminiModelAttemptResult<T>> {
   const retryDelayMs =
     typeof options?.retryDelayMs === 'number'
       ? Math.max(0, options.retryDelayMs)
       : DEFAULT_GEMINI_FALLBACK_DELAY_MS;
+  const logPrefix = options?.logPrefix || 'GeminiFallback';
 
   let lastFailure: { ok: false; status: number | null; detail: string } = {
     ok: false,
@@ -61,7 +215,14 @@ export async function runWithGeminiModelFallback<T>(
 
     lastFailure = result;
     const hasMoreModels = idx < models.length - 1;
-    if (!shouldFallbackGeminiAttempt(result.status)) {
+    const canFallback = shouldFallbackGeminiAttempt(result.status);
+
+    console.warn(
+      `[${logPrefix}] model=${model} failed (status=${result.status ?? 'network'}): ${result.detail}` +
+        (canFallback && hasMoreModels ? ` -> retrying next model after ${retryDelayMs}ms` : '')
+    );
+
+    if (!canFallback) {
       return result;
     }
 

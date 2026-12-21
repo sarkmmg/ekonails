@@ -297,6 +297,8 @@ export interface AssistantMessage {
   imagePreviewUrl?: string;
   attachments?: ChatAttachment[];
   cmsDraft?: AiCmsDraft | null;
+  isWelcome?: boolean;
+  isError?: boolean;
   createdAt: string;
 }
 
@@ -494,7 +496,7 @@ export interface PublicPost {
   updatedAt?: string;
 }
 
-export type PublicBookingStatus = 'pending' | 'confirmed' | 'rejected' | 'cancelled';
+export type PublicBookingStatus = 'pending' | 'confirmed' | 'completed' | 'rejected' | 'cancelled';
 export type PublicBookingSource = 'web_form' | 'ai_chat';
 
 export interface PublicBooking {
@@ -528,6 +530,8 @@ export interface CustomerProfile {
   city?: string;
   district?: string;
   address?: string;
+  note?: string;
+  customAvatar?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -588,6 +592,8 @@ export interface PublicAiMessage {
   role: 'user' | 'assistant';
   text: string;
   bookingDraft?: PublicAiBookingDraft | null;
+  isWelcome?: boolean;
+  isError?: boolean;
   createdAt: string;
 }
 

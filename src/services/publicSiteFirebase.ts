@@ -568,12 +568,51 @@ export async function loadCustomerProfileCloud(uid: string): Promise<CustomerPro
       city: String(data.city || 'თბილისი'),
       district: String(data.district || ''),
       address: String(data.address || ''),
+      note: typeof data.note === 'string' ? data.note : '',
+      customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
       createdAt: timestampToIso(data.createdAt),
       updatedAt: timestampToIso(data.updatedAt),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export function subscribeAllCustomerProfiles(
+  onProfiles: (profiles: CustomerProfile[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onProfiles([]);
+    return () => {};
+  }
+  const path = 'customer_profiles';
+  return onSnapshot(
+    query(collection(db, path), limit(200)),
+    (snap) => {
+      const profiles: CustomerProfile[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          email: String(data.email || ''),
+          name: String(data.name || ''),
+          phone: String(data.phone || ''),
+          city: String(data.city || 'თბილისი'),
+          district: String(data.district || ''),
+          address: String(data.address || ''),
+          note: typeof data.note === 'string' ? data.note : '',
+          customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
+          createdAt: timestampToIso(data.createdAt),
+          updatedAt: timestampToIso(data.updatedAt),
+        };
+      });
+      onProfiles(profiles);
+    },
+    (err) => {
+      if (onError) onError(err as Error);
+    }
+  );
 }
 
 export async function saveCustomerProfileCloud(
@@ -585,6 +624,12 @@ export async function saveCustomerProfileCloud(
     throw new Error('შეიყვანეთ სწორი ქართული ნომერი (მაგ: 599 12 34 56)');
   }
   const nowIso = new Date().toISOString();
+  const safeAvatar =
+    typeof profile.customAvatar === 'string' &&
+    profile.customAvatar.trim().startsWith('data:image/') &&
+    profile.customAvatar.trim().length <= 120000
+      ? profile.customAvatar.trim()
+      : '';
   const cleanProfile: CustomerProfile = {
     uid: profile.uid,
     email: clampStr(profile.email.trim().toLowerCase(), 160),
@@ -593,6 +638,8 @@ export async function saveCustomerProfileCloud(
     city: clampStr((profile.city || '').trim() || 'თბილისი', 80),
     district: clampStr((profile.district || '').trim(), 80),
     address: clampStr((profile.address || '').trim(), 200),
+    note: clampStr((profile.note || '').trim(), 500),
+    customAvatar: safeAvatar,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -619,6 +666,8 @@ export async function saveCustomerProfileCloud(
         city: cleanProfile.city,
         district: cleanProfile.district,
         address: cleanProfile.address,
+        note: cleanProfile.note,
+        customAvatar: cleanProfile.customAvatar,
         updatedAt: serverTimestamp(),
         ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
       },
@@ -631,7 +680,9 @@ export async function saveCustomerProfileCloud(
 }
 
 function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicBooking {
-  const status = (['pending', 'confirmed', 'rejected', 'cancelled'].includes(String(data.status))
+  const status = (['pending', 'confirmed', 'completed', 'rejected', 'cancelled'].includes(
+    String(data.status)
+  )
     ? data.status
     : 'pending') as PublicBookingStatus;
   const source: PublicBookingSource =

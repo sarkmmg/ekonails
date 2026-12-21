@@ -284,3 +284,82 @@ export async function compressImageToAvatarDataUrl(file: File): Promise<string> 
   }
 }
 
+export const CUSTOMER_AVATAR_SIZE = 300;
+export const MAX_CUSTOMER_AVATAR_LENGTH = 80000; // <= 80KB JPEG Data URL
+
+/**
+ * Center-crops and compresses a customer profile image into a crisp 300x300px JPEG Data URL (<= 80KB).
+ */
+export async function compressCustomerProfileAvatar(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('გთხოვთ აირჩიოთ მხოლოდ სურათის ფაილი (JPG, PNG, WebP).');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('სურათი ძალიან დიდია (მაქს. 15 MB).');
+  }
+
+  let source: CanvasImageSource;
+  let width: number;
+  let height: number;
+  let bitmapToClose: ImageBitmap | null = null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      bitmapToClose = bitmap;
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } catch {
+      const img = await loadImageElement(file);
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+    }
+  } else {
+    const img = await loadImageElement(file);
+    source = img;
+    width = img.naturalWidth || img.width;
+    height = img.naturalHeight || img.height;
+  }
+
+  try {
+    const crop = computeCenterSquareCrop(width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = CUSTOMER_AVATAR_SIZE;
+    canvas.height = CUSTOMER_AVATAR_SIZE;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('ფოტოს დამუშავება ვერ მოხერხდა ამ ბრაუზერში.');
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#FAF8F6';
+    ctx.fillRect(0, 0, CUSTOMER_AVATAR_SIZE, CUSTOMER_AVATAR_SIZE);
+    ctx.drawImage(
+      source,
+      crop.sx,
+      crop.sy,
+      crop.size,
+      crop.size,
+      0,
+      0,
+      CUSTOMER_AVATAR_SIZE,
+      CUSTOMER_AVATAR_SIZE
+    );
+
+    for (const q of [0.84, 0.76, 0.68, 0.6, 0.5, 0.42]) {
+      const candidate = sanitizeAvatarDataUrl(
+        canvas.toDataURL('image/jpeg', q),
+        MAX_CUSTOMER_AVATAR_LENGTH
+      );
+      if (candidate) return candidate;
+    }
+
+    throw new Error('ფოტოს შეკუმშვა ვერ შესრულდა — სცადეთ სხვა სურათი.');
+  } finally {
+    bitmapToClose?.close();
+  }
+}
+
+
