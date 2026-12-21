@@ -4,6 +4,7 @@ import {
   DEFAULT_PUBLIC_SITE_SETTINGS,
   SUPER_ADMIN_EMAIL,
   convertExternalImageUrl,
+  deriveEnabledTelegramChatIds,
   extractFirstImageUrlFromText,
   getPortfolioCategoryLabel,
   isAuthorizedAdminEmail,
@@ -11,6 +12,7 @@ import {
   renderTelegramTemplate,
   sanitizeAdminEmailsList,
   sanitizePublicSiteSettings,
+  sanitizeTelegramConfig,
 } from './cmsUtils';
 import {
   LEGACY_DEMO_CLIENT_NAMES,
@@ -197,6 +199,43 @@ describe('cmsUtils — Drive URLs, Phone Validation, Multi-Admin & Telegram Temp
         allowGuestBooking: false,
       }
     );
+  });
+
+  it('auto-migrates legacy Telegram chatIds (string[] and {id, label}[]) into recipients and derives enabled chatIds', () => {
+    const fromStrings = sanitizeTelegramConfig({
+      enabled: true,
+      botToken: '123:ABC',
+      chatIds: ['111111', '222222', '111111'],
+    });
+    assert.deepEqual(fromStrings.recipients, [
+      { chatId: '111111', name: 'მიმღები', enabled: true },
+      { chatId: '222222', name: 'მიმღები', enabled: true },
+    ]);
+    assert.deepEqual(fromStrings.chatIds, ['111111', '222222']);
+
+    const fromLegacyObjects = sanitizeTelegramConfig({
+      enabled: true,
+      chatIds: [
+        { id: '555', label: 'ეკო' },
+        { id: '777', label: '' },
+      ] as unknown as string[],
+    });
+    assert.deepEqual(fromLegacyObjects.recipients, [
+      { chatId: '555', name: 'ეკო', enabled: true },
+      { chatId: '777', name: 'მიმღები', enabled: true },
+    ]);
+    assert.deepEqual(fromLegacyObjects.chatIds, ['555', '777']);
+
+    const withToggledOff = sanitizeTelegramConfig({
+      enabled: true,
+      recipients: [
+        { chatId: '555', name: 'ეკო', enabled: true },
+        { chatId: '777', name: 'გიორგი', enabled: false },
+      ],
+    });
+    assert.equal(withToggledOff.recipients.length, 2);
+    assert.deepEqual(withToggledOff.chatIds, ['555']);
+    assert.deepEqual(deriveEnabledTelegramChatIds(withToggledOff.recipients), ['555']);
   });
 });
 

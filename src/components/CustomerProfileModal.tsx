@@ -21,6 +21,7 @@ import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
 import { CustomerProfile, PublicBooking, PublicBookingStatus } from '../types';
 import { compressCustomerProfileAvatar, getClientInitials } from '../utils/avatarUtils';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
+import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
 
 export interface SaveCustomerProfileInput {
   name: string;
@@ -122,14 +123,17 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     return [...CITY_PRESETS, ...rest];
   }, []);
 
+  const matchedProfile =
+    customerProfile && customerProfile.uid === firebaseUser.uid ? customerProfile : null;
+
   const hydrateFromProfile = () => {
-    const savedName = customerProfile?.name || firebaseUser.displayName || '';
-    const savedPhone = customerProfile?.phone || '';
-    const savedCity = (customerProfile?.city || 'თბილისი').trim() || 'თბილისი';
-    const savedDistrict = (customerProfile?.district || '').trim();
-    const savedAddress = customerProfile?.address || '';
-    const savedNote = customerProfile?.note || '';
-    const savedAvatar = customerProfile?.customAvatar || '';
+    const savedName = matchedProfile?.name || firebaseUser.displayName || '';
+    const savedPhone = matchedProfile?.phone || '';
+    const savedCity = (matchedProfile?.city || 'თბილისი').trim() || 'თბილისი';
+    const savedDistrict = (matchedProfile?.district || '').trim();
+    const savedAddress = matchedProfile?.address || '';
+    const savedNote = matchedProfile?.note || '';
+    const savedAvatar = matchedProfile?.customAvatar || '';
 
     setName(savedName);
     setPhone(savedPhone);
@@ -169,7 +173,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     setGooglePhotoBroken(false);
     hydrateFromProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTab, needsPhoneCompletion, customerProfile]);
+  }, [open, initialTab, needsPhoneCompletion, matchedProfile, firebaseUser.uid]);
 
   useEffect(() => {
     if (!open) return;
@@ -200,10 +204,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   }, [cityDistrictOptions, districtSelect, customDistrict]);
 
   const hasSavedValidPhone = Boolean(
-    customerProfile && normalizeGeorgianPhone(customerProfile.phone).valid
+    matchedProfile && normalizeGeorgianPhone(matchedProfile.phone).valid
   );
 
-  const displayName = name.trim() || customerProfile?.name || firebaseUser.displayName || 'მომხმარებელი';
+  const displayName = name.trim() || matchedProfile?.name || firebaseUser.displayName || 'მომხმარებელი';
   const effectiveAvatarSrc =
     avatarDraft || (!googlePhotoBroken && firebaseUser.photoURL ? firebaseUser.photoURL : '');
   const initials = getClientInitials(displayName);
@@ -222,14 +226,14 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
       const compressedDataUrl = await compressCustomerProfileAvatar(file);
       setAvatarDraft(compressedDataUrl);
 
-      if (hasSavedValidPhone && customerProfile) {
+      if (hasSavedValidPhone && matchedProfile) {
         await onSaveProfile({
-          name: customerProfile.name || firebaseUser.displayName || 'მომხმარებელი',
-          phone: customerProfile.phone,
-          city: customerProfile.city || 'თბილისი',
-          district: customerProfile.district || '',
-          address: customerProfile.address || '',
-          note: customerProfile.note || '',
+          name: matchedProfile.name || firebaseUser.displayName || 'მომხმარებელი',
+          phone: matchedProfile.phone,
+          city: matchedProfile.city || 'თბილისი',
+          district: matchedProfile.district || '',
+          address: matchedProfile.address || '',
+          note: matchedProfile.note || '',
           customAvatar: compressedDataUrl,
         });
         setSuccessMsg('პროფილის ფოტო წარმატებით განახლდა.');
@@ -237,7 +241,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         setSuccessMsg('ფოტო მზადაა — შეავსეთ ნომერი და დააჭირეთ „შენახვას“.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ფოტოს ატვირთვა ვერ მოხერხდა.');
+      setError(formatFriendlyFirestoreOrAuthErrorKa(err, 'ფოტოს ატვირთვა ვერ მოხერხდა.'));
     } finally {
       setAvatarBusy(false);
     }
@@ -248,21 +252,21 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     setSuccessMsg(null);
     setAvatarDraft('');
 
-    if (hasSavedValidPhone && customerProfile) {
+    if (hasSavedValidPhone && matchedProfile) {
       setAvatarBusy(true);
       try {
         await onSaveProfile({
-          name: customerProfile.name || firebaseUser.displayName || 'მომხმარებელი',
-          phone: customerProfile.phone,
-          city: customerProfile.city || 'თბილისი',
-          district: customerProfile.district || '',
-          address: customerProfile.address || '',
-          note: customerProfile.note || '',
+          name: matchedProfile.name || firebaseUser.displayName || 'მომხმარებელი',
+          phone: matchedProfile.phone,
+          city: matchedProfile.city || 'თბილისი',
+          district: matchedProfile.district || '',
+          address: matchedProfile.address || '',
+          note: matchedProfile.note || '',
           customAvatar: '',
         });
         setSuccessMsg('ფოტო წაიშალა და დაბრუნდა საწყისი ავატარი.');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'ფოტოს წაშლა ვერ მოხერხდა.');
+        setError(formatFriendlyFirestoreOrAuthErrorKa(err, 'ფოტოს წაშლა ვერ მოხერხდა.'));
       } finally {
         setAvatarBusy(false);
       }
@@ -301,7 +305,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'მონაცემების შენახვა ვერ მოხერხდა.');
+      setError(
+        formatFriendlyFirestoreOrAuthErrorKa(
+          err,
+          'მონაცემების შენახვა ვერ მოხერხდა. გთხოვთ სცადოთ კიდევ ერთხელ.'
+        )
+      );
     } finally {
       setBusy(false);
     }
@@ -322,7 +331,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
       await onCancelBooking(booking);
       setConfirmCancelId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'შეკვეთის გაუქმება ვერ მოხერხდა.');
+      setError(
+        formatFriendlyFirestoreOrAuthErrorKa(
+          err,
+          'შეკვეთის გაუქმება ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.'
+        )
+      );
     } finally {
       setCancellingId(null);
     }
@@ -405,13 +419,16 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">
           {error && (
-            <div className="mb-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 break-words [overflow-wrap:anywhere]">
+            <div
+              role="alert"
+              className="mb-4 w-full max-w-full whitespace-normal rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700 [overflow-wrap:anywhere] [word-break:break-word]"
+            >
               {error}
             </div>
           )}
 
           {successMsg && (
-            <div className="mb-4 flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 break-words [overflow-wrap:anywhere]">
+            <div className="mb-4 flex w-full max-w-full items-start gap-2 whitespace-normal rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium leading-relaxed text-emerald-800 [overflow-wrap:anywhere] [word-break:break-word]">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{successMsg}</span>
             </div>
@@ -531,10 +548,11 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       <input
                         type="text"
                         required
+                        autoComplete="off"
                         disabled={!isEditing}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder="მაგ: ნინო აბაშიძე"
+                        placeholder="მაგ: გიორგი გიორგაძე"
                         className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
                       />
                     </div>

@@ -44,6 +44,7 @@ import {
   TELEGRAM_TEMPLATE_VARIABLES,
   compressCmsImageFile,
   convertExternalImageUrl,
+  deriveEnabledTelegramChatIds,
   getPortfolioCategoryLabel,
   renderTelegramTemplate,
 } from '../utils/cmsUtils';
@@ -152,6 +153,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   const [newChatId, setNewChatId] = useState('');
   const [newChatLabel, setNewChatLabel] = useState('');
   const [tgSaving, setTgSaving] = useState(false);
+  const [tgToggleBusy, setTgToggleBusy] = useState<string | null>(null);
   const [tgDetectBusy, setTgDetectBusy] = useState(false);
   const [tgTestBusy, setTgTestBusy] = useState(false);
   const [tgFeedback, setTgFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -475,33 +477,136 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   };
 
   // --- Telegram Handlers ---
+  const handleToggleTelegramMaster = async () => {
+    if (tgEditing) {
+      setTgDraft((prev) => ({ ...prev, enabled: !prev.enabled }));
+      return;
+    }
+    if (tgToggleBusy) return;
+    const nextEnabled = !telegramConfig.enabled;
+    const nextConfig: TelegramConfig = {
+      ...telegramConfig,
+      enabled: nextEnabled,
+      chatIds: deriveEnabledTelegramChatIds(telegramConfig.recipients),
+    };
+    setTgToggleBusy('master');
+    setTgFeedback(null);
+    setTgDraft(nextConfig);
+    try {
+      await onSaveTelegramConfig(nextConfig);
+      setTgFeedback({
+        type: 'ok',
+        text: nextEnabled
+          ? '✓ ყველა Telegram შეტყობინება ჩართულია.'
+          : '✓ ყველა Telegram შეტყობინება გამორთულია.',
+      });
+    } catch (err) {
+      setTgDraft(telegramConfig);
+      setTgFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'შენახვა ვერ მოხერხდა.',
+      });
+    } finally {
+      setTgToggleBusy(null);
+    }
+  };
+
+  const handleToggleRecipientEnabled = async (chatId: string) => {
+    if (tgEditing) {
+      setTgDraft((prev) => {
+        const nextRecipients = prev.recipients.map((r) =>
+          r.chatId === chatId ? { ...r, enabled: !r.enabled } : r
+        );
+        return {
+          ...prev,
+          recipients: nextRecipients,
+          chatIds: deriveEnabledTelegramChatIds(nextRecipients),
+        };
+      });
+      return;
+    }
+
+    if (tgToggleBusy) return;
+    const target = telegramConfig.recipients.find((r) => r.chatId === chatId);
+    if (!target) return;
+
+    const nextEnabled = !target.enabled;
+    const nextRecipients = telegramConfig.recipients.map((r) =>
+      r.chatId === chatId ? { ...r, enabled: nextEnabled } : r
+    );
+    const nextConfig: TelegramConfig = {
+      ...telegramConfig,
+      recipients: nextRecipients,
+      chatIds: deriveEnabledTelegramChatIds(nextRecipients),
+    };
+
+    setTgToggleBusy(chatId);
+    setTgFeedback(null);
+    setTgDraft(nextConfig);
+    try {
+      await onSaveTelegramConfig(nextConfig);
+      setTgFeedback({
+        type: 'ok',
+        text: nextEnabled
+          ? `✓ „${target.name || 'მიმღები'}“ ჩართულია — Telegram შეტყობინებებს მიიღებს.`
+          : `✓ „${target.name || 'მიმღები'}“ გამორთულია — შეტყობინებები აღარ გაეგზავნება.`,
+      });
+    } catch (err) {
+      setTgDraft(telegramConfig);
+      setTgFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'შენახვა ვერ მოხერხდა.',
+      });
+    } finally {
+      setTgToggleBusy(null);
+    }
+  };
+
+  const handleRenameChatRecipient = (chatId: string, name: string) => {
+    setTgDraft((prev) => ({
+      ...prev,
+      recipients: prev.recipients.map((r) =>
+        r.chatId === chatId ? { ...r, name: name.slice(0, 80) } : r
+      ),
+    }));
+  };
+
   const handleAddChatRecipient = () => {
     const cleanId = newChatId.trim();
     if (!cleanId) return;
-    if (tgDraft.chatIds.some((c) => c.id === cleanId)) {
+    if (tgDraft.recipients.some((r) => r.chatId === cleanId)) {
       setNewChatId('');
       setNewChatLabel('');
       return;
     }
-    setTgDraft((prev) => ({
-      ...prev,
-      chatIds: [
-        ...prev.chatIds,
+    setTgDraft((prev) => {
+      const nextRecipients = [
+        ...prev.recipients,
         {
-          id: cleanId,
-          label: newChatLabel.trim() || `მიმღები ${prev.chatIds.length + 1}`,
+          chatId: cleanId,
+          name: newChatLabel.trim() || 'მიმღები',
+          enabled: true,
         },
-      ],
-    }));
+      ];
+      return {
+        ...prev,
+        recipients: nextRecipients,
+        chatIds: deriveEnabledTelegramChatIds(nextRecipients),
+      };
+    });
     setNewChatId('');
     setNewChatLabel('');
   };
 
   const handleRemoveChatRecipient = (chatId: string) => {
-    setTgDraft((prev) => ({
-      ...prev,
-      chatIds: prev.chatIds.filter((c) => c.id !== chatId),
-    }));
+    setTgDraft((prev) => {
+      const nextRecipients = prev.recipients.filter((r) => r.chatId !== chatId);
+      return {
+        ...prev,
+        recipients: nextRecipients,
+        chatIds: deriveEnabledTelegramChatIds(nextRecipients),
+      };
+    });
   };
 
   const handleInsertTemplateVar = (token: string) => {
@@ -533,13 +638,30 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
         return;
       }
       setTgDraft((prev) => {
-        const map = new Map(prev.chatIds.map((c) => [c.id, c]));
+        const map = new Map(prev.recipients.map((r) => [r.chatId, r]));
         for (const item of discovered) {
-          if (!map.has(item.id)) {
-            map.set(item.id, { id: item.id, label: item.label });
+          const cleanId = item.id.trim();
+          if (!cleanId) continue;
+          const existing = map.get(cleanId);
+          if (!existing) {
+            map.set(cleanId, {
+              chatId: cleanId,
+              name: item.label?.trim() || 'მიმღები',
+              enabled: true,
+            });
+          } else if (
+            (!existing.name || existing.name === 'მიმღები') &&
+            item.label?.trim()
+          ) {
+            map.set(cleanId, { ...existing, name: item.label.trim() });
           }
         }
-        return { ...prev, chatIds: Array.from(map.values()) };
+        const nextRecipients = Array.from(map.values());
+        return {
+          ...prev,
+          recipients: nextRecipients,
+          chatIds: deriveEnabledTelegramChatIds(nextRecipients),
+        };
       });
       setTgFeedback({
         type: 'ok',
@@ -554,7 +676,11 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     setTgSaving(true);
     setTgFeedback(null);
     try {
-      await onSaveTelegramConfig(tgDraft);
+      const syncedDraft: TelegramConfig = {
+        ...tgDraft,
+        chatIds: deriveEnabledTelegramChatIds(tgDraft.recipients),
+      };
+      await onSaveTelegramConfig(syncedDraft);
       setTgEditing(false);
       setTgFeedback({ type: 'ok', text: '✓ Telegram პარამეტრები შენახულია ღრუბელში.' });
     } catch (err) {
@@ -571,8 +697,12 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     setTgTestBusy(true);
     setTgFeedback(null);
     try {
+      const activeConfig = tgEditing ? tgDraft : telegramConfig;
       const res = await sendTelegramTestMessage({
-        config: tgDraft,
+        config: {
+          ...activeConfig,
+          chatIds: deriveEnabledTelegramChatIds(activeConfig.recipients),
+        },
         apiBaseUrl: waApiBaseUrl,
         apiKey: waApiKey,
       });
@@ -1502,23 +1632,53 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
 
           <div className="mt-5 space-y-5">
             {/* Master Enabled Toggle */}
-            <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/50">
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  Telegram შეტყობინებები
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  გამორთვისას საიტიდან Telegram-ში შეტყობინებები აღარ გაიგზავნება
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    ყველა Telegram შეტყობინება აქტიურია
+                  </p>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      tgDraft.enabled
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {tgToggleBusy === 'master'
+                      ? 'ინახება...'
+                      : tgDraft.enabled
+                        ? 'ჩართულია'
+                        : 'გამორთულია'}
+                  </span>
+                  {!tgEditing && (
+                    <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                      მყისიერი გადართვა
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  გამორთვისას Telegram-ში შეტყობინებები ერთიანად შეჩერდება ყველა მიმღებისთვის.
                 </p>
               </div>
-              <input
-                type="checkbox"
-                disabled={!tgEditing}
-                checked={tgDraft.enabled}
-                onChange={(e) => setTgDraft((prev) => ({ ...prev, enabled: e.target.checked }))}
-                className="h-5 w-5 accent-rose-600 disabled:opacity-60"
-              />
-            </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tgDraft.enabled}
+                aria-label="ყველა Telegram შეტყობინება აქტიურია"
+                disabled={tgToggleBusy !== null}
+                onClick={() => void handleToggleTelegramMaster()}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500/40 ${
+                  tgDraft.enabled ? 'bg-rose-600' : 'bg-slate-300 dark:bg-slate-600'
+                } ${tgToggleBusy !== null ? 'cursor-wait opacity-60' : 'cursor-pointer'}`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    tgDraft.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
 
             {/* Bot Token */}
             <div>
@@ -1545,82 +1705,174 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
               </div>
             </div>
 
-            {/* Multi-recipient Chat IDs + Auto-Detect */}
-            <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">
-                    მიმღები Chat ID-ები ({tgDraft.chatIds.length})
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    შეგიძლიათ დაამატოთ რამდენიმე მიმღები (ეკო, ადმინისტრატორი და ა.შ.)
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={!tgEditing || tgDetectBusy}
-                  onClick={() => void handleDetectChats()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
-                >
-                  <Search className="h-3.5 w-3.5" />
-                  <span>{tgDetectBusy ? 'ეძებს...' : 'Chat ID-ის ავტო-პოვნა'}</span>
-                </button>
-              </div>
-
-              {tgDraft.chatIds.length > 0 && (
-                <div className="space-y-2">
-                  {tgDraft.chatIds.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"
-                    >
-                      <div>
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {item.label}
-                        </span>
-                        <span className="ml-2 font-mono text-slate-500">{item.id}</span>
+            {/* Multi-recipient Chat IDs + Per-Recipient Toggle Switches + Auto-Detect */}
+            {(() => {
+              const enabledRecipientsCount = tgDraft.recipients.filter((r) => r.enabled).length;
+              return (
+                <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          მიმღები Chat ID-ები ({enabledRecipientsCount}/{tgDraft.recipients.length}{' '}
+                          აქტიური)
+                        </p>
+                        {!tgEditing && tgDraft.recipients.length > 0 && (
+                          <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                            ინდივიდუალური გადართვა
+                          </span>
+                        )}
                       </div>
-                      {tgEditing && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveChatRecipient(item.id)}
-                          className="rounded-lg p-1 text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        ჩართეთ ან გამორთეთ თითოეული მიმღები დამოუკიდებლად — შეტყობინებები მხოლოდ ჩართულებს გაეგზავნებათ.
+                      </p>
                     </div>
-                  ))}
-                </div>
-              )}
+                    <button
+                      type="button"
+                      disabled={!tgEditing || tgDetectBusy}
+                      onClick={() => void handleDetectChats()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                      <span>{tgDetectBusy ? 'ეძებს...' : 'Chat ID-ის ავტო-პოვნა'}</span>
+                    </button>
+                  </div>
 
-              {tgEditing && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={newChatId}
-                    onChange={(e) => setNewChatId(e.target.value)}
-                    placeholder="Chat ID (მაგ: 512345678)"
-                    className="w-44 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <input
-                    type="text"
-                    value={newChatLabel}
-                    onChange={(e) => setNewChatLabel(e.target.value)}
-                    placeholder="სახელი (მაგ: ეკო)"
-                    className="min-w-[140px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddChatRecipient}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>დამატება</span>
-                  </button>
+                  {tgDraft.recipients.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400">
+                      მიმღები ჯერ არ არის დამატებული — დააჭირეთ „რედაქტირებას“ და გამოიყენეთ „Chat ID-ის ავტო-პოვნა“ ან დაამატეთ ხელით.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {tgDraft.recipients.map((item) => {
+                        const isBusy = tgToggleBusy === item.chatId;
+                        return (
+                          <div
+                            key={item.chatId}
+                            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs transition-colors ${
+                              item.enabled
+                                ? 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800/70'
+                                : 'border-slate-200/70 bg-slate-50/80 opacity-75 dark:border-slate-800 dark:bg-slate-900/50'
+                            }`}
+                          >
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                              {tgEditing ? (
+                                <input
+                                  type="text"
+                                  value={item.name}
+                                  onChange={(e) =>
+                                    handleRenameChatRecipient(item.chatId, e.target.value)
+                                  }
+                                  placeholder="მიმღები (მაგ: ეკო)"
+                                  aria-label={`მიმღების სახელი ${item.chatId}`}
+                                  className="w-36 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 outline-none focus:border-rose-500 dark:border-slate-600 dark:bg-slate-900 dark:text-white sm:w-44"
+                                />
+                              ) : (
+                                <span
+                                  className={`font-bold ${
+                                    item.enabled
+                                      ? 'text-slate-900 dark:text-white'
+                                      : 'text-slate-500 line-through dark:text-slate-400'
+                                  }`}
+                                >
+                                  {item.name || 'მიმღები'}
+                                </span>
+                              )}
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                {item.chatId}
+                              </span>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                  item.enabled
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {isBusy
+                                  ? 'ინახება...'
+                                  : item.enabled
+                                    ? 'აქტიურია'
+                                    : 'გამორთულია'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={item.enabled}
+                                aria-label={`${item.name || 'მიმღები'} (${item.chatId}) შეტყობინებები`}
+                                disabled={tgToggleBusy !== null}
+                                onClick={() => void handleToggleRecipientEnabled(item.chatId)}
+                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500/40 ${
+                                  item.enabled
+                                    ? 'bg-emerald-500'
+                                    : 'bg-slate-300 dark:bg-slate-600'
+                                } ${tgToggleBusy !== null ? 'cursor-wait opacity-60' : 'cursor-pointer'}`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                                    item.enabled ? 'translate-x-6' : 'translate-x-1'
+                                  }`}
+                                />
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={!tgEditing}
+                                onClick={() => handleRemoveChatRecipient(item.chatId)}
+                                title={
+                                  tgEditing
+                                    ? 'მიმღების წაშლა'
+                                    : 'წასაშლელად დააჭირეთ „რედაქტირებას“'
+                                }
+                                aria-label={`წაშლა ${item.name || item.chatId}`}
+                                className="rounded-lg p-1.5 text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-rose-950/50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {tgDraft.recipients.length > 0 && enabledRecipientsCount === 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                      ყველა მიმღები გამორთულია — შეტყობინებები არავის გაეგზავნება, სანამ მინიმუმ ერთ მიმღებს არ ჩართავთ.
+                    </div>
+                  )}
+
+                  {tgEditing && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={newChatLabel}
+                        onChange={(e) => setNewChatLabel(e.target.value)}
+                        placeholder="სახელი (არასავალდებულო, მაგ: ეკო)"
+                        className="min-w-[160px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <input
+                        type="text"
+                        value={newChatId}
+                        onChange={(e) => setNewChatId(e.target.value)}
+                        placeholder="Chat ID (მაგ: 512345678)"
+                        className="w-48 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddChatRecipient}
+                        className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-rose-600"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>დამატება</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {/* Event Toggles */}
             <div>

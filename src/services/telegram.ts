@@ -166,15 +166,35 @@ export async function sendTelegramTestMessage(params: {
   const baseUrl = resolveTelegramApiBase(params.apiBaseUrl);
   const apiKey = resolveTelegramApiKey(params.apiKey);
 
-  const chatIds: string[] = params.config.chatIds
-    .map((c: TelegramRecipient) => c.id.trim())
-    .filter(Boolean);
+  const recipients: TelegramRecipient[] = Array.isArray(params.config.recipients)
+    ? params.config.recipients
+    : [];
 
-  if (chatIds.length === 0) {
-    return {
-      ok: false,
-      error: 'ჯერ დაამატეთ მინიმუმ ერთი მიმღების Chat ID.',
-    };
+  let chatIds: string[] = [];
+  if (recipients.length > 0) {
+    chatIds = recipients
+      .filter((r) => r.enabled)
+      .map((r) => String(r.chatId || '').trim())
+      .filter(Boolean);
+
+    if (chatIds.length === 0) {
+      return {
+        ok: false,
+        error:
+          'ყველა მიმღები გამორთულია — სატესტო შეტყობინების გასაგზავნად ჩართეთ მინიმუმ ერთი მიმღები.',
+      };
+    }
+  } else {
+    chatIds = (Array.isArray(params.config.chatIds) ? params.config.chatIds : [])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean);
+
+    if (chatIds.length === 0) {
+      return {
+        ok: false,
+        error: 'ჯერ დაამატეთ მინიმუმ ერთი მიმღების Chat ID.',
+      };
+    }
   }
 
   try {

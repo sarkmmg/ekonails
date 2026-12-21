@@ -544,14 +544,16 @@ export interface AdminsConfig {
 export type TelegramEventKey = 'new_booking' | 'new_registration' | 'booking_cancelled';
 
 export interface TelegramRecipient {
-  id: string;
-  label: string;
+  chatId: string;
+  name: string;
+  enabled: boolean;
 }
 
 export interface TelegramConfig {
   enabled: boolean;
   botToken: string;
-  chatIds: TelegramRecipient[];
+  recipients: TelegramRecipient[];
+  chatIds: string[];
   template: string;
   events: Record<TelegramEventKey, boolean>;
   updatedAt?: string;

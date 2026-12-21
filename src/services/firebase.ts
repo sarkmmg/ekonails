@@ -42,6 +42,7 @@ import { buildCloudSettingsPayload, normalizeUserSettings } from '../utils/setti
 import {
   FirebaseAppletConfig,
   isNativeGoogleCancelError,
+  isRestrictedPopupBrowser,
   resolveFirebaseConfig,
   resolveGoogleWebClientId,
   shouldFallbackToRedirect,
@@ -133,6 +134,7 @@ function ensureFirebaseInit() {
     db = initializeFirestore(
       app,
       {
+        experimentalAutoDetectLongPolling: true,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -140,7 +142,17 @@ function ensureFirebaseInit() {
       databaseId
     );
   } catch {
-    db = getFirestore(app, databaseId);
+    try {
+      db = initializeFirestore(
+        app,
+        {
+          experimentalAutoDetectLongPolling: true,
+        },
+        databaseId
+      );
+    } catch {
+      db = getFirestore(app, databaseId);
+    }
   }
 
   void testConnection();
@@ -155,6 +167,18 @@ async function testConnection() {
       console.error('Please check your Firebase configuration.');
     }
   }
+}
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  if (code === 'unavailable' || code === 'firestore/unavailable') {
+    return true;
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /client is offline|could not reach cloud firestore backend/i.test(msg);
 }
 
 export function handleFirestoreError(
@@ -222,18 +246,23 @@ export async function consumeGoogleRedirectResult(): Promise<{
   if (!auth) {
     return { user: null, accessToken: null };
   }
-  const result = await getRedirectResult(auth);
-  if (!result) {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result) {
+      return { user: null, accessToken: cachedGoogleAccessToken };
+    }
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedGoogleAccessToken = credential.accessToken;
+    }
+    return {
+      user: result.user,
+      accessToken: cachedGoogleAccessToken,
+    };
+  } catch (err) {
+    console.warn('[FirebaseAuth] getRedirectResult failed safely:', err);
     return { user: null, accessToken: cachedGoogleAccessToken };
   }
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (credential?.accessToken) {
-    cachedGoogleAccessToken = credential.accessToken;
-  }
-  return {
-    user: result.user,
-    accessToken: cachedGoogleAccessToken,
-  };
 }
 
 async function signInWithGoogleNative(
@@ -344,6 +373,15 @@ export async function signInWithGoogle(
   }
   if (requestDriveScope) {
     provider.addScope('https://www.googleapis.com/auth/drive.appdata');
+  }
+
+  if (isRestrictedPopupBrowser()) {
+    await signInWithRedirect(auth, provider);
+    return {
+      user: null,
+      accessToken: null,
+      redirected: true,
+    };
   }
 
   try {
@@ -467,6 +505,9 @@ export async function loadUserSettingsCloud(
 
     return null;
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, prefsPath);
   }
 }

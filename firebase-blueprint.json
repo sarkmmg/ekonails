@@ -146,12 +146,13 @@
     },
     "TelegramConfig": {
       "title": "TelegramConfig",
-      "description": "Admin-only Telegram bot token, recipients, template, and notification event toggles.",
+      "description": "Admin-only Telegram bot token, per-recipient enabled toggles, derived enabled chatIds array, template, and notification event toggles.",
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
         "botToken": { "type": "string", "maxLength": 200 },
-        "chatIds": { "type": "array", "description": "Up to 15 Telegram recipient chat objects" },
+        "recipients": { "type": "array", "description": "Up to 15 Telegram recipient objects ({ chatId, name, enabled })" },
+        "chatIds": { "type": "array", "description": "Up to 15 derived enabled Telegram chat ID strings for backend compatibility" },
         "template": { "type": "string", "maxLength": 1500 },
         "events": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }

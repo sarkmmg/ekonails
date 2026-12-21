@@ -4,6 +4,7 @@ import {
   PublicSiteSettings,
   TelegramConfig,
   TelegramEventKey,
+  TelegramRecipient,
 } from '../types';
 
 export const SUPER_ADMIN_EMAIL = 'sarkmmg@gmail.com';
@@ -55,6 +56,7 @@ export const DEFAULT_TELEGRAM_TEMPLATE =
 export const DEFAULT_TELEGRAM_CONFIG: TelegramConfig = {
   enabled: false,
   botToken: '',
+  recipients: [],
   chatIds: [],
   template: DEFAULT_TELEGRAM_TEMPLATE,
   events: {
@@ -308,29 +310,75 @@ export function renderTelegramTemplate(
   });
 }
 
-export function sanitizeTelegramConfig(raw: Partial<TelegramConfig> | null | undefined): TelegramConfig {
-  const eventsRaw = (raw?.events || {}) as Partial<Record<TelegramEventKey, boolean>>;
-  const chatIdsRaw = Array.isArray(raw?.chatIds) ? raw.chatIds : [];
+export function deriveEnabledTelegramChatIds(
+  recipients: readonly TelegramRecipient[]
+): string[] {
   const seen = new Set<string>();
-  const chatIds = chatIdsRaw
-    .map((item) => ({
-      id: String(item?.id || '').trim().slice(0, 64),
-      label: String(item?.label || '').trim().slice(0, 80),
-    }))
-    .filter((item) => {
-      if (!item.id || seen.has(item.id)) return false;
-      seen.add(item.id);
-      return true;
-    })
-    .slice(0, 15);
+  const out: string[] = [];
+  for (const item of recipients) {
+    const id = String(item?.chatId || '').trim().slice(0, 64);
+    if (!item?.enabled || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function sanitizeTelegramConfig(
+  raw: Partial<TelegramConfig> | Record<string, unknown> | null | undefined
+): TelegramConfig {
+  const rawObj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const eventsRaw = (
+    rawObj.events && typeof rawObj.events === 'object' ? rawObj.events : {}
+  ) as Partial<Record<TelegramEventKey, boolean>>;
+
+  const hasExplicitRecipients = Array.isArray(rawObj.recipients);
+  const sourceList: unknown[] = hasExplicitRecipients
+    ? (rawObj.recipients as unknown[])
+    : Array.isArray(rawObj.chatIds)
+      ? (rawObj.chatIds as unknown[])
+      : [];
+
+  const seen = new Set<string>();
+  const recipients: TelegramRecipient[] = [];
+
+  for (const entry of sourceList) {
+    if (recipients.length >= 15) break;
+    if (typeof entry === 'string' || typeof entry === 'number') {
+      const chatId = String(entry).trim().slice(0, 64);
+      if (!chatId || seen.has(chatId)) continue;
+      seen.add(chatId);
+      recipients.push({
+        chatId,
+        name: 'მიმღები',
+        enabled: true,
+      });
+      continue;
+    }
+    if (entry && typeof entry === 'object') {
+      const rec = entry as Record<string, unknown>;
+      const chatId = String(rec.chatId ?? rec.id ?? '').trim().slice(0, 64);
+      if (!chatId || seen.has(chatId)) continue;
+      seen.add(chatId);
+      const rawName = String(rec.name ?? rec.label ?? '').trim().slice(0, 80);
+      recipients.push({
+        chatId,
+        name: rawName || 'მიმღები',
+        enabled: rec.enabled !== false,
+      });
+    }
+  }
+
+  const chatIds = deriveEnabledTelegramChatIds(recipients);
 
   return {
-    enabled: Boolean(raw?.enabled),
-    botToken: String(raw?.botToken || '').trim().slice(0, 200),
+    enabled: Boolean(rawObj.enabled),
+    botToken: String(rawObj.botToken || '').trim().slice(0, 200),
+    recipients,
     chatIds,
     template:
-      typeof raw?.template === 'string' && raw.template.trim()
-        ? raw.template.slice(0, 1500)
+      typeof rawObj.template === 'string' && rawObj.template.trim()
+        ? rawObj.template.slice(0, 1500)
         : DEFAULT_TELEGRAM_TEMPLATE,
     events: {
       new_booking: eventsRaw.new_booking !== false,

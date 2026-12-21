@@ -70,7 +70,6 @@ import {
   deletePublicPortfolioItemCloud,
   deletePublicPostCloud,
   loadCustomerProfileCloud,
-  loadTelegramConfigCloud,
   PublicServiceCatalogItem,
   saveAdminEmailsCloud,
   saveCustomerProfileCloud,
@@ -87,12 +86,14 @@ import {
   subscribePublicPosts,
   subscribePublicServices,
   subscribePublicSiteSettings,
+  subscribeTelegramConfigCloud,
   syncPublicServicesCloud,
   updatePublicBookingStatusCloud,
 } from './services/publicSiteFirebase';
 import { notifyTelegramEvent } from './services/telegram';
 import {
   DEFAULT_TELEGRAM_CONFIG,
+  SUPER_ADMIN_EMAIL,
   loadCachedPublicAiConfig,
   loadCachedPublicSiteSettings,
   normalizeGeorgianPhone,
@@ -438,6 +439,7 @@ function EkoNailsWorkspace() {
   // Public Website vs Private Admin App routing & Multi-Admin state
   const [webViewMode, setWebViewMode] = useState<'public' | 'admin'>('public');
   const [isAdminUser, setIsAdminUser] = useState<boolean>(() => isNativePlatformSafe());
+  const [adminAccessResolved, setAdminAccessResolved] = useState<boolean>(true);
   const [adminEmails, setAdminEmails] = useState<string[]>([]);
   const [publicPortfolio, setPublicPortfolio] = useState<PublicPortfolioItem[]>([]);
   const [publicPosts, setPublicPosts] = useState<PublicPost[]>([]);
@@ -705,6 +707,7 @@ function EkoNailsWorkspace() {
     let unsubMyBookings: (() => void) | null = null;
     let unsubAllBookings: (() => void) | null = null;
     let unsubCustomerProfiles: (() => void) | null = null;
+    let unsubTelegramConfig: (() => void) | null = null;
     let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
@@ -950,10 +953,15 @@ function EkoNailsWorkspace() {
         unsubCustomerProfiles();
         unsubCustomerProfiles = null;
       }
+      if (unsubTelegramConfig) {
+        unsubTelegramConfig();
+        unsubTelegramConfig = null;
+      }
 
       if (!user) {
         setCustomerProfile(null);
         setCustomerProfileLoaded(true);
+        setAdminAccessResolved(true);
         setMyPublicBookings([]);
         setAllPublicBookings([]);
         setCustomerAvatarsByUid({});
@@ -966,7 +974,20 @@ function EkoNailsWorkspace() {
         return;
       }
 
-      // 1. Load customer profile & own bookings for every signed-in user
+      // 0. Recognize Super Admin (`sarkmmg@gmail.com`) IMMEDIATELY before ANY Firestore read
+      const cleanEmail = (user.email || '').trim().toLowerCase();
+      const isSuperAdminImmediate = cleanEmail === SUPER_ADMIN_EMAIL;
+      const nativeModeImmediate = isNativePlatformSafe();
+      if (isSuperAdminImmediate || nativeModeImmediate) {
+        setIsAdminUser(true);
+        setAdminAccessResolved(true);
+      } else {
+        setIsAdminUser(false);
+        setAdminAccessResolved(false);
+      }
+
+      // 1. Load customer profile & own bookings for every signed-in user (never block login on error)
+      setCustomerProfile(null);
       setCustomerProfileLoaded(false);
       void loadCustomerProfileCloud(user.uid)
         .then((prof) => {
@@ -984,23 +1005,30 @@ function EkoNailsWorkspace() {
         if (currentEpoch === authEpoch) setMyPublicBookings(items);
       });
 
-      // 2. Check Admin Authorization (Super Admin or Firestore config/admins)
-      void checkAndLoadAdminAccess(user.email, Boolean(user.emailVerified)).then((access) => {
-        if (currentEpoch !== authEpoch) return;
-        const nativeMode = isNativePlatformSafe();
-        const authorizedAdmin = nativeMode || access.isAdmin;
-        setIsAdminUser(authorizedAdmin);
-        setAdminEmails(access.emails);
+      // 2. Check Admin Authorization (Super Admin or Firestore config/admins — wrapped safely)
+      void checkAndLoadAdminAccess(user.email, Boolean(user.emailVerified))
+        .catch(() => ({
+          isAdmin: isSuperAdminImmediate,
+          isSuperAdmin: isSuperAdminImmediate,
+          emails: [] as string[],
+        }))
+        .then((access) => {
+          if (currentEpoch !== authEpoch) return;
+          const nativeMode = isNativePlatformSafe();
+          const authorizedAdmin = nativeMode || isSuperAdminImmediate || access.isAdmin;
+          setIsAdminUser(authorizedAdmin);
+          setAdminEmails(access.emails);
+          setAdminAccessResolved(true);
 
-        if (!authorizedAdmin) {
-          setWebViewMode('public');
-          return;
-        }
+          if (!authorizedAdmin) {
+            setWebViewMode('public');
+            return;
+          }
 
-        // 3. ONLY authorized admins (or native Android APK) attach private studio listeners & CMS admin streams
-        unsubAllBookings = subscribeAllPublicBookings((items) => {
-          if (currentEpoch === authEpoch) setAllPublicBookings(items);
-        });
+          // 3. ONLY authorized admins (or native Android APK) attach private studio listeners & CMS admin streams
+          unsubAllBookings = subscribeAllPublicBookings((items) => {
+            if (currentEpoch === authEpoch) setAllPublicBookings(items);
+          });
         unsubCustomerProfiles = subscribeAllCustomerProfiles((profiles) => {
           if (currentEpoch !== authEpoch) return;
           const map: Record<string, string> = {};
@@ -1012,11 +1040,9 @@ function EkoNailsWorkspace() {
           setCustomerAvatarsByUid(map);
         });
 
-        void loadTelegramConfigCloud()
-          .then((cfg) => {
-            if (currentEpoch === authEpoch) setTelegramConfig(cfg);
-          })
-          .catch(() => {});
+        unsubTelegramConfig = subscribeTelegramConfigCloud((cfg) => {
+          if (currentEpoch === authEpoch) setTelegramConfig(cfg);
+        });
 
         const localCurrent = settingsRef.current;
         void loadUserSettingsCloud(user.uid, localCurrent.theme)
@@ -1173,6 +1199,7 @@ function EkoNailsWorkspace() {
       if (unsubMyBookings) unsubMyBookings();
       if (unsubAllBookings) unsubAllBookings();
       if (unsubCustomerProfiles) unsubCustomerProfiles();
+      if (unsubTelegramConfig) unsubTelegramConfig();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -1225,6 +1252,19 @@ function EkoNailsWorkspace() {
 
   const handleSignOutGoogle = async () => {
     await signOutGoogle();
+    const nativeFallback = isNativePlatformSafe();
+    setFirebaseUser(null);
+    setCustomerProfile(null);
+    setCustomerProfileLoaded(true);
+    setAdminAccessResolved(true);
+    setMyPublicBookings([]);
+    setAllPublicBookings([]);
+    setCustomerAvatarsByUid({});
+    setAdminEmails([]);
+    setIsAdminUser(nativeFallback);
+    if (!nativeFallback) {
+      setWebViewMode('public');
+    }
     setSettings((prev) => ({ ...prev, googleCalendarSync: false }));
     showToast('გამოსვლა შესრულდა', 'info');
   };
@@ -3407,7 +3447,10 @@ function EkoNailsWorkspace() {
 
   // --- Public Customer Website Auth, Profile & Booking Handlers ---
   const handlePublicGoogleSignIn = async () => {
-    await signInCustomerWithGoogle();
+    const res = await signInCustomerWithGoogle();
+    if (res.redirected) {
+      showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
+    }
   };
 
   const handlePublicEmailSignIn = async (email: string, password: string) => {
@@ -3805,6 +3848,7 @@ function EkoNailsWorkspace() {
       <PublicWebsiteView
         firebaseUser={firebaseUser}
         isAdmin={isAdminUser}
+        adminAccessResolved={adminAccessResolved}
         onOpenAdminPanel={() => setWebViewMode('admin')}
         siteSettings={publicSiteSettings}
         publicAiConfig={publicAiConfig}

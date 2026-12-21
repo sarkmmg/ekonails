@@ -263,11 +263,12 @@ service cloud.firestore {
 
     function isValidTelegramConfig(data) {
       return data.keys().hasAll(['enabled', 'botToken', 'chatIds', 'template', 'events', 'updatedAt'])
-        && data.keys().hasOnly(['enabled', 'botToken', 'chatIds', 'template', 'events', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'botToken', 'recipients', 'chatIds', 'template', 'events', 'updatedAt'])
         && data.enabled is bool
         && data.botToken is string && data.botToken.size() <= 200
+        && (!('recipients' in data) || (data.recipients is list && data.recipients.size() <= 15 && (data.recipients.size() == 0 || data.recipients[0] is map)))
         && data.chatIds is list && data.chatIds.size() <= 15
-        && (data.chatIds.size() == 0 || data.chatIds[0] is map)
+        && (data.chatIds.size() == 0 || data.chatIds[0] is string || data.chatIds[0] is map)
         && data.template is string && data.template.size() <= 1500
         && data.events is map
         && data.events.keys().hasOnly(['new_booking', 'new_registration', 'booking_cancelled'])
@@ -615,7 +616,7 @@ service cloud.firestore {
             configId == 'telegram'
             && isValidTelegramConfig(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'enabled', 'botToken', 'chatIds', 'template', 'events', 'updatedAt'
+              'enabled', 'botToken', 'recipients', 'chatIds', 'template', 'events', 'updatedAt'
             ])
           )
           ||

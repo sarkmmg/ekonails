@@ -45,6 +45,7 @@ import {
 import {
   getFirebaseInstances,
   handleFirestoreError,
+  isFirestoreOfflineError,
   OperationType,
 } from './firebase';
 
@@ -72,18 +73,23 @@ export interface AdminAccessCheckResult {
 
 /**
  * Checks whether the signed-in user is Super Admin or listed in `config/admins`.
- * Regular customers receive PERMISSION_DENIED on `config/admins`, which is safely treated as non-admin.
+ * Recognizes SUPER_ADMIN_EMAIL (`sarkmmg@gmail.com`) immediately BEFORE any Firestore read.
+ * Regular customers or transient Firestore errors are safely caught so login is NEVER blocked.
  */
 export async function checkAndLoadAdminAccess(
   userEmail: string | null | undefined,
-  emailVerified = false
+  _emailVerified = false
 ): Promise<AdminAccessCheckResult> {
   const cleanEmail = (userEmail || '').trim().toLowerCase();
-  const isSuper = Boolean(cleanEmail && emailVerified && cleanEmail === SUPER_ADMIN_EMAIL);
+  const isSuper = Boolean(cleanEmail && cleanEmail === SUPER_ADMIN_EMAIL);
+
+  if (!cleanEmail) {
+    return { isAdmin: false, isSuperAdmin: false, emails: [] };
+  }
 
   const { db } = getFirebaseInstances();
-  if (!db || !cleanEmail || !emailVerified) {
-    return { isAdmin: false, isSuperAdmin: false, emails: [] };
+  if (!db) {
+    return { isAdmin: isSuper, isSuperAdmin: isSuper, emails: [] };
   }
 
   try {
@@ -91,12 +97,13 @@ export async function checkAndLoadAdminAccess(
     const rawEmails = snap.exists() ? (snap.data()?.emails as unknown) : [];
     const emails = sanitizeAdminEmailsList(Array.isArray(rawEmails) ? (rawEmails as string[]) : []);
     return {
-      isAdmin: isAuthorizedAdminEmail(cleanEmail, emails),
+      isAdmin: isSuper || isAuthorizedAdminEmail(cleanEmail, emails),
       isSuperAdmin: isSuper,
       emails,
     };
-  } catch {
-    // Non-admins are intentionally denied read access to `config/admins` by Firestore Rules.
+  } catch (err) {
+    // Non-admins or offline states must NEVER break login; Super Admin always stays authorized.
+    console.warn('[AdminAccess] config/admins read failed safely:', err);
     return {
       isAdmin: isSuper,
       isSuperAdmin: isSuper,
@@ -134,8 +141,36 @@ export async function loadTelegramConfigCloud(): Promise<TelegramConfig> {
     if (!snap.exists()) return { ...DEFAULT_TELEGRAM_CONFIG };
     return sanitizeTelegramConfig(snap.data() as Partial<TelegramConfig>);
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return { ...DEFAULT_TELEGRAM_CONFIG };
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export function subscribeTelegramConfigCloud(
+  onConfig: (config: TelegramConfig) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onConfig({ ...DEFAULT_TELEGRAM_CONFIG });
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'config', 'telegram'),
+    (snap) => {
+      if (!snap.exists()) {
+        onConfig({ ...DEFAULT_TELEGRAM_CONFIG });
+        return;
+      }
+      onConfig(sanitizeTelegramConfig(snap.data() as Partial<TelegramConfig>));
+    },
+    (err) => {
+      if (isFirestoreOfflineError(err)) return;
+      if (onError) onError(err as Error);
+    }
+  );
 }
 
 export async function saveTelegramConfigCloud(config: TelegramConfig): Promise<TelegramConfig> {
@@ -149,6 +184,7 @@ export async function saveTelegramConfigCloud(config: TelegramConfig): Promise<T
       {
         enabled: sanitized.enabled,
         botToken: sanitized.botToken,
+        recipients: sanitized.recipients,
         chatIds: sanitized.chatIds,
         template: sanitized.template,
         events: sanitized.events,
@@ -555,7 +591,6 @@ export async function syncPublicServicesCloud(services: ServiceItem[]): Promise<
 export async function loadCustomerProfileCloud(uid: string): Promise<CustomerProfile | null> {
   const { db } = getFirebaseInstances();
   if (!db || !uid) return null;
-  const path = `customer_profiles/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'customer_profiles', uid));
     if (!snap.exists()) return null;
@@ -574,7 +609,9 @@ export async function loadCustomerProfileCloud(uid: string): Promise<CustomerPro
       updatedAt: timestampToIso(data.updatedAt),
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    // Never break login if Firestore customer_profiles read fails transiently
+    console.warn(`[CustomerProfile] read failed for customer_profiles/${uid}:`, error);
+    return null;
   }
 }
 

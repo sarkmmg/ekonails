@@ -36,9 +36,11 @@ import {
 } from '../types';
 import {
   PORTFOLIO_CATEGORIES,
+  SUPER_ADMIN_EMAIL,
   getPortfolioCategoryLabel,
   normalizeGeorgianPhone,
 } from '../utils/cmsUtils';
+import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
 import { getClientInitials } from '../utils/avatarUtils';
 import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfileModal';
@@ -48,6 +50,7 @@ import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 interface PublicWebsiteViewProps {
   firebaseUser: User | null;
   isAdmin: boolean;
+  adminAccessResolved?: boolean;
   onOpenAdminPanel: () => void;
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
@@ -133,7 +136,6 @@ function formatPostDate(value: string | number): string {
 
 function mapFirebaseAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
-  const message = err instanceof Error ? err.message : '';
   if (code === 'auth/email-already-in-use') {
     return 'ეს ელ.ფოსტა უკვე რეგისტრირებულია — სცადეთ შესვლა.';
   }
@@ -152,12 +154,13 @@ function mapFirebaseAuthError(err: unknown): string {
   if (code === 'auth/operation-not-allowed') {
     return 'ელ.ფოსტით შესვლა დროებით გამორთულია — სცადეთ Google-ით შესვლა.';
   }
-  return message || 'ავტორიზაცია ვერ შესრულდა. სცადეთ თავიდან.';
+  return formatFriendlyFirestoreOrAuthErrorKa(err, 'ავტორიზაცია ვერ შესრულდა. სცადეთ თავიდან.');
 }
 
 export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   firebaseUser,
   isAdmin,
+  adminAccessResolved = true,
   onOpenAdminPanel,
   siteSettings,
   publicAiConfig,
@@ -233,8 +236,17 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   const [cancellingBookingId, setCancellingBookingId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
 
+  const effectiveIsAdmin = Boolean(
+    isAdmin || (firebaseUser?.email || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL
+  );
+
+  const matchedCustomerProfile =
+    firebaseUser && customerProfile && customerProfile.uid === firebaseUser.uid
+      ? customerProfile
+      : null;
+
   const hasSavedValidPhone = Boolean(
-    customerProfile && normalizeGeorgianPhone(customerProfile.phone).valid
+    matchedCustomerProfile && normalizeGeorgianPhone(matchedCustomerProfile.phone).valid
   );
   const guestPhoneValidation = useMemo(() => normalizeGeorgianPhone(guestPhone), [guestPhone]);
   const isGuestBookingActive = !firebaseUser && siteSettings.allowGuestBooking;
@@ -242,36 +254,68 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     ? !hasSavedValidPhone
     : !guestName.trim() || !guestPhoneValidation.valid;
 
+  // NEVER trap an authorized Admin inside the mandatory phone-number modal!
   const needsPhoneCompletion = Boolean(
-    firebaseUser && customerProfileLoaded && !hasSavedValidPhone
+    firebaseUser &&
+      adminAccessResolved &&
+      customerProfileLoaded &&
+      !effectiveIsAdmin &&
+      !hasSavedValidPhone
   );
 
   const customerDisplayName =
-    customerProfile?.name || firebaseUser?.displayName || 'მომხმარებელი';
+    matchedCustomerProfile?.name || firebaseUser?.displayName || 'მომხმარებელი';
   const customerAvatarSrc =
-    customerProfile?.customAvatar ||
+    matchedCustomerProfile?.customAvatar ||
     (!navPhotoBroken && firebaseUser?.photoURL ? firebaseUser.photoURL : '');
   const customerInitials = getClientInitials(customerDisplayName);
 
-  // Sync booking form defaults whenever customerProfile or firebaseUser changes
+  const openAuthModal = (tab: 'login' | 'signup' = 'login') => {
+    setAuthTab(tab);
+    setAuthEmail('');
+    setAuthPassword('');
+    setSignupName('');
+    setSignupPhone('');
+    setSignupCity('თბილისი');
+    setSignupDistrict('საბურთალო');
+    setSignupAddress('');
+    setAuthError(null);
+    setAuthModalOpen(true);
+  };
+
+  // Clear all cached user/profile/form state immediately on Sign Out, or sync defaults on Sign In
   useEffect(() => {
     setNavPhotoBroken(false);
-    if (customerProfile) {
-      if (customerProfile.city) setBookingCity(customerProfile.city);
-      if (customerProfile.district) setBookingDistrict(customerProfile.district);
-      if (customerProfile.address) {
-        setBookingAddress((prev) => (prev ? prev : customerProfile.address || ''));
+    if (!firebaseUser) {
+      setProfileModalOpen(false);
+      setAuthEmail('');
+      setAuthPassword('');
+      setSignupName('');
+      setSignupPhone('');
+      setSignupAddress('');
+      setAuthError(null);
+      setGuestName('');
+      setGuestPhone('');
+      setBookingAddress('');
+      setBookingNote('');
+      return;
+    }
+    if (matchedCustomerProfile) {
+      if (matchedCustomerProfile.city) setBookingCity(matchedCustomerProfile.city);
+      if (matchedCustomerProfile.district) setBookingDistrict(matchedCustomerProfile.district);
+      if (matchedCustomerProfile.address) {
+        setBookingAddress((prev) => (prev ? prev : matchedCustomerProfile.address || ''));
       }
     }
-  }, [customerProfile, firebaseUser]);
+  }, [matchedCustomerProfile, firebaseUser]);
 
-  // Automatically prompt phone completion after first Google login (for non-admin customers or anyone trying to book)
+  // Automatically prompt phone completion after first Google login ONLY for non-admin customers
   useEffect(() => {
-    if (needsPhoneCompletion && !isAdmin) {
+    if (needsPhoneCompletion && !effectiveIsAdmin) {
       setProfileModalTab('profile');
       setProfileModalOpen(true);
     }
-  }, [needsPhoneCompletion, isAdmin]);
+  }, [needsPhoneCompletion, effectiveIsAdmin]);
 
   // Escape closes lightbox
   useEffect(() => {
@@ -381,8 +425,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
     if (!firebaseUser) {
       if (!siteSettings.allowGuestBooking) {
-        setAuthTab('login');
-        setAuthModalOpen(true);
+        openAuthModal('login');
         return;
       }
       if (!guestName.trim()) {
@@ -512,7 +555,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
           {/* Right: Admin Toggle + Customer Auth */}
           <div className="flex items-center gap-2">
-            {isAdmin && (
+            {effectiveIsAdmin && (
               <button
                 type="button"
                 onClick={onOpenAdminPanel}
@@ -568,11 +611,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  setAuthTab('login');
-                  setAuthError(null);
-                  setAuthModalOpen(true);
-                }}
+                onClick={() => openAuthModal('login')}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD8] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A]/40 hover:text-[#9E2A4A]"
               >
                 <LogIn className="h-3.5 w-3.5" />
@@ -873,17 +912,20 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setAuthTab('login');
-                      setAuthError(null);
-                      setAuthModalOpen(true);
-                    }}
+                    onClick={() => openAuthModal('login')}
                     className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] bg-[#FAF8F6] px-5 py-3 text-sm font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
                   >
                     <span>ელფოსტით შესვლა / რეგისტრაცია</span>
                   </button>
                 </div>
-                {authError && <p className="mt-4 text-xs font-medium text-rose-600">{authError}</p>}
+                {authError && (
+                  <p
+                    role="alert"
+                    className="mt-4 w-full max-w-full whitespace-normal text-xs font-medium leading-relaxed text-rose-600 [overflow-wrap:anywhere] [word-break:break-word]"
+                  >
+                    {authError}
+                  </p>
+                )}
               </div>
             </div>
           ) : (
@@ -910,8 +952,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                         <p className="truncate font-bold text-[#1E1B1E]">{customerDisplayName}</p>
                         <p className="mt-0.5 flex items-center gap-1.5">
                           <Phone className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A]" />
-                          {hasSavedValidPhone && customerProfile?.phone ? (
-                            <span>{customerProfile.phone}</span>
+                          {hasSavedValidPhone && matchedCustomerProfile?.phone ? (
+                            <span>{matchedCustomerProfile.phone}</span>
                           ) : (
                             <span className="font-semibold text-rose-600">
                               ტელეფონის ნომერი (5XX XX XX XX) აუცილებელია
@@ -950,9 +992,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                         <input
                           type="text"
                           required
+                          autoComplete="off"
                           value={guestName}
                           onChange={(e) => setGuestName(e.target.value)}
-                          placeholder="მაგ: ნინო აბაშიძე"
+                          placeholder="მაგ: გიორგი გიორგაძე"
                           className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
                         />
                       </div>
@@ -1124,7 +1167,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   </div>
 
                   {bookingError && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 break-words [overflow-wrap:anywhere]">
+                    <div
+                      role="alert"
+                      className="w-full max-w-full whitespace-normal rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700 [overflow-wrap:anywhere] [word-break:break-word]"
+                    >
                       {bookingError}
                     </div>
                   )}
@@ -1279,11 +1325,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setAuthTab('login');
-                          setAuthError(null);
-                          setAuthModalOpen(true);
-                        }}
+                        onClick={() => openAuthModal('login')}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#D9CFC9] bg-[#FAF8F6] px-4 py-2.5 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
                       >
                         <span>ელფოსტით შესვლა / რეგისტრაცია</span>
@@ -1400,6 +1442,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 type="button"
                 onClick={() => {
                   setAuthTab('signup');
+                  setSignupName('');
+                  setSignupPhone('');
+                  setAuthEmail('');
+                  setAuthPassword('');
                   setAuthError(null);
                 }}
                 className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
@@ -1436,9 +1482,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                     <input
                       type="text"
                       required
+                      autoComplete="off"
                       value={signupName}
                       onChange={(e) => setSignupName(e.target.value)}
-                      placeholder="მაგ: ნინო აბაშიძე"
+                      placeholder="მაგ: გიორგი გიორგაძე"
                       className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
                     />
                   </div>
@@ -1499,6 +1546,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 <input
                   type="email"
                   required
+                  autoComplete={authTab === 'signup' ? 'off' : 'email'}
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
                   placeholder="name@example.com"
@@ -1514,6 +1562,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   type="password"
                   required
                   minLength={6}
+                  autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
                   placeholder="მინიმუმ 6 სიმბოლო"
@@ -1522,7 +1571,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               </div>
 
               {authError && (
-                <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                <p
+                  role="alert"
+                  className="w-full max-w-full whitespace-normal rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium leading-relaxed text-rose-700 [overflow-wrap:anywhere] [word-break:break-word]"
+                >
                   {authError}
                 </p>
               )}
@@ -1549,7 +1601,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           open={profileModalOpen}
           initialTab={profileModalTab}
           firebaseUser={firebaseUser}
-          customerProfile={customerProfile}
+          customerProfile={matchedCustomerProfile}
           needsPhoneCompletion={needsPhoneCompletion}
           showPricesOnPublicSite={siteSettings.showPricesOnPublicSite}
           myBookings={myBookings}
@@ -1567,7 +1619,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         siteSettings={siteSettings}
         services={visibleServices}
         posts={visiblePosts}
-        customerProfile={customerProfile}
+        customerProfile={matchedCustomerProfile}
         customerDisplayName={firebaseUser?.displayName || ''}
         onConfirmAiBooking={onSubmitAiChatBooking}
       />

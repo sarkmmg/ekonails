@@ -4,8 +4,10 @@ import {
   FirebaseAppletConfig,
   extractFirebaseErrorCode,
   formatFirebaseAuthError,
+  formatFriendlyFirestoreOrAuthErrorKa,
   isClientMapsKeyConfigured,
   isNativeGoogleCancelError,
+  isRestrictedPopupBrowser,
   resolveFirebaseConfig,
   resolveGoogleWebClientId,
   shouldFallbackToRedirect,
@@ -77,12 +79,82 @@ test('resolveGoogleWebClientId prioritizes env var and rejects placeholders', ()
   assert.equal(resolveGoogleWebClientId('  ', undefined), '');
 });
 
-test('shouldFallbackToRedirect matches popup-blocked and cancelled-popup-request only', () => {
+test('isRestrictedPopupBrowser detects Tesla, Instagram, Facebook, Messenger, and embedded WebViews', () => {
+  assert.equal(
+    isRestrictedPopupBrowser(
+      'Mozilla/5.0 (X11; GNU/Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/75.0.3770.100 Safari/537.36 Tesla/2024.8'
+    ),
+    true
+  );
+  assert.equal(
+    isRestrictedPopupBrowser(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21A329 Instagram 310.0.0'
+    ),
+    true
+  );
+  assert.equal(
+    isRestrictedPopupBrowser(
+      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 [FBAN/FBIOS;FBAV/440.0;Messenger]'
+    ),
+    true
+  );
+  assert.equal(
+    isRestrictedPopupBrowser(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+    ),
+    true
+  );
+  assert.equal(
+    isRestrictedPopupBrowser(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+    ),
+    false
+  );
+  assert.equal(
+    isRestrictedPopupBrowser(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
+    ),
+    false
+  );
+});
+
+test('shouldFallbackToRedirect handles popup blocks, popup-closed-by-user, and browser restrictions', () => {
   assert.equal(shouldFallbackToRedirect({ code: 'auth/popup-blocked' }), true);
+  assert.equal(shouldFallbackToRedirect({ code: 'auth/popup-closed-by-user' }), true);
   assert.equal(shouldFallbackToRedirect({ code: 'auth/cancelled-popup-request' }), true);
+  assert.equal(
+    shouldFallbackToRedirect({ code: 'auth/operation-not-supported-in-this-environment' }),
+    true
+  );
+  assert.equal(shouldFallbackToRedirect({ code: 'auth/web-storage-unsupported' }), true);
+  assert.equal(shouldFallbackToRedirect({ code: 'auth/internal-error' }), true);
+  assert.equal(
+    shouldFallbackToRedirect(new Error('Unable to establish a connection with the popup')),
+    true
+  );
   assert.equal(shouldFallbackToRedirect({ code: 'auth/unauthorized-domain' }), false);
-  assert.equal(shouldFallbackToRedirect({ code: 'auth/popup-closed-by-user' }), false);
+  assert.equal(shouldFallbackToRedirect({ code: 'USER_CANCELLED' }), false);
+  assert.equal(shouldFallbackToRedirect({ code: 'auth/network-request-failed' }), false);
   assert.equal(shouldFallbackToRedirect(new Error('generic')), false);
+});
+
+test('formatFriendlyFirestoreOrAuthErrorKa converts permission-denied and raw JSON Firestore errors into clean Georgian', () => {
+  const expectedKa = 'შენახვის უფლება შეზღუდულია — სცადეთ თავიდან ან განაახლეთ გვერდი';
+
+  const permCodeErr = { code: 'permission-denied', message: 'Missing or insufficient permissions.' };
+  assert.equal(formatFriendlyFirestoreOrAuthErrorKa(permCodeErr), expectedKa);
+
+  const rawJsonErr = new Error(
+    JSON.stringify({ error: 'Missing or insufficient permissions.', path: 'customer_profiles/abc' })
+  );
+  const formatted = formatFriendlyFirestoreOrAuthErrorKa(rawJsonErr);
+  assert.ok(!formatted.includes('{'));
+  assert.equal(formatted, expectedKa);
+
+  const prefixedJsonErr = new Error(
+    `Firestore Error: ${JSON.stringify({ error: 'permission-denied', path: 'customer_profiles/abc' })}`
+  );
+  assert.equal(formatFriendlyFirestoreOrAuthErrorKa(prefixedJsonErr), expectedKa);
 });
 
 test('isNativeGoogleCancelError detects native cancellation cleanly', () => {
