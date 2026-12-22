@@ -1,6 +1,14 @@
-import { BackupFrequency, CarProfile, ThemeMode, TransportMode, UserSettings } from '../types';
+import {
+  BackupFrequency,
+  CarProfile,
+  HomeBaseConfig,
+  ThemeMode,
+  TransportMode,
+  UserSettings,
+} from '../types';
 import { createDefaultSettings } from '../data/sampleData';
 import { DEFAULT_DAYS_OFF, normalizeDaysOffList } from './flexibleBooking';
+import { resolveLocationCoords } from './scheduling';
 
 export const THEME_STORAGE_KEY = 'ekonails_theme';
 export const SETTINGS_STORAGE_KEY = 'ekonails_settings_v1';
@@ -118,6 +126,31 @@ export function normalizeUserSettings(
 
   const daysOff = normalizeDaysOffList(raw.daysOff, defaults.daysOff || DEFAULT_DAYS_OFF);
 
+  const homeAddress =
+    typeof raw.homeAddress === 'string' ? raw.homeAddress.trim().slice(0, 240) : '';
+  const homeCity = typeof raw.homeCity === 'string' ? raw.homeCity.trim().slice(0, 80) : '';
+  const homeDistrict =
+    typeof raw.homeDistrict === 'string' ? raw.homeDistrict.trim().slice(0, 80) : '';
+  const rawLat = typeof raw.homeLat === 'number' ? raw.homeLat : Number(raw.homeLat);
+  const rawLng = typeof raw.homeLng === 'number' ? raw.homeLng : Number(raw.homeLng);
+  const validHomeCoords =
+    raw.homeLat !== null &&
+    raw.homeLat !== undefined &&
+    raw.homeLat !== ('' as unknown) &&
+    raw.homeLng !== null &&
+    raw.homeLng !== undefined &&
+    raw.homeLng !== ('' as unknown) &&
+    Number.isFinite(rawLat) &&
+    Number.isFinite(rawLng) &&
+    rawLat >= -90 &&
+    rawLat <= 90 &&
+    rawLng >= -180 &&
+    rawLng <= 180;
+  const homeLat = validHomeCoords ? rawLat : null;
+  const homeLng = validHomeCoords ? rawLng : null;
+  const includeReturnTripHome =
+    typeof raw.includeReturnTripHome === 'boolean' ? raw.includeReturnTripHome : true;
+
   return {
     ownerId: sanitizeCarId(ownerId || raw.ownerId, 'local-user'),
     theme: normalizeTheme(raw.theme, fallbackTheme),
@@ -140,11 +173,88 @@ export function normalizeUserSettings(
     backupFrequency,
     lastBackupAt,
     gpsTrackingEnabled: Boolean(raw.gpsTrackingEnabled),
+    homeAddress,
+    homeCity,
+    homeDistrict,
+    homeLat,
+    homeLng,
+    includeReturnTripHome,
     daysOff,
     ...(customGeminiApiKey ? { customGeminiApiKey } : {}),
     ...(waAvatarApiUrl ? { waAvatarApiUrl } : { waAvatarApiUrl: '' }),
     ...(waAvatarApiKey ? { waAvatarApiKey } : { waAvatarApiKey: '' }),
   };
+}
+
+export function sanitizeHomeBaseConfig(raw: Partial<HomeBaseConfig> | null | undefined): HomeBaseConfig {
+  const address = typeof raw?.address === 'string' ? raw.address.trim().slice(0, 240) : '';
+  const city = typeof raw?.city === 'string' ? raw.city.trim().slice(0, 80) : '';
+  const district = typeof raw?.district === 'string' ? raw.district.trim().slice(0, 80) : '';
+  const latNum = typeof raw?.lat === 'number' ? raw.lat : Number(raw?.lat);
+  const lngNum = typeof raw?.lng === 'number' ? raw.lng : Number(raw?.lng);
+  const hasCoords =
+    raw?.lat !== null &&
+    raw?.lat !== undefined &&
+    raw?.lng !== null &&
+    raw?.lng !== undefined &&
+    Number.isFinite(latNum) &&
+    Number.isFinite(lngNum) &&
+    latNum >= -90 &&
+    latNum <= 90 &&
+    lngNum >= -180 &&
+    lngNum <= 180;
+  return {
+    address,
+    city,
+    district,
+    lat: hasCoords ? Math.round(latNum * 1_000_000) / 1_000_000 : null,
+    lng: hasCoords ? Math.round(lngNum * 1_000_000) / 1_000_000 : null,
+    includeReturnTrip: typeof raw?.includeReturnTrip === 'boolean' ? raw.includeReturnTrip : true,
+  };
+}
+
+export function extractHomeBaseFromSettings(settings: UserSettings): HomeBaseConfig {
+  return sanitizeHomeBaseConfig({
+    address: settings.homeAddress || '',
+    city: settings.homeCity || '',
+    district: settings.homeDistrict || '',
+    lat: settings.homeLat ?? null,
+    lng: settings.homeLng ?? null,
+    includeReturnTrip: settings.includeReturnTripHome ?? true,
+  });
+}
+
+export function hasConfiguredHomeBase(settings: UserSettings): boolean {
+  const home = extractHomeBaseFromSettings(settings);
+  return Boolean(
+    (home.lat !== null && home.lng !== null) ||
+      home.address ||
+      home.district ||
+      home.city
+  );
+}
+
+export function resolveHomeBaseCoords(
+  settings: UserSettings
+): { lat: number; lng: number } | null {
+  const home = extractHomeBaseFromSettings(settings);
+  if (home.lat !== null && home.lng !== null) {
+    return { lat: home.lat, lng: home.lng };
+  }
+  if (!home.address && !home.district && !home.city) {
+    return null;
+  }
+  return resolveLocationCoords(home.city || 'თბილისი', home.district, home.address);
+}
+
+export function formatHomeBaseLabel(settings: UserSettings): string {
+  const home = extractHomeBaseFromSettings(settings);
+  const parts = [home.city, home.district, home.address].filter(Boolean);
+  if (parts.length > 0) return parts.join(', ');
+  if (home.lat !== null && home.lng !== null) {
+    return `${home.lat.toFixed(5)}, ${home.lng.toFixed(5)}`;
+  }
+  return '';
 }
 
 export interface CloudSettingsDocPayload {

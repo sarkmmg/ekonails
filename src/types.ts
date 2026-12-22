@@ -18,6 +18,15 @@ export interface CarProfile {
   fuelPricePerLiter: number; // ₾/ლ
 }
 
+export interface HomeBaseConfig {
+  address: string;
+  city: string;
+  district: string;
+  lat: number | null;
+  lng: number | null;
+  includeReturnTrip: boolean;
+}
+
 export interface UserSettings {
   ownerId: string;
   theme: ThemeMode;
@@ -37,6 +46,12 @@ export interface UserSettings {
   backupFrequency: BackupFrequency; // default '1m'
   lastBackupAt: string; // ISO string or ''
   gpsTrackingEnabled: boolean; // default false
+  homeAddress?: string;
+  homeCity?: string;
+  homeDistrict?: string;
+  homeLat?: number | null;
+  homeLng?: number | null;
+  includeReturnTripHome?: boolean; // default true
   customGeminiApiKey?: string;
   waAvatarApiUrl?: string;
   waAvatarApiKey?: string;
@@ -502,7 +517,13 @@ export interface PublicPost {
   updatedAt?: string;
 }
 
-export type PublicBookingStatus = 'pending' | 'confirmed' | 'completed' | 'rejected' | 'cancelled';
+export type PublicBookingStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'modified'
+  | 'completed'
+  | 'rejected'
+  | 'cancelled';
 export type PublicBookingSource = 'web_form' | 'ai_chat';
 
 export interface PublicBooking {
@@ -514,6 +535,7 @@ export interface PublicBooking {
   serviceId: string; // '' when 'ჯერ არ ვიცი'
   serviceName: string; // 'ჯერ არ ვიცი' or service name
   servicePrice: number; // 0 when unknown
+  durationMinutes?: number; // estimated total procedure duration in minutes
   date: string; // YYYY-MM-DD
   time: string; // HH:MM or '' when timeUnknown
   timeUnknown: boolean;
@@ -522,6 +544,8 @@ export interface PublicBooking {
   address: string;
   note: string;
   status: PublicBookingStatus;
+  adminComment?: string;
+  editedByAdmin?: boolean;
   source?: PublicBookingSource;
   isGuest?: boolean;
   createdAt: string;
@@ -538,8 +562,11 @@ export interface CustomerProfile {
   address?: string;
   note?: string;
   customAvatar?: string;
+  whatsappAvatar?: string;
   photoURL?: string;
   registeredVia?: 'email' | 'google';
+  hiddenOrderIdsOnMain?: string[];
+  hiddenOrderIdsByCustomer?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -565,6 +592,15 @@ export interface TelegramConfig {
   template: string;
   events: Record<TelegramEventKey, boolean>;
   updatedAt?: string;
+}
+
+export interface TelegramDeliveryStatus {
+  ok: boolean;
+  skipped?: boolean;
+  event: TelegramEventKey | 'test';
+  httpStatus?: number;
+  reason: string;
+  timestamp: string;
 }
 
 export interface PublicSiteSettings {

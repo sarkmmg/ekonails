@@ -15,6 +15,57 @@ export const GEMINI_MODEL_STORAGE_KEY = 'ekonails_gemini_model_v1';
 
 export const DEFAULT_GEMINI_FALLBACK_DELAY_MS = 1000;
 
+export const GEMINI_REQUEST_TIMEOUT_MS = 15_000;
+
+export async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = GEMINI_REQUEST_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, Math.max(1000, timeoutMs));
+
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      const timeoutErr = new Error(`მოთხოვნის დრო ამოიწურა (${Math.round(timeoutMs / 1000)} წმ)`);
+      timeoutErr.name = 'TimeoutError';
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+export function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string };
+  return (
+    e.name === 'TimeoutError' ||
+    e.name === 'AbortError' ||
+    /timeout|aborted|დრო ამოიწურა/i.test(String(e.message || ''))
+  );
+}
+
 const VALID_GEMINI_MODEL_ID_RE = /^[a-zA-Z0-9._-]{1,80}$/;
 
 function isDeprecatedGeminiModelId(model: string): boolean {
@@ -87,11 +138,11 @@ export const GEORGIAN_TRANSLIT_SYSTEM_RULE = [
   'თუ მომხმარებელი ნამდვილად წერს ინგლისურ ან რუსულ ენაზე (და არა ქართულ ტრანსლიტზე), ზრდილობიანად უპასუხე იმავე ენაზე.',
 ].join('\n');
 
-const RETRYABLE_HTTP_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+const RETRYABLE_HTTP_STATUSES = new Set([404, 408, 429, 500, 502, 503, 504]);
 
 export type GeminiModelAttemptResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number | null; detail: string };
+  | { ok: true; data: T; model?: string }
+  | { ok: false; status: number | null; detail: string; model?: string; code?: string };
 
 export interface RawGeminiHistoryMessage {
   id?: string;
@@ -136,12 +187,12 @@ function isStaticWelcomeOrErrorMessage(
   }
   const text = typeof msg.text === 'string' ? msg.text.trim() : '';
   if (!text) return true;
-  if (
-    welcomeTextNormalized &&
-    msg.role !== 'user' &&
-    text === welcomeTextNormalized
-  ) {
-    return true;
+  if (welcomeTextNormalized && msg.role !== 'user') {
+    const normMsg = text.replace(/EkoNails|EkoNail/gi, 'ეკოNail');
+    const normWelcome = welcomeTextNormalized.replace(/EkoNails|EkoNail/gi, 'ეკოNail');
+    if (text === welcomeTextNormalized || normMsg === normWelcome) {
+      return true;
+    }
   }
   return false;
 }
@@ -272,9 +323,10 @@ export async function runWithGeminiModelFallback<T>(
   const effectiveModels: readonly string[] =
     activeModels.length > 0 ? activeModels : GEMINI_FALLBACK_MODELS;
 
-  let lastFailure: { ok: false; status: number | null; detail: string } = {
+  let lastFailure: { ok: false; status: number | null; detail: string; model?: string; code?: string } = {
     ok: false,
     status: 503,
+    code: 'HTTP 503',
     detail: 'ხელმისაწვდომი Gemini მოდელი ვერ მოიძებნა',
   };
 
@@ -285,28 +337,43 @@ export async function runWithGeminiModelFallback<T>(
     try {
       result = await attempt(model);
     } catch (err) {
+      const timedOut = isTimeoutError(err);
       result = {
         ok: false,
-        status: null,
+        status: timedOut ? 408 : null,
+        code: timedOut ? 'TIMEOUT' : 'NETWORK',
+        model,
         detail: err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა',
       };
     }
 
     if (result.ok) {
-      return result;
+      return { ...result, model: result.model || model };
     }
 
-    lastFailure = result;
+    const normalizedCode =
+      result.code ||
+      (result.status === 408
+        ? 'TIMEOUT'
+        : result.status
+          ? `HTTP ${result.status}`
+          : 'NETWORK');
+    const annotatedFailure = {
+      ...result,
+      model: result.model || model,
+      code: normalizedCode,
+    };
+    lastFailure = annotatedFailure;
     const hasMoreModels = idx < effectiveModels.length - 1;
     const canFallback = shouldFallbackGeminiAttempt(result.status);
 
-    console.warn(
-      `[${logPrefix}] model=${model} failed (status=${result.status ?? 'network'}): ${result.detail}` +
-        (canFallback && hasMoreModels ? ` -> retrying next model after ${retryDelayMs}ms` : '')
+    console.error(
+      `[${logPrefix}] model=${model} failed (${normalizedCode}): ${result.detail}` +
+        (canFallback && hasMoreModels ? ` -> trying next model` : '')
     );
 
     if (!canFallback) {
-      return result;
+      return annotatedFailure;
     }
 
     if (hasMoreModels && retryDelayMs > 0) {

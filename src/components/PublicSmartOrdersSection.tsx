@@ -10,6 +10,7 @@ import {
   Clock,
   Loader2,
   MapPin,
+  MessageSquare,
   Minus,
   Pencil,
   Phone,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { CustomerProfile, PublicBooking, PublicBookingStatus, PublicSiteSettings } from '../types';
@@ -48,6 +50,10 @@ const BOOKING_STATUS_META: Record<
     label: 'დადასტურებულია',
     cls: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800',
   },
+  modified: {
+    label: '✏️ კორექტირებულია',
+    cls: 'bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-800',
+  },
   completed: {
     label: 'შესრულებულია',
     cls: 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-800',
@@ -76,10 +82,15 @@ export interface PublicSmartOrdersSectionProps {
   onMergeItemToFirstGroup: (serviceId: string, visitGroupId: string) => void;
   onClearCart: () => void;
   myBookings: PublicBooking[];
+  hiddenOrderIdsOnMain?: string[];
+  hiddenOrderIdsByCustomer?: string[];
+  onDismissOrderFromMain?: (bookingId: string) => void;
+  onOpenCabinetOrders?: () => void;
   onSubmitPublicBooking: (params: {
     serviceId: string;
     serviceName: string;
     servicePrice: number;
+    durationMinutes?: number;
     date: string;
     time: string;
     timeUnknown: boolean;
@@ -109,6 +120,10 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
   onMergeItemToFirstGroup,
   onClearCart,
   myBookings,
+  hiddenOrderIdsOnMain = [],
+  hiddenOrderIdsByCustomer = [],
+  onDismissOrderFromMain,
+  onOpenCabinetOrders,
   onSubmitPublicBooking,
   onCancelPublicBooking,
   onOpenAuthModal,
@@ -343,6 +358,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
           serviceId: group.primaryServiceId,
           serviceName: group.serviceSummary,
           servicePrice: group.totalPrice,
+          durationMinutes: group.totalDurationMinutes,
           date: sched.date || getLocalIsoDate(1),
           time: sched.timeUnknown ? '' : sched.time,
           timeUnknown: sched.timeUnknown || !sched.time,
@@ -389,6 +405,26 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
       .filter((v) => v && v.trim())
       .join(', ');
   }, [customerProfile]);
+
+  const hiddenOnMainSet = useMemo(
+    () => new Set([...hiddenOrderIdsOnMain, ...hiddenOrderIdsByCustomer]),
+    [hiddenOrderIdsOnMain, hiddenOrderIdsByCustomer]
+  );
+
+  const hiddenByCustomerSet = useMemo(
+    () => new Set(hiddenOrderIdsByCustomer),
+    [hiddenOrderIdsByCustomer]
+  );
+
+  const visibleMainBookings = useMemo(
+    () => myBookings.filter((b) => !hiddenOnMainSet.has(b.id)),
+    [myBookings, hiddenOnMainSet]
+  );
+
+  const visibleCabinetCount = useMemo(
+    () => myBookings.filter((b) => !hiddenByCustomerSet.has(b.id)).length,
+    [myBookings, hiddenByCustomerSet]
+  );
 
   return (
     <section
@@ -1020,35 +1056,73 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
       {/* AREA (B): SUBMITTED ORDERS */}
       {firebaseUser && (
         <div className="mt-8 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-lg font-extrabold text-[#2A181F] dark:text-[#FAF2F4]">
-              გაგზავნილი შეკვეთები ({myBookings.length})
+              გაგზავნილი შეკვეთები ({visibleMainBookings.length})
             </h3>
+            {visibleCabinetCount > 0 && onOpenCabinetOrders && (
+              <button
+                type="button"
+                onClick={onOpenCabinetOrders}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#E8D5DB] dark:border-[#4A2E38] bg-white dark:bg-[#23191D] px-3 py-1.5 text-xs font-bold text-[#6B1D3A] dark:text-[#F4B6C9] hover:border-[#6B1D3A] transition-colors cursor-pointer"
+              >
+                <span>სრული ისტორია კაბინეტში ({visibleCabinetCount})</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
-          {myBookings.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#E8D5DB] dark:border-[#4A2E38] bg-white/70 dark:bg-[#23191D]/70 p-6 text-center text-xs font-medium text-[#7B616B] dark:text-[#C7B0B8]">
-              გაგზავნილი შეკვეთები ჯერ არ გაქვთ.
+          {visibleMainBookings.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#E8D5DB] dark:border-[#4A2E38] bg-white/70 dark:bg-[#23191D]/70 p-6 text-center space-y-2.5">
+              <p className="text-xs font-medium text-[#7B616B] dark:text-[#C7B0B8]">
+                {visibleCabinetCount > 0
+                  ? 'მთავარ გვერდზე შეკვეთის ბარათები დამალულია — სრული ისტორია შენახულია თქვენს კაბინეტში.'
+                  : 'გაგზავნილი შეკვეთები ჯერ არ გაქვთ.'}
+              </p>
+              {visibleCabinetCount > 0 && onOpenCabinetOrders && (
+                <button
+                  type="button"
+                  onClick={onOpenCabinetOrders}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#F8EAEF] dark:bg-[#3A202B] px-3.5 py-2 text-xs font-bold text-[#6B1D3A] dark:text-[#F4B6C9] hover:opacity-90 cursor-pointer"
+                >
+                  <span>ყველა შეკვეთის ნახვა კაბინეტში</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              {myBookings.map((booking) => {
+              {visibleMainBookings.map((booking) => {
                 const st = BOOKING_STATUS_META[booking.status] || BOOKING_STATUS_META.pending;
+                const canCancel = booking.status === 'pending' || booking.status === 'modified';
                 return (
                   <div
                     key={booking.id}
-                    className="rounded-2xl bg-white dark:bg-[#23191D] border border-[#EEDCE2] dark:border-[#422832] p-4 shadow-sm flex flex-col justify-between gap-3"
+                    className="relative rounded-2xl bg-white dark:bg-[#23191D] border border-[#EEDCE2] dark:border-[#422832] p-4 shadow-sm flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="text-sm font-extrabold text-[#2A181F] dark:text-[#FAF2F4]">
+                        <div className="min-w-0 flex-1 text-sm font-extrabold text-[#2A181F] dark:text-[#FAF2F4] break-words">
                           {booking.serviceName}
                         </div>
-                        <span
-                          className={`shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${st.cls}`}
-                        >
-                          {st.label}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${st.cls}`}
+                          >
+                            {st.label}
+                          </span>
+                          {onDismissOrderFromMain && (
+                            <button
+                              type="button"
+                              onClick={() => onDismissOrderFromMain(booking.id)}
+                              title="დამალვა მთავარი გვერდიდან (ისტორიაში დარჩება)"
+                              aria-label="დამალვა მთავარი გვერდიდან"
+                              className="flex h-7 w-7 items-center justify-center rounded-full text-[#9B828B] hover:bg-[#F8EAEF] hover:text-[#6B1D3A] dark:hover:bg-[#3A202B] dark:hover:text-[#F4B6C9] transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3 text-xs text-[#6E5660] dark:text-[#CBB5BD]">
@@ -1062,6 +1136,11 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                             ? 'დრო დასაზუსტებელია'
                             : booking.time}
                         </span>
+                        {booking.durationMinutes && booking.durationMinutes > 0 && (
+                          <span className="text-[11px] font-semibold text-[#8A6D77] dark:text-[#BDA3AC]">
+                            ~{booking.durationMinutes} წთ
+                          </span>
+                        )}
                       </div>
 
                       <div className="text-xs text-[#7B616B] dark:text-[#C7B0B8] inline-flex items-start gap-1">
@@ -1078,9 +1157,18 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                           {booking.servicePrice} ₾
                         </div>
                       )}
+
+                      {booking.adminComment && (
+                        <div className="mt-2 rounded-xl border border-violet-200 dark:border-violet-800/70 bg-violet-50/80 dark:bg-violet-950/30 px-3 py-2 text-xs text-violet-900 dark:text-violet-200 flex items-start gap-1.5">
+                          <MessageSquare className="w-3.5 h-3.5 shrink-0 mt-0.5 text-violet-600 dark:text-violet-300" />
+                          <span className="break-words [overflow-wrap:anywhere]">
+                            <strong className="font-bold">ეკოს კომენტარი:</strong> {booking.adminComment}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    {booking.status === 'pending' && (
+                    {canCancel && (
                       <button
                         type="button"
                         disabled={cancellingId === booking.id}

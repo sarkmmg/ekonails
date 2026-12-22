@@ -14,14 +14,15 @@ import { ka } from '../locales/ka';
 import {
   addDaysToIso,
   calculateFuelLiters,
-  calculateHourlyParking,
-  calculateTravelCost,
   daysBetweenIso,
 } from '../utils/scheduling';
-import { calculateProfitMarginPct } from '../utils/scheduleSummary';
+import {
+  buildDailyScheduleMetrics,
+  calculateProfitMarginPct,
+} from '../utils/scheduleSummary';
 import { getNextSwipePeriod } from '../utils/uiHelpers';
 import { getLocalIsoDate } from '../data/sampleData';
-import { isDurationUnknown, isPriceUnknown, isTimeUnknown } from '../utils/flexibleBooking';
+import { isPriceUnknown } from '../utils/flexibleBooking';
 
 interface AnalyticsViewProps {
   appointments: Appointment[];
@@ -69,25 +70,24 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
     let totalKm = 0;
     let tbdPriceVisits = 0;
 
+    const byDate = new Map<string, Appointment[]>();
     for (const apt of periodAppointments) {
       if (isPriceUnknown(apt)) {
         tbdPriceVisits += 1;
       } else {
         grossRevenue += Number(apt.price) || 0;
       }
-      if (!isTimeUnknown(apt) && Number.isFinite(apt.travelKm) && apt.travelKm > 0) {
-        totalKm += apt.travelKm;
-        travelCost += calculateTravelCost(apt.travelKm, settings.transportMode, settings);
-      }
-      if (!isTimeUnknown(apt) && !isDurationUnknown(apt)) {
-        parkingCost += calculateHourlyParking(
-          apt.totalDurationMinutes,
-          settings.parkingRatePerHour,
-          settings.transportMode,
-          apt.paidParking
-        );
-      }
+      const list = byDate.get(apt.date) || [];
+      list.push(apt);
+      byDate.set(apt.date, list);
     }
+
+    byDate.forEach((dayApts) => {
+      const { summary } = buildDailyScheduleMetrics(dayApts, settings);
+      totalKm += summary.totalDistanceKm;
+      travelCost += summary.travelCost;
+      parkingCost += summary.parkingCost;
+    });
 
     const netProfit = grossRevenue > 0 ? grossRevenue - travelCost - parkingCost : 0;
     const fuelLiters = calculateFuelLiters(totalKm, settings);
@@ -107,23 +107,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
   const sumSafeRevenue = (items: Appointment[]) =>
     items.reduce((s, a) => s + (isPriceUnknown(a) ? 0 : Number(a.price) || 0), 0);
 
-  const sumSafeExpense = (items: Appointment[]) =>
-    items.reduce((s, a) => {
-      if (isTimeUnknown(a)) return s;
-      const travel =
-        Number.isFinite(a.travelKm) && a.travelKm > 0
-          ? calculateTravelCost(a.travelKm, settings.transportMode, settings)
-          : 0;
-      const park = isDurationUnknown(a)
-        ? 0
-        : calculateHourlyParking(
-            a.totalDurationMinutes,
-            settings.parkingRatePerHour,
-            settings.transportMode,
-            a.paidParking
-          );
-      return s + travel + park;
-    }, 0);
+  const sumSafeExpense = (items: Appointment[]) => {
+    const byDate = new Map<string, Appointment[]>();
+    for (const a of items) {
+      const list = byDate.get(a.date) || [];
+      list.push(a);
+      byDate.set(a.date, list);
+    }
+    let total = 0;
+    byDate.forEach((dayApts) => {
+      const { summary } = buildDailyScheduleMetrics(dayApts, settings);
+      total += summary.travelCost + summary.parkingCost;
+    });
+    return total;
+  };
 
   // Chart buckets matching Week (6-7 days), Month (4 weeks), or Year (6 recent months)
   const chartData = useMemo(() => {

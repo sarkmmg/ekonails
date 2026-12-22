@@ -11,6 +11,7 @@ import {
   estimateOfflineRoute,
   minutesToTime,
 } from './scheduling';
+import { hasConfiguredHomeBase, resolveHomeBaseCoords } from './settingsSync';
 
 export interface EnrichedScheduleItem {
   apt: Appointment;
@@ -50,6 +51,14 @@ export interface DailyRouteSummary {
   totalDistanceKm: number;
   totalTravelMinutes: number;
   bestGap: BestFreeGapSummary | null;
+  hasHomeBase: boolean;
+  includeReturnTripHome: boolean;
+  returnLeg: {
+    distanceKm: number;
+    durationMinutes: number;
+    cost: number;
+  } | null;
+  routeChainLabels: string[];
 }
 
 export function formatDistrictShort(apt: Pick<Appointment, 'city' | 'district'>): string {
@@ -71,6 +80,10 @@ export function buildDailyScheduleMetrics(
 
   const tbdTimeItems = dayAppointments.filter((a) => isTimeUnknown(a));
 
+  const homeCoords = resolveHomeBaseCoords(settings);
+  const hasHomeBase = Boolean(homeCoords && hasConfiguredHomeBase(settings));
+  const includeReturnTripHome = settings.includeReturnTripHome !== false;
+
   const enriched: EnrichedScheduleItem[] = timedSorted.map((apt, idx) => {
     const prev = idx > 0 ? timedSorted[idx - 1] : null;
     const leg = prev
@@ -79,14 +92,22 @@ export function buildDailyScheduleMetrics(
           { lat: apt.lat, lng: apt.lng },
           settings.transportMode
         )
-      : {
-          distanceKm: Number.isFinite(apt.travelKm) && apt.travelKm > 0 ? apt.travelKm : 4.0,
-          durationMinutes:
-            Number.isFinite(apt.travelMinutes) && apt.travelMinutes > 0 ? apt.travelMinutes : 14,
-          source: apt.travelSource || 'offline',
-        };
+      : hasHomeBase && homeCoords
+        ? estimateOfflineRoute(
+            homeCoords,
+            { lat: apt.lat, lng: apt.lng },
+            settings.transportMode
+          )
+        : {
+            distanceKm: 0,
+            durationMinutes: 0,
+            source: 'offline' as const,
+          };
 
-    const legCost = calculateTravelCost(leg.distanceKm, settings.transportMode, settings);
+    const legCost =
+      leg.distanceKm > 0
+        ? calculateTravelCost(leg.distanceKm, settings.transportMode, settings)
+        : 0;
     const knownDuration = isDurationUnknown(apt) ? 0 : Math.max(0, Number(apt.totalDurationMinutes) || 0);
     const parking =
       knownDuration > 0
@@ -129,6 +150,23 @@ export function buildDailyScheduleMetrics(
     };
   });
 
+  // Optional return leg: Last Visit -> Home (only when Home Address is configured AND toggle is ON)
+  let returnLeg: { distanceKm: number; durationMinutes: number; cost: number } | null = null;
+  if (hasHomeBase && homeCoords && includeReturnTripHome && timedSorted.length > 0) {
+    const lastApt = timedSorted[timedSorted.length - 1];
+    const est = estimateOfflineRoute(
+      { lat: lastApt.lat, lng: lastApt.lng },
+      homeCoords,
+      settings.transportMode
+    );
+    const cost = calculateTravelCost(est.distanceKm, settings.transportMode, settings);
+    returnLeg = {
+      distanceKm: est.distanceKm,
+      durationMinutes: est.durationMinutes,
+      cost: Number.isFinite(cost) ? cost : 0,
+    };
+  }
+
   // Revenue sums ONLY known-price visits (both timed and TBD-time if price is entered)
   const knownRevenue = dayAppointments.reduce((sum, apt) => {
     if (isPriceUnknown(apt)) return sum;
@@ -136,10 +174,14 @@ export function buildDailyScheduleMetrics(
     return sum + (Number.isFinite(price) && price > 0 ? price : 0);
   }, 0);
 
-  const travelCost = enriched.reduce((sum, item) => sum + item.legCost, 0);
+  const travelCost =
+    enriched.reduce((sum, item) => sum + item.legCost, 0) + (returnLeg?.cost ?? 0);
   const parkingCost = enriched.reduce((sum, item) => sum + item.parking, 0);
-  const totalDistanceKm = enriched.reduce((sum, item) => sum + item.leg.distanceKm, 0);
-  const totalTravelMinutes = enriched.reduce((sum, item) => sum + item.leg.durationMinutes, 0);
+  const totalDistanceKm =
+    enriched.reduce((sum, item) => sum + item.leg.distanceKm, 0) + (returnLeg?.distanceKm ?? 0);
+  const totalTravelMinutes =
+    enriched.reduce((sum, item) => sum + item.leg.durationMinutes, 0) +
+    (returnLeg?.durationMinutes ?? 0);
   const netProfit = knownRevenue > 0 ? knownRevenue - travelCost - parkingCost : 0;
 
   const tbdCount = dayAppointments.filter((a) => hasAnyTbdFields(a)).length;
@@ -163,6 +205,16 @@ export function buildDailyScheduleMetrics(
     }
   }
 
+  const visitStops = timedSorted.map((apt) => formatDistrictShort(apt));
+  const routeChainLabels: string[] =
+    visitStops.length === 0
+      ? []
+      : hasHomeBase
+        ? includeReturnTripHome
+          ? ['🏠 სახლი', ...visitStops, '🏠 სახლი']
+          : ['🏠 სახლი', ...visitStops]
+        : visitStops;
+
   return {
     enriched,
     tbdTimeItems,
@@ -179,6 +231,10 @@ export function buildDailyScheduleMetrics(
       totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
       totalTravelMinutes: Math.round(totalTravelMinutes),
       bestGap,
+      hasHomeBase,
+      includeReturnTripHome,
+      returnLeg,
+      routeChainLabels,
     },
   };
 }

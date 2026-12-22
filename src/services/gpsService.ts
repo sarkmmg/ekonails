@@ -181,6 +181,54 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
   return { location, notifications, microphone };
 }
 
+export async function getCurrentGpsPositionOnce(): Promise<GpsCoordinates> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Geolocation.requestPermissions({
+        permissions: ['location', 'coarseLocation'],
+      });
+    } catch {
+      // Proceed to getCurrentPosition which surfaces exact permission state
+    }
+    const pos = await Geolocation.getCurrentPosition({
+      enableHighAccuracy: true,
+      timeout: 12000,
+      maximumAge: 15000,
+    });
+    return {
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      timestampMs: pos.timestamp || Date.now(),
+    };
+  }
+
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    throw new Error('ამ ბრაუზერში GPS მდებარეობის დადგენა მხარდაჭერილი არ არის.');
+  }
+
+  return new Promise<GpsCoordinates>((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          timestampMs: pos.timestamp || Date.now(),
+        });
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(new Error('GPS-ზე წვდომა აკრძალულია — ჩართეთ მდებარეობის ნებართვა ბრაუზერში.'));
+        } else if (err.code === err.TIMEOUT) {
+          reject(new Error('GPS სიგნალის მოლოდინის დრო ამოიწურა — სცადეთ კიდევ ერთხელ.'));
+        } else {
+          reject(new Error('მდებარეობის დადგენა ვერ მოხერხდა.'));
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+    );
+  });
+}
+
 export async function startGpsWatch(
   onPosition: (coords: GpsCoordinates) => void,
   onError?: (message: string) => void

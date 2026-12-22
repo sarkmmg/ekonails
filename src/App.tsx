@@ -18,6 +18,7 @@ import {
   GpsCoordinates,
   GpsDelayAlert,
   GpsPermissionsState,
+  HomeBaseConfig,
   ParsedNoteItem,
   PublicAiBookingDraft,
   PublicAiConfig,
@@ -28,6 +29,7 @@ import {
   SettingsSubPage,
   TabId,
   TelegramConfig,
+  TelegramDeliveryStatus,
   ThemeMode,
   UpdateCheckResult,
   UserSettings,
@@ -65,11 +67,12 @@ import {
   subscribeUserSettingsCloud,
 } from './services/firebase';
 import {
+  AdminEditPublicBookingInput,
   checkAndLoadAdminAccess,
   createPublicBookingCloud,
   deletePublicPortfolioItemCloud,
   deletePublicPostCloud,
-  loadCustomerProfileCloud,
+  loadStoredHomeBase,
   PublicServiceCatalogItem,
   saveAdminEmailsCloud,
   saveCustomerProfileCloud,
@@ -78,9 +81,12 @@ import {
   savePublicPostCloud,
   savePublicSiteSettingsCloud,
   saveSharedGeminiModelCloud,
+  saveSharedHomeBaseCloud,
   saveTelegramConfigCloud,
+  saveTelegramDeliveryStatusCloud,
   subscribeAllCustomerProfiles,
   subscribeAllPublicBookings,
+  subscribeCustomerProfileCloud,
   subscribeMyPublicBookings,
   subscribePublicAiConfig,
   subscribePublicAvailability,
@@ -89,9 +95,14 @@ import {
   subscribePublicServices,
   subscribePublicSiteSettings,
   subscribeSharedGeminiModel,
+  subscribeSharedHomeBase,
   subscribeTelegramConfigCloud,
+  subscribeTelegramDeliveryStatusCloud,
+  syncCustomerProfileWhatsAppAvatarCloud,
   syncPublicAvailabilityCloud,
   syncPublicServicesCloud,
+  updateCustomerHiddenOrdersCloud,
+  updatePublicBookingByAdminCloud,
   updatePublicBookingStatusCloud,
 } from './services/publicSiteFirebase';
 import {
@@ -105,7 +116,11 @@ import {
   resolveNativeAdminGateState,
 } from './utils/nativeAdminGate';
 import { loadStoredGeminiModel } from './utils/geminiFallback';
-import { notifyTelegramEvent } from './services/telegram';
+import {
+  loadLocalLastTelegramStatus,
+  notifyOrderEmail,
+  notifyTelegramEvent,
+} from './services/telegram';
 import {
   DEFAULT_TELEGRAM_CONFIG,
   SUPER_ADMIN_EMAIL,
@@ -302,11 +317,33 @@ function bootstrapWorkspaceData(): InitialWorkspaceSeed {
   const storedAppointments = readStorageOptional<Appointment[]>(LS_KEYS.appointments);
 
   const ownerId = storedSettings?.ownerId || 'local-user';
+  const cachedSharedHome = loadStoredHomeBase();
   let resolvedSettings = normalizeUserSettings(
     storedSettings || createDefaultSettings(ownerId),
     ownerId,
     initialTheme
   );
+  if (
+    cachedSharedHome &&
+    !resolvedSettings.homeAddress &&
+    !resolvedSettings.homeDistrict &&
+    !resolvedSettings.homeCity &&
+    typeof resolvedSettings.homeLat !== 'number'
+  ) {
+    resolvedSettings = normalizeUserSettings(
+      {
+        ...resolvedSettings,
+        homeAddress: cachedSharedHome.address,
+        homeCity: cachedSharedHome.city,
+        homeDistrict: cachedSharedHome.district,
+        homeLat: cachedSharedHome.lat,
+        homeLng: cachedSharedHome.lng,
+        includeReturnTripHome: cachedSharedHome.includeReturnTrip,
+      },
+      ownerId,
+      initialTheme
+    );
+  }
   const resolvedServices = storedServices || createDefaultServices(ownerId);
   let resolvedClients = storedClients || createDefaultClients(ownerId);
   let resolvedAppointments = storedAppointments || createDefaultAppointments(ownerId);
@@ -491,12 +528,24 @@ function EkoNailsWorkspace() {
   const [myPublicBookings, setMyPublicBookings] = useState<PublicBooking[]>([]);
   const [allPublicBookings, setAllPublicBookings] = useState<PublicBooking[]>([]);
   const [customerProfiles, setCustomerProfiles] = useState<CustomerProfile[]>([]);
+  const customerProfilesRef = useRef<CustomerProfile[]>(customerProfiles);
+  customerProfilesRef.current = customerProfiles;
+  const syncedWaProfileUidsRef = useRef<Set<string>>(new Set());
   const [waAvatarsByPhone, setWaAvatarsByPhone] = useState<WaAvatarCacheMap>(() =>
     loadCachedWaAvatarsByPhone()
   );
   const [telegramConfig, setTelegramConfig] = useState<TelegramConfig>(() => ({
     ...DEFAULT_TELEGRAM_CONFIG,
   }));
+  const [lastTelegramStatus, setLastTelegramStatus] = useState<TelegramDeliveryStatus | null>(() =>
+    loadLocalLastTelegramStatus()
+  );
+  const handleTelegramDeliveryStatus = useCallback((status: TelegramDeliveryStatus) => {
+    setLastTelegramStatus(status);
+    if (getCurrentFirebaseUser()) {
+      void saveTelegramDeliveryStatusCloud(status);
+    }
+  }, []);
   const [publicSiteSettings, setPublicSiteSettings] = useState(() =>
     loadCachedPublicSiteSettings()
   );
@@ -856,10 +905,13 @@ function EkoNailsWorkspace() {
   useEffect(() => {
     let unsubData: (() => void) | null = null;
     let unsubSettings: (() => void) | null = null;
+    let unsubCustomerProfile: (() => void) | null = null;
     let unsubMyBookings: (() => void) | null = null;
     let unsubAllBookings: (() => void) | null = null;
     let unsubCustomerProfiles: (() => void) | null = null;
     let unsubTelegramConfig: (() => void) | null = null;
+    let unsubTelegramStatus: (() => void) | null = null;
+    let unsubSharedHomeBase: (() => void) | null = null;
     let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
@@ -1094,6 +1146,10 @@ function EkoNailsWorkspace() {
         unsubSettings();
         unsubSettings = null;
       }
+      if (unsubCustomerProfile) {
+        unsubCustomerProfile();
+        unsubCustomerProfile = null;
+      }
       if (unsubMyBookings) {
         unsubMyBookings();
         unsubMyBookings = null;
@@ -1109,6 +1165,14 @@ function EkoNailsWorkspace() {
       if (unsubTelegramConfig) {
         unsubTelegramConfig();
         unsubTelegramConfig = null;
+      }
+      if (unsubTelegramStatus) {
+        unsubTelegramStatus();
+        unsubTelegramStatus = null;
+      }
+      if (unsubSharedHomeBase) {
+        unsubSharedHomeBase();
+        unsubSharedHomeBase = null;
       }
 
       const nativeMode = isNativePlatformSafe();
@@ -1141,22 +1205,16 @@ function EkoNailsWorkspace() {
         setAdminAccessResolved(false);
       }
 
-      // 1. On regular Web browsers, load customer profile & own bookings immediately (never block login on error)
+      // 1. On regular Web browsers, subscribe live to customer profile & own bookings (never block login on error)
       // On Native Android APK, DO NOT touch Firestore customer/booking docs until admin authorization is confirmed!
       if (!nativeMode) {
         setCustomerProfile(null);
         setCustomerProfileLoaded(false);
-        void loadCustomerProfileCloud(user.uid)
-          .then((prof) => {
-            if (currentEpoch !== authEpoch) return;
-            setCustomerProfile(prof);
-            setCustomerProfileLoaded(true);
-          })
-          .catch(() => {
-            if (currentEpoch !== authEpoch) return;
-            setCustomerProfile(null);
-            setCustomerProfileLoaded(true);
-          });
+        unsubCustomerProfile = subscribeCustomerProfileCloud(user.uid, (prof) => {
+          if (currentEpoch !== authEpoch) return;
+          setCustomerProfile(prof);
+          setCustomerProfileLoaded(true);
+        });
 
         unsubMyBookings = subscribeMyPublicBookings(user.uid, (items) => {
           if (currentEpoch === authEpoch) setMyPublicBookings(items);
@@ -1210,11 +1268,48 @@ function EkoNailsWorkspace() {
           if (currentEpoch === authEpoch) setTelegramConfig(cfg);
         });
 
+        unsubTelegramStatus = subscribeTelegramDeliveryStatusCloud((cloudStatus) => {
+          if (currentEpoch !== authEpoch || !cloudStatus) return;
+          setLastTelegramStatus((prev) =>
+            !prev || cloudStatus.timestamp >= prev.timestamp ? cloudStatus : prev
+          );
+        });
+
+        unsubSharedHomeBase = subscribeSharedHomeBase((cloudHome) => {
+          if (currentEpoch !== authEpoch || !cloudHome) return;
+          const prev = settingsRef.current;
+          const next = normalizeUserSettings(
+            {
+              ...prev,
+              homeAddress: cloudHome.address,
+              homeCity: cloudHome.city,
+              homeDistrict: cloudHome.district,
+              homeLat: cloudHome.lat,
+              homeLng: cloudHome.lng,
+              includeReturnTripHome: cloudHome.includeReturnTrip,
+            },
+            prev.ownerId,
+            prev.theme
+          );
+          setSettings(next);
+          try {
+            localStorage.setItem(LS_KEYS.settings, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+        });
+
         const localCurrent = settingsRef.current;
         void loadUserSettingsCloud(user.uid, localCurrent.theme)
           .then((loaded) => {
             if (currentEpoch !== authEpoch) return;
             if (loaded) {
+              const hasLoadedHome = Boolean(
+                loaded.settings.homeAddress ||
+                  loaded.settings.homeDistrict ||
+                  loaded.settings.homeCity ||
+                  typeof loaded.settings.homeLat === 'number'
+              );
               const mergedSettings: UserSettings = {
                 ...loaded.settings,
                 customGeminiApiKey:
@@ -1223,6 +1318,16 @@ function EkoNailsWorkspace() {
                   loaded.settings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
                 waAvatarApiKey:
                   loaded.settings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+                ...(hasLoadedHome
+                  ? {}
+                  : {
+                      homeAddress: settingsRef.current.homeAddress,
+                      homeCity: settingsRef.current.homeCity,
+                      homeDistrict: settingsRef.current.homeDistrict,
+                      homeLat: settingsRef.current.homeLat,
+                      homeLng: settingsRef.current.homeLng,
+                      includeReturnTripHome: settingsRef.current.includeReturnTripHome,
+                    }),
               };
               setSettings(mergedSettings);
               setTheme(mergedSettings.theme);
@@ -1248,12 +1353,28 @@ function EkoNailsWorkspace() {
         unsubSettings = subscribeUserSettingsCloud(
           user.uid,
           (liveSettings) => {
+            const hasLiveHome = Boolean(
+              liveSettings.homeAddress ||
+                liveSettings.homeDistrict ||
+                liveSettings.homeCity ||
+                typeof liveSettings.homeLat === 'number'
+            );
             const mergedLive: UserSettings = {
               ...liveSettings,
               customGeminiApiKey:
                 liveSettings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
               waAvatarApiUrl:
                 liveSettings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
+              ...(hasLiveHome
+                ? {}
+                : {
+                    homeAddress: settingsRef.current.homeAddress,
+                    homeCity: settingsRef.current.homeCity,
+                    homeDistrict: settingsRef.current.homeDistrict,
+                    homeLat: settingsRef.current.homeLat,
+                    homeLng: settingsRef.current.homeLng,
+                    includeReturnTripHome: settingsRef.current.includeReturnTripHome,
+                  }),
               waAvatarApiKey:
                 liveSettings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
             };
@@ -1362,10 +1483,13 @@ function EkoNailsWorkspace() {
       unsubAuth();
       if (unsubData) unsubData();
       if (unsubSettings) unsubSettings();
+      if (unsubCustomerProfile) unsubCustomerProfile();
       if (unsubMyBookings) unsubMyBookings();
       if (unsubAllBookings) unsubAllBookings();
       if (unsubCustomerProfiles) unsubCustomerProfiles();
       if (unsubTelegramConfig) unsubTelegramConfig();
+      if (unsubTelegramStatus) unsubTelegramStatus();
+      if (unsubSharedHomeBase) unsubSharedHomeBase();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -1484,6 +1608,28 @@ function EkoNailsWorkspace() {
     showToast('WhatsApp ავატარის პარამეტრები შენახულია');
   };
 
+  const handleSaveHomeBase = async (home: HomeBaseConfig) => {
+    persistSettingsChange({
+      ...settingsRef.current,
+      homeAddress: home.address,
+      homeCity: home.city,
+      homeDistrict: home.district,
+      homeLat: home.lat,
+      homeLng: home.lng,
+      includeReturnTripHome: home.includeReturnTrip,
+    });
+    try {
+      await saveSharedHomeBaseCloud(home);
+    } catch (err) {
+      console.warn('Shared home base cloud sync failed:', err);
+    }
+    showToast(
+      home.address || home.district || home.city || typeof home.lat === 'number'
+        ? '🏠 საწყისი მისამართი შენახულია'
+        : '🏠 საწყისი მისამართი გასუფთავდა'
+    );
+  };
+
   useEffect(() => {
     saveCachedWaAvatarsByPhone(waAvatarsByPhone);
   }, [waAvatarsByPhone]);
@@ -1541,6 +1687,27 @@ function EkoNailsWorkspace() {
             return updated;
           })
         );
+        // Also sync fetched WhatsApp avatar onto any matching website customer_profiles/{uid} doc
+        // so registered customers see their WhatsApp photo on the public site navbar & Cabinet too
+        const matchedProfileUids: string[] = [];
+        customerProfilesRef.current.forEach((p) => {
+          if (p.customAvatar) return;
+          const matchesPhone = Boolean(phoneKey && normalizePhoneKey(p.phone) === phoneKey);
+          const matchesId = Boolean(clientId && (`cust-${p.uid}` === clientId || p.uid === clientId));
+          if ((matchesPhone || matchesId) && p.whatsappAvatar !== res.dataUrl) {
+            matchedProfileUids.push(p.uid);
+          }
+        });
+        if (matchedProfileUids.length > 0) {
+          const uidSet = new Set(matchedProfileUids);
+          setCustomerProfiles((prev) =>
+            prev.map((p) => (uidSet.has(p.uid) ? { ...p, whatsappAvatar: res.dataUrl } : p))
+          );
+          matchedProfileUids.forEach((profileUid) => {
+            syncedWaProfileUidsRef.current.add(profileUid);
+            void syncCustomerProfileWhatsAppAvatarCloud(profileUid, res.dataUrl);
+          });
+        }
       } else if (res.status === 'not_found') {
         // Privacy hidden (404): cache timestamp so we don't spam API for 14 days
         if (phoneKey) {
@@ -1565,6 +1732,35 @@ function EkoNailsWorkspace() {
     },
     [firebaseUser]
   );
+
+  // One-time Admin backfill: copy already-cached WhatsApp avatars onto linked customer_profiles/{uid} docs
+  useEffect(() => {
+    if (!isAdminUser || !allowFirestoreSync || customerProfiles.length === 0) return;
+    customerProfiles.forEach((profile) => {
+      if (
+        !profile.uid ||
+        profile.customAvatar ||
+        profile.whatsappAvatar ||
+        syncedWaProfileUidsRef.current.has(profile.uid)
+      ) {
+        return;
+      }
+      const phoneKey = normalizePhoneKey(profile.phone);
+      const cachedFromMap = phoneKey ? waAvatarsByPhone[phoneKey]?.dataUrl || '' : '';
+      const cachedFromClient =
+        cachedFromMap ||
+        clientsRef.current.find(
+          (c) =>
+            (c.customerUid && c.customerUid === profile.uid) ||
+            (phoneKey && normalizePhoneKey(c.phone) === phoneKey)
+        )?.avatarDataUrl ||
+        '';
+      if (cachedFromClient) {
+        syncedWaProfileUidsRef.current.add(profile.uid);
+        void syncCustomerProfileWhatsAppAvatarCloud(profile.uid, cachedFromClient);
+      }
+    });
+  }, [isAdminUser, allowFirestoreSync, customerProfiles, waAvatarsByPhone]);
 
   const triggerAutoFetchPhoneAvatar = useCallback(
     (phone: string, clientId?: string) => {
@@ -3857,6 +4053,7 @@ function EkoNailsWorkspace() {
         district: savedProfile.district || savedProfile.city,
         address: savedProfile.address,
       },
+      onStatus: handleTelegramDeliveryStatus,
     });
   };
 
@@ -3890,7 +4087,12 @@ function EkoNailsWorkspace() {
       photoURL: firebaseUser.photoURL || customerProfile?.photoURL || '',
       registeredVia: detectedRegisteredVia,
     });
-    setCustomerProfile(saved);
+    setCustomerProfile((prev) => ({
+      ...saved,
+      whatsappAvatar: prev?.whatsappAvatar || '',
+      hiddenOrderIdsOnMain: prev?.hiddenOrderIdsOnMain,
+      hiddenOrderIdsByCustomer: prev?.hiddenOrderIdsByCustomer,
+    }));
     setCustomerProfileLoaded(true);
 
     if (wasNew) {
@@ -3904,14 +4106,37 @@ function EkoNailsWorkspace() {
           district: saved.district || saved.city,
           address: saved.address,
         },
+        onStatus: handleTelegramDeliveryStatus,
       });
     }
+  };
+
+  const handleUpdateCustomerHiddenOrders = async (patch: {
+    hiddenOrderIdsOnMain?: string[];
+    hiddenOrderIdsByCustomer?: string[];
+  }) => {
+    if (!firebaseUser) return;
+    setCustomerProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            ...(patch.hiddenOrderIdsOnMain !== undefined
+              ? { hiddenOrderIdsOnMain: patch.hiddenOrderIdsOnMain }
+              : {}),
+            ...(patch.hiddenOrderIdsByCustomer !== undefined
+              ? { hiddenOrderIdsByCustomer: patch.hiddenOrderIdsByCustomer }
+              : {}),
+          }
+        : prev
+    );
+    await updateCustomerHiddenOrdersCloud(firebaseUser.uid, patch);
   };
 
   const handleSubmitPublicBooking = async (params: {
     serviceId: string;
     serviceName: string;
     servicePrice: number;
+    durationMinutes?: number;
     date: string;
     time: string;
     timeUnknown: boolean;
@@ -3962,6 +4187,7 @@ function EkoNailsWorkspace() {
       serviceId: params.serviceId,
       serviceName: params.serviceName,
       servicePrice: params.servicePrice,
+      durationMinutes: params.durationMinutes,
       date: params.date,
       time: params.time,
       timeUnknown: params.timeUnknown,
@@ -3987,6 +4213,7 @@ function EkoNailsWorkspace() {
         time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
         note: created.note,
       },
+      onStatus: handleTelegramDeliveryStatus,
     });
   };
 
@@ -4044,6 +4271,7 @@ function EkoNailsWorkspace() {
         time: created.timeUnknown || !created.time ? 'დასაზუსტებელია' : created.time,
         note: telegramNote,
       },
+      onStatus: handleTelegramDeliveryStatus,
     });
   };
 
@@ -4063,6 +4291,7 @@ function EkoNailsWorkspace() {
         time: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
         note: booking.note,
       },
+      onStatus: handleTelegramDeliveryStatus,
     });
   };
 
@@ -4191,12 +4420,68 @@ function EkoNailsWorkspace() {
     if (firebaseUser) {
       void saveAppointmentCloud(firebaseUser.uid, newApt, true).catch(console.error);
     }
+
+    // Silent email notification hook (never blocks confirmation)
+    void notifyOrderEmail({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      to: booking.userEmail || matchedProfile?.email || '',
+      name: booking.customerName,
+      status: 'confirmed',
+      date: booking.date,
+      time: isUnknownTime ? 'დრო დასაზუსტებელია' : booking.time,
+      service: booking.serviceName,
+      adminComment: booking.adminComment || '',
+    });
+
     showToast(`✓ „${booking.customerName}“ დაემატა განრიგში (${booking.date})`);
   };
 
-  const handleRejectSiteBooking = async (booking: PublicBooking) => {
-    await updatePublicBookingStatusCloud(booking.id, 'rejected');
+  const handleRejectSiteBooking = async (booking: PublicBooking, adminComment?: string) => {
+    const cleanReason = (adminComment || '').trim();
+    await updatePublicBookingStatusCloud(booking.id, 'rejected', {
+      adminComment: cleanReason,
+      editedByAdmin: true,
+    });
+    const matchedProfile =
+      booking.userId && booking.userId !== 'guest'
+        ? customerProfiles.find((p) => p.uid === booking.userId)
+        : undefined;
+    void notifyOrderEmail({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      to: booking.userEmail || matchedProfile?.email || '',
+      name: booking.customerName,
+      status: 'rejected',
+      date: booking.date,
+      time: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
+      service: booking.serviceName,
+      adminComment: cleanReason,
+    });
     showToast(`„${booking.customerName}“-ის შეკვეთა უარყოფილია`, 'info');
+  };
+
+  const handleEditSiteBooking = async (
+    booking: PublicBooking,
+    patch: AdminEditPublicBookingInput
+  ) => {
+    await updatePublicBookingByAdminCloud(booking.id, patch);
+    const matchedProfile =
+      booking.userId && booking.userId !== 'guest'
+        ? customerProfiles.find((p) => p.uid === booking.userId)
+        : undefined;
+    void notifyOrderEmail({
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      to: booking.userEmail || matchedProfile?.email || '',
+      name: booking.customerName,
+      status: patch.status,
+      date: patch.date,
+      time: patch.timeUnknown || !patch.time ? 'დრო დასაზუსტებელია' : patch.time,
+      service: patch.serviceName,
+      adminComment: patch.adminComment,
+    });
+    showToast(`✓ „${booking.customerName}“-ის შეკვეთა დაკორექტირდა`);
   };
 
   const handleSavePublicPortfolioItem = async (item: PublicPortfolioItem, isNew: boolean) => {
@@ -4313,6 +4598,7 @@ function EkoNailsWorkspace() {
         onSignUpEmail={handlePublicEmailSignUp}
         onSignOut={handleSignOutGoogle}
         onSaveCustomerProfile={handleSavePublicCustomerProfile}
+        onUpdateCustomerHiddenOrders={handleUpdateCustomerHiddenOrders}
         onSubmitPublicBooking={handleSubmitPublicBooking}
         onSubmitAiChatBooking={handleSubmitAiChatBooking}
         onCancelPublicBooking={handleCancelPublicBooking}
@@ -4347,6 +4633,8 @@ function EkoNailsWorkspace() {
         isCloudSignedIn={Boolean(firebaseUser)}
         isOnline={isOnline}
         onSyncClick={openBackupDirect}
+        isAssistantOpen={isAssistantOpen}
+        onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
       />
 
       <MobileNavigationDrawer
@@ -4502,6 +4790,7 @@ function EkoNailsWorkspace() {
                 onSaveAdminEmails={handleSaveAdminEmails}
                 geminiModel={sharedGeminiModel}
                 onSaveGeminiModel={handleSaveSharedGeminiModel}
+                onSaveHomeBase={handleSaveHomeBase}
               />
             ) : settingsSubPage === 'transport' ? (
               <TransportSettingsView
@@ -4563,6 +4852,7 @@ function EkoNailsWorkspace() {
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
+              onOpenSettings={openSettings}
             />
           ) : activeTab === 'clients' ? (
             <ClientsDirectoryView
@@ -4619,11 +4909,13 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'site_cms' ? (
             <SiteCmsView
               bookings={allPublicBookings}
+              services={services}
               customerAvatarsByUid={customerAvatarMaps.byUid}
               customerAvatarsByPhone={customerAvatarMaps.byPhone}
               portfolioItems={publicPortfolio}
               posts={publicPosts}
               telegramConfig={telegramConfig}
+              lastTelegramStatus={lastTelegramStatus}
               siteSettings={publicSiteSettings}
               publicAiConfig={publicAiConfig}
               geminiModel={sharedGeminiModel}
@@ -4631,11 +4923,13 @@ function EkoNailsWorkspace() {
               waApiKey={settings.waAvatarApiKey || ''}
               onConfirmBooking={handleConfirmSiteBooking}
               onRejectBooking={handleRejectSiteBooking}
+              onEditBooking={handleEditSiteBooking}
               onSavePortfolioItem={handleSavePublicPortfolioItem}
               onDeletePortfolioItem={handleDeletePublicPortfolioItem}
               onSavePost={handleSavePublicPost}
               onDeletePost={handleDeletePublicPost}
               onSaveTelegramConfig={handleSaveTelegramConfig}
+              onTelegramStatusChange={handleTelegramDeliveryStatus}
               onSaveSiteSettings={handleSavePublicSiteSettings}
               onSavePublicAiConfig={handleSavePublicAiConfig}
               onOpenAiAssistantWithPrompt={(promptText) => {
@@ -4722,7 +5016,7 @@ function EkoNailsWorkspace() {
 
       <FloatingMessenger
         open={isAssistantOpen}
-        hideLauncher={false}
+        hideLauncher={isNativeApp}
         hasActiveWorkspaceModal={isBookingOpen}
         onOpenChange={setIsAssistantOpen}
         messages={assistantMessages}

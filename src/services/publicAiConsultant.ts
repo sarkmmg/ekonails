@@ -8,8 +8,10 @@ import {
 import { getLocalIsoDate } from '../data/sampleData';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import {
-  DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+  fetchWithTimeout,
+  GEMINI_REQUEST_TIMEOUT_MS,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
+  isTimeoutError,
   loadStoredGeminiModel,
   resolveGeminiModelChain,
   runWithGeminiModelFallback,
@@ -20,6 +22,52 @@ import { PublicServiceCatalogItem } from './publicSiteFirebase';
 export interface PublicAiConsultantResponse {
   reply: string;
   bookingDraft: PublicAiBookingDraft | null;
+}
+
+export interface PublicAiDiagnosticInfo {
+  code: string;
+  status: number | null;
+  model?: string;
+  reason: string;
+}
+
+export class PublicAiConsultantError extends Error {
+  readonly userMessage: string;
+  readonly diagnostic: PublicAiDiagnosticInfo;
+
+  constructor(userMessage: string, diagnostic: PublicAiDiagnosticInfo) {
+    super(userMessage);
+    this.name = 'PublicAiConsultantError';
+    this.userMessage = userMessage;
+    this.diagnostic = diagnostic;
+  }
+}
+
+function summarizeDiagnosticReason(raw: string | undefined | null): string {
+  const cleaned = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'უცნობი მიზეზი';
+  return cleaned.slice(0, 180);
+}
+
+function buildFriendlyUserMessage(status: number | null, code: string): string {
+  if (code === 'TIMEOUT' || status === 408) {
+    return 'AI კონსულტანტმა 15 წამში პასუხი ვერ დააბრუნა. გთხოვთ სცადოთ კიდევ ერთხელ.';
+  }
+  if (status === 429) {
+    return 'AI კონსულტანტი ამ წუთას გადატვირთულია. გთხოვთ სცადოთ რამდენიმე წამში.';
+  }
+  if (status === 401 || status === 403) {
+    return 'AI კონსულტანტი დროებით მიუწვდომელია (წვდომის შეზღუდვა). სცადეთ მოგვიანებით ან მოგვწერეთ პირდაპირ.';
+  }
+  if (status === 400) {
+    return 'მოთხოვნის დამუშავება ვერ მოხერხდა. სცადეთ მოკლე შეკითხვის თავიდან გაგზავნა.';
+  }
+  return 'AI კონსულტანტთან დაკავშირება დროებით ვერ მოხერხდა. გთხოვთ სცადოთ კიდევ ერთხელ.';
+}
+
+export function formatAdminDiagnosticLine(diag: PublicAiDiagnosticInfo): string {
+  const parts = [diag.code, diag.model ? `model: ${diag.model}` : '', diag.reason].filter(Boolean);
+  return parts.join(' · ');
 }
 
 export interface PublicAiVisitorPrefill {
@@ -263,6 +311,14 @@ async function callStaticDirectFallback(params: {
     welcomeText: ctx.welcomeMessage,
   });
 
+  if (contents.length === 0) {
+    throw new PublicAiConsultantError('გთხოვთ დაწეროთ შეკითხვა.', {
+      code: 'HTTP 400',
+      status: 400,
+      reason: 'ცარიელი შეტყობინება',
+    });
+  }
+
   const result = await runWithGeminiModelFallback(async (model) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
@@ -270,32 +326,46 @@ async function callStaticDirectFallback(params: {
 
     let response: Response;
     try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemText }] },
-          contents,
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      response = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemText }] },
+            contents,
+            generationConfig: {
+              temperature: 0.35,
+              responseMimeType: 'application/json',
+            },
+          }),
+        },
+        GEMINI_REQUEST_TIMEOUT_MS
+      );
     } catch (err) {
+      const timedOut = isTimeoutError(err);
       return {
         ok: false as const,
-        status: null,
+        status: timedOut ? 408 : null,
+        code: timedOut ? 'TIMEOUT' : 'NETWORK',
+        model,
         detail: err instanceof Error ? err.message : 'ქსელის შეცდომა',
       };
     }
 
     const rawBody = (await response.json().catch(() => null)) as GeminiRestResponse | null;
     if (!response.ok) {
+      const apiReason =
+        rawBody?.error?.message ||
+        rawBody?.error?.status ||
+        response.statusText ||
+        'უცნობი API შეცდომა';
       return {
         ok: false as const,
         status: response.status,
-        detail: rawBody?.error?.message || response.statusText || 'უცნობი შეცდომა',
+        code: `HTTP ${response.status}`,
+        model,
+        detail: apiReason,
       };
     }
 
@@ -314,13 +384,16 @@ async function callStaticDirectFallback(params: {
     if (!reply) {
       return {
         ok: false as const,
-        status: response.status,
-        detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
+        status: 502,
+        code: 'HTTP 502',
+        model,
+        detail: 'მოდელმა ცარიელი ან არასწორი JSON პასუხი დააბრუნა',
       };
     }
 
     return {
       ok: true as const,
+      model,
       data: {
         reply,
         bookingDraft: sanitizePublicAiBookingDraft(
@@ -331,17 +404,26 @@ async function callStaticDirectFallback(params: {
       },
     };
   }, resolveGeminiModelChain(payload.preferredModel), {
-    retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+    retryDelayMs: 250,
     logPrefix: 'PublicAiDirect',
   });
 
   if (result.ok) return result.data;
-  throw new Error('AI კონსულტანტი დროებით გადატვირთულია. სცადეთ რამდენიმე წამში.');
+
+  const diag: PublicAiDiagnosticInfo = {
+    code: result.code || (result.status ? `HTTP ${result.status}` : 'NETWORK'),
+    status: result.status,
+    model: result.model,
+    reason: summarizeDiagnosticReason(result.detail),
+  };
+  console.error('[PublicAiConsultant] Direct Gemini fallback failed:', diag);
+  throw new PublicAiConsultantError(buildFriendlyUserMessage(diag.status, diag.code), diag);
 }
 
 /**
  * Calls server-side `/api/public-ai/chat` first (keeping GEMINI_API_KEY strictly on the server),
- * with an automatic fallback only when deployed on static hosting without Express routes.
+ * with a strict 15-second AbortController timeout. Falls back to direct REST ONLY when the
+ * Express `/api/public-ai/chat` route is unavailable (static hosting 404 or missing server key).
  */
 export async function sendPublicAiConsultantMessage(params: {
   message: string;
@@ -354,13 +436,21 @@ export async function sendPublicAiConsultantMessage(params: {
   preferredModel?: string;
 }): Promise<PublicAiConsultantResponse> {
   const payload = buildPublicPayload(params);
+  const staticKey = String(import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+  const hasStaticKey = Boolean(staticKey && staticKey !== 'MY_GEMINI_API_KEY');
+
+  let shouldTryStaticFallback = false;
 
   try {
-    const res = await fetch('/api/public-ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const res = await fetchWithTimeout(
+      '/api/public-ai/chat',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      GEMINI_REQUEST_TIMEOUT_MS
+    );
 
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
@@ -368,6 +458,12 @@ export async function sendPublicAiConsultantMessage(params: {
         reply?: unknown;
         bookingDraft?: RawBookingDraft | null;
         error?: string;
+        diagnostic?: {
+          code?: string;
+          status?: number | null;
+          model?: string;
+          reason?: string;
+        };
       } | null;
 
       if (res.ok && json && typeof json.reply === 'string' && json.reply.trim()) {
@@ -381,20 +477,65 @@ export async function sendPublicAiConsultantMessage(params: {
         };
       }
 
-      if (res.status !== 404) {
-        throw new Error(
-          json?.error || 'AI კონსულტანტთან დაკავშირება ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.'
+      // Allow static fallback ONLY if route missing (404) or server specifically has no GEMINI_API_KEY
+      const isMissingServerKey =
+        res.status === 503 &&
+        (json?.diagnostic?.code === 'NO_SERVER_KEY' ||
+          /გასაღები არ არის|API_KEY/i.test(String(json?.error || '')));
+
+      if (res.status === 404 || (isMissingServerKey && hasStaticKey)) {
+        shouldTryStaticFallback = true;
+      } else {
+        const diag: PublicAiDiagnosticInfo = {
+          code: json?.diagnostic?.code || `HTTP ${res.status}`,
+          status: json?.diagnostic?.status ?? res.status,
+          model: json?.diagnostic?.model,
+          reason: summarizeDiagnosticReason(
+            json?.diagnostic?.reason || json?.error || res.statusText
+          ),
+        };
+        console.error('[PublicAiConsultant] Server route error:', diag);
+        throw new PublicAiConsultantError(
+          buildFriendlyUserMessage(diag.status, diag.code),
+          diag
+        );
+      }
+    } else if (res.status === 404 || res.status === 405 || !res.ok) {
+      // Non-JSON HTML response usually means static hosting without Express backend
+      if (hasStaticKey) {
+        shouldTryStaticFallback = true;
+      } else {
+        const diag: PublicAiDiagnosticInfo = {
+          code: `HTTP ${res.status}`,
+          status: res.status,
+          reason: `სერვერმა დააბრუნა არასწორი ფორმატი (${contentType || 'HTML'})`,
+        };
+        console.error('[PublicAiConsultant] Unexpected non-JSON response:', diag);
+        throw new PublicAiConsultantError(
+          buildFriendlyUserMessage(diag.status, diag.code),
+          diag
         );
       }
     }
   } catch (err) {
-    // If server returned a real JSON error message, rethrow unless static fallback key exists
-    const staticKey = String(import.meta.env.VITE_GEMINI_API_KEY || '').trim();
-    if (!staticKey || staticKey === 'MY_GEMINI_API_KEY') {
-      throw err instanceof Error
-        ? err
-        : new Error('AI კონსულტანტთან დაკავშირება ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.');
+    if (err instanceof PublicAiConsultantError) {
+      throw err;
     }
+    const timedOut = isTimeoutError(err);
+    if (!timedOut && hasStaticKey) {
+      shouldTryStaticFallback = true;
+    } else {
+      const diag: PublicAiDiagnosticInfo = {
+        code: timedOut ? 'TIMEOUT' : 'NETWORK',
+        status: timedOut ? 408 : null,
+        reason: summarizeDiagnosticReason(err instanceof Error ? err.message : 'ქსელის შეცდომა'),
+      };
+      console.error('[PublicAiConsultant] Request failed:', diag);
+      throw new PublicAiConsultantError(buildFriendlyUserMessage(diag.status, diag.code), diag);
+    }
+  }
+
+  if (shouldTryStaticFallback && hasStaticKey) {
     return callStaticDirectFallback({
       apiKey: staticKey,
       payload,
@@ -402,14 +543,14 @@ export async function sendPublicAiConsultantMessage(params: {
     });
   }
 
-  const staticKey = String(import.meta.env.VITE_GEMINI_API_KEY || '').trim();
-  if (staticKey && staticKey !== 'MY_GEMINI_API_KEY') {
-    return callStaticDirectFallback({
-      apiKey: staticKey,
-      payload,
-      services: params.services,
-    });
-  }
-
-  throw new Error('AI კონსულტანტი დროებით მიუწვდომელია. სცადეთ რამდენიმე წამში.');
+  const fallbackDiag: PublicAiDiagnosticInfo = {
+    code: 'NO_API_KEY',
+    status: 503,
+    reason: 'GEMINI_API_KEY არ არის კონფიგურირებული',
+  };
+  console.error('[PublicAiConsultant] Unavailable:', fallbackDiag);
+  throw new PublicAiConsultantError(
+    buildFriendlyUserMessage(503, fallbackDiag.code),
+    fallbackDiag
+  );
 }

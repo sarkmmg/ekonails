@@ -33,7 +33,9 @@ import {
   PublicPortfolioItem,
   PublicPost,
   PublicSiteSettings,
+  ServiceItem,
   TelegramConfig,
+  TelegramDeliveryStatus,
   TelegramEventKey,
 } from '../types';
 import {
@@ -49,27 +51,33 @@ import {
   renderTelegramTemplate,
 } from '../utils/cmsUtils';
 import { generateAiPostDraft } from '../services/aiPostStudio';
+import { AdminEditPublicBookingInput } from '../services/publicSiteFirebase';
 import { detectTelegramChats, sendTelegramTestMessage } from '../services/telegram';
 import { createStarterPortfolioItems } from '../data/publicStarterData';
 import { normalizePhoneKey } from '../utils/phoneMatch';
 import { ClientAvatar } from './CommonUI';
+import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
 type CmsSubTab = 'bookings' | 'portfolio' | 'posts' | 'telegram' | 'public_ai' | 'settings';
 
 interface SiteCmsViewProps {
   bookings: PublicBooking[];
+  services?: ServiceItem[];
   customerAvatarsByUid?: Record<string, string>;
   customerAvatarsByPhone?: Record<string, string>;
   portfolioItems: PublicPortfolioItem[];
   posts: PublicPost[];
   telegramConfig: TelegramConfig;
+  lastTelegramStatus?: TelegramDeliveryStatus | null;
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
   geminiModel?: string;
   waApiBaseUrl: string;
   waApiKey: string;
   onConfirmBooking: (booking: PublicBooking) => Promise<void>;
-  onRejectBooking: (booking: PublicBooking) => Promise<void>;
+  onRejectBooking: (booking: PublicBooking, adminComment?: string) => Promise<void>;
+  onEditBooking: (booking: PublicBooking, patch: AdminEditPublicBookingInput) => Promise<void>;
+  onTelegramStatusChange?: (status: TelegramDeliveryStatus) => void;
   onSavePortfolioItem: (item: PublicPortfolioItem, isNew: boolean) => Promise<void>;
   onDeletePortfolioItem: (itemId: string) => Promise<void>;
   onSavePost: (post: PublicPost, isNew: boolean) => Promise<void>;
@@ -84,10 +92,20 @@ interface SiteCmsViewProps {
 const BOOKING_STATUS_LABEL: Record<PublicBookingStatus, { label: string; cls: string }> = {
   pending: { label: '⏳ მოლოდინშია', cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800' },
   confirmed: { label: '✅ დადასტურებულია', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800' },
+  modified: { label: '✏️ კორექტირებულია', cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800' },
   completed: { label: '💅 დასრულებულია', cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800' },
   rejected: { label: '✕ უარყოფილია', cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800' },
   cancelled: { label: '✕ გაუქმებულია', cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700' },
 };
+
+const TELEGRAM_EVENT_LABELS: Record<TelegramDeliveryStatus['event'], string> = {
+  new_booking: 'ახალი შეკვეთა',
+  new_registration: 'ახალი რეგისტრაცია',
+  booking_cancelled: 'შეკვეთის გაუქმება',
+  test: 'სატესტო შეტყობინება',
+};
+
+const EDIT_DURATION_PRESETS = [30, 45, 60, 90, 120, 150, 180];
 
 const TELEGRAM_EVENTS_META: { key: TelegramEventKey; label: string; desc: string }[] = [
   { key: 'new_booking', label: 'ახალი შეკვეთა', desc: 'როცა მომხმარებელი საიტიდან დაჯავშნის ვიზიტს' },
@@ -97,11 +115,13 @@ const TELEGRAM_EVENTS_META: { key: TelegramEventKey; label: string; desc: string
 
 export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   bookings,
+  services = [],
   customerAvatarsByUid,
   customerAvatarsByPhone,
   portfolioItems,
   posts,
   telegramConfig,
+  lastTelegramStatus = null,
   siteSettings,
   publicAiConfig,
   geminiModel,
@@ -109,6 +129,8 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   waApiKey,
   onConfirmBooking,
   onRejectBooking,
+  onEditBooking,
+  onTelegramStatusChange,
   onSavePortfolioItem,
   onDeletePortfolioItem,
   onSavePost,
@@ -125,6 +147,23 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   const [bookingFilter, setBookingFilter] = useState<'all' | PublicBookingStatus>('all');
   const [bookingActionId, setBookingActionId] = useState<string | null>(null);
   const [bookingFeedback, setBookingFeedback] = useState<string | null>(null);
+
+  // Reject confirmation modal state (prevents accidental taps / S-Pen hits)
+  const [rejectTargetBooking, setRejectTargetBooking] = useState<PublicBooking | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+
+  // Admin Edit / Counter-Proposal modal state
+  const [editTargetBooking, setEditTargetBooking] = useState<PublicBooking | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('12:00');
+  const [editTimeUnknown, setEditTimeUnknown] = useState(false);
+  const [editSelectedServiceIds, setEditSelectedServiceIds] = useState<string[]>([]);
+  const [editServiceName, setEditServiceName] = useState('');
+  const [editServicePrice, setEditServicePrice] = useState(0);
+  const [editDurationMinutes, setEditDurationMinutes] = useState(60);
+  const [editStatus, setEditStatus] = useState<PublicBookingStatus>('modified');
+  const [editAdminComment, setEditAdminComment] = useState('');
+  const [editModalError, setEditModalError] = useState<string | null>(null);
 
   // --- Portfolio state ---
   const [editingPortfolioId, setEditingPortfolioId] = useState<string | null>(null);
@@ -239,14 +278,97 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     }
   };
 
-  const handleReject = async (booking: PublicBooking) => {
-    setBookingActionId(booking.id);
+  const handleOpenRejectDialog = (booking: PublicBooking) => {
+    setRejectTargetBooking(booking);
+    setRejectReason(booking.adminComment || '');
+  };
+
+  const handleConfirmReject = async () => {
+    if (!rejectTargetBooking) return;
+    const target = rejectTargetBooking;
+    const reasonText = rejectReason.trim();
+    setBookingActionId(target.id);
     setBookingFeedback(null);
     try {
-      await onRejectBooking(booking);
-      setBookingFeedback(`„${booking.customerName}“-ის შეკვეთა უარყოფილია.`);
+      await onRejectBooking(target, reasonText);
+      setBookingFeedback(`„${target.customerName}“-ის შეკვეთა უარყოფილია.`);
+      setRejectTargetBooking(null);
+      setRejectReason('');
     } catch (err) {
       setBookingFeedback(err instanceof Error ? err.message : 'უარყოფა ვერ მოხერხდა.');
+    } finally {
+      setBookingActionId(null);
+    }
+  };
+
+  const handleOpenEditBooking = (booking: PublicBooking) => {
+    setEditTargetBooking(booking);
+    setEditDate(booking.date || new Date().toISOString().slice(0, 10));
+    setEditTime(booking.time || '12:00');
+    setEditTimeUnknown(Boolean(booking.timeUnknown || !booking.time));
+    const matchedSvc = services.find(
+      (s) => s.id === booking.serviceId || s.name.trim() === booking.serviceName.trim()
+    );
+    setEditSelectedServiceIds(matchedSvc ? [matchedSvc.id] : []);
+    setEditServiceName(booking.serviceName || '');
+    setEditServicePrice(Number(booking.servicePrice) || 0);
+    setEditDurationMinutes(
+      booking.durationMinutes || matchedSvc?.durationMinutes || 60
+    );
+    setEditStatus(booking.status === 'pending' ? 'modified' : booking.status);
+    setEditAdminComment(booking.adminComment || '');
+    setEditModalError(null);
+  };
+
+  const handleToggleEditService = (svc: ServiceItem) => {
+    setEditSelectedServiceIds((prev) => {
+      const nextIds = prev.includes(svc.id)
+        ? prev.filter((id) => id !== svc.id)
+        : [...prev, svc.id];
+      const chosen = services.filter((s) => nextIds.includes(s.id));
+      if (chosen.length > 0) {
+        setEditServiceName(chosen.map((s) => s.name).join(' + '));
+        setEditDurationMinutes(
+          Math.max(15, chosen.reduce((sum, s) => sum + (s.durationMinutes || 60), 0))
+        );
+        setEditServicePrice(chosen.reduce((sum, s) => sum + (s.price || 0), 0));
+      }
+      return nextIds;
+    });
+  };
+
+  const handleSaveEditBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTargetBooking) return;
+    if (!editDate || !/^\d{4}-\d{2}-\d{2}$/.test(editDate)) {
+      setEditModalError('აირჩიეთ სწორი თარიღი.');
+      return;
+    }
+    if (!editServiceName.trim()) {
+      setEditModalError('მიუთითეთ მომსახურების დასახელება.');
+      return;
+    }
+
+    const target = editTargetBooking;
+    setBookingActionId(target.id);
+    setEditModalError(null);
+    setBookingFeedback(null);
+    try {
+      await onEditBooking(target, {
+        date: editDate,
+        time: editTimeUnknown ? '' : editTime,
+        timeUnknown: editTimeUnknown,
+        serviceId: editSelectedServiceIds[0] || target.serviceId || '',
+        serviceName: editServiceName.trim(),
+        servicePrice: Math.max(0, Number(editServicePrice) || 0),
+        durationMinutes: Math.max(5, Math.min(600, Math.round(Number(editDurationMinutes) || 60))),
+        status: editStatus,
+        adminComment: editAdminComment.trim(),
+      });
+      setBookingFeedback(`✓ „${target.customerName}“-ის შეკვეთა განახლდა.`);
+      setEditTargetBooking(null);
+    } catch (err) {
+      setEditModalError(err instanceof Error ? err.message : 'ცვლილებების შენახვა ვერ მოხერხდა.');
     } finally {
       setBookingActionId(null);
     }
@@ -714,6 +836,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
         },
         apiBaseUrl: waApiBaseUrl,
         apiKey: waApiKey,
+        onStatus: onTelegramStatusChange,
       });
       setTgFeedback({
         type: res.ok ? 'ok' : 'err',
@@ -900,6 +1023,10 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                     label: `დადასტურებული (${bookings.filter((b) => b.status === 'confirmed').length})`,
                   },
                   {
+                    id: 'modified',
+                    label: `კორექტირებული (${bookings.filter((b) => b.status === 'modified').length})`,
+                  },
+                  {
                     id: 'rejected',
                     label: `უარყოფილი (${bookings.filter((b) => b.status === 'rejected').length})`,
                   },
@@ -978,6 +1105,11 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                                   სტუმარი
                                 </span>
                               )}
+                              {booking.editedByAdmin && booking.status !== 'modified' && (
+                                <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800">
+                                  ✏️ კორექტირებული
+                                </span>
+                              )}
                             </div>
                             <a
                               href={`tel:${booking.customerPhone.replace(/\s+/g, '')}`}
@@ -1001,6 +1133,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                             მომსახურება:
                           </span>{' '}
                           {booking.serviceName}
+                          {booking.durationMinutes ? ` · ~${booking.durationMinutes} წთ` : ''}
                           {booking.servicePrice > 0 ? ` (${booking.servicePrice} ₾)` : ''}
                         </p>
                         <p>
@@ -1025,31 +1158,50 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                             შენიშვნა: {booking.note}
                           </p>
                         )}
+                        {booking.adminComment && (
+                          <p className="rounded-lg border border-sky-200/80 bg-sky-50/70 px-2.5 py-1.5 text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-200">
+                            <span className="font-semibold">ადმინის კომენტარი:</span>{' '}
+                            {booking.adminComment}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    {booking.status === 'pending' && (
-                      <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                      {(booking.status === 'pending' || booking.status === 'modified') && (
                         <button
                           type="button"
                           disabled={bookingActionId === booking.id}
                           onClick={() => void handleConfirm(booking)}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                          className="inline-flex flex-1 min-w-[165px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>დადასტურება და განრიგში დამატება</span>
+                          <span>დადასტურება</span>
                         </button>
+                      )}
+                      {booking.status !== 'cancelled' && (
                         <button
                           type="button"
                           disabled={bookingActionId === booking.id}
-                          onClick={() => void handleReject(booking)}
-                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                          onClick={() => handleOpenEditBooking(booking)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 disabled:opacity-60 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200 cursor-pointer"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          <span>✏️ კორექტირება</span>
+                        </button>
+                      )}
+                      {(booking.status === 'pending' || booking.status === 'modified') && (
+                        <button
+                          type="button"
+                          disabled={bookingActionId === booking.id}
+                          onClick={() => handleOpenRejectDialog(booking)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
                         >
                           <XCircle className="h-3.5 w-3.5" />
                           <span>უარყოფა</span>
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -1640,6 +1792,75 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
           </div>
 
           <div className="mt-5 space-y-5">
+            {/* Last Telegram Delivery Status Diagnostic Card */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/35">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  ბოლო Telegram შეტყობინების სტატუსი
+                </p>
+                {lastTelegramStatus ? (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                      !lastTelegramStatus.ok
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                        : lastTelegramStatus.skipped
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    }`}
+                  >
+                    {!lastTelegramStatus.ok
+                      ? '✕ შეცდომა'
+                      : lastTelegramStatus.skipped
+                        ? 'გამოტოვებულია'
+                        : '✓ გაიგზავნა'}
+                  </span>
+                ) : (
+                  <span className="rounded-lg bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                    ჩანაწერი ჯერ არ არის
+                  </span>
+                )}
+              </div>
+              {lastTelegramStatus ? (
+                <div className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>
+                      <strong className="text-slate-800 dark:text-slate-100">მოვლენა:</strong>{' '}
+                      {TELEGRAM_EVENT_LABELS[lastTelegramStatus.event] || lastTelegramStatus.event}
+                    </span>
+                    <span>
+                      <strong className="text-slate-800 dark:text-slate-100">დრო:</strong>{' '}
+                      {(() => {
+                        try {
+                          return new Date(lastTelegramStatus.timestamp).toLocaleString('ka-GE', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          });
+                        } catch {
+                          return lastTelegramStatus.timestamp;
+                        }
+                      })()}
+                    </span>
+                    {typeof lastTelegramStatus.httpStatus === 'number' && (
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        HTTP {lastTelegramStatus.httpStatus}
+                      </span>
+                    )}
+                  </div>
+                  {lastTelegramStatus.reason && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                      {lastTelegramStatus.reason}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  როგორც კი საიტიდან ახალი შეკვეთა შემოვა ან სატესტო შეტყობინებას გააგზავნით, ზუსტი სტატუსი აქ გამოჩნდება.
+                </p>
+              )}
+            </div>
+
             {/* Master Enabled Toggle */}
             <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
               <div className="min-w-0 flex-1">
@@ -2464,6 +2685,317 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                 {siteSettingsFeedback.text}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL 1: REJECT ORDER CONFIRMATION ================= */}
+      {rejectTargetBooking && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => {
+            if (bookingActionId !== rejectTargetBooking.id) setRejectTargetBooking(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="შეკვეთის უარყოფა"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:max-w-md sm:rounded-3xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white leading-snug">
+                დარწმუნებული ხართ, რომ გსურთ „{rejectTargetBooking.customerName}“-ის შეკვეთის უარყოფა?
+              </h3>
+              <button
+                type="button"
+                disabled={bookingActionId === rejectTargetBooking.id}
+                onClick={() => setRejectTargetBooking(null)}
+                aria-label="დახურვა"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {rejectTargetBooking.serviceName} · {rejectTargetBooking.date}
+              {rejectTargetBooking.time && !rejectTargetBooking.timeUnknown
+                ? ` · ${rejectTargetBooking.time}`
+                : ''}
+            </p>
+
+            <div className="mt-4">
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                მიზეზი / კომენტარი — არასავალდებულო
+              </label>
+              <textarea
+                rows={3}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="მაგ: ამ დღეს თავისუფალი დრო აღარ გვაქვს, სცადეთ ხვალინდელი თარიღი..."
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={bookingActionId === rejectTargetBooking.id}
+                onClick={() => setRejectTargetBooking(null)}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+              >
+                <span>✕ გაუქმება</span>
+              </button>
+              <button
+                type="button"
+                disabled={bookingActionId === rejectTargetBooking.id}
+                onClick={() => void handleConfirmReject()}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+              >
+                <span>
+                  {bookingActionId === rejectTargetBooking.id
+                    ? 'იგზავნება...'
+                    : '✓ დიახ, უარყოფა'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL 2: ADMIN ORDER EDIT / COUNTER-PROPOSAL ================= */}
+      {editTargetBooking && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => {
+            if (bookingActionId !== editTargetBooking.id) setEditTargetBooking(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="შეკვეთის კორექტირება"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:max-w-lg sm:rounded-3xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  ✏️ შეკვეთის კორექტირება
+                </h3>
+                <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                  {editTargetBooking.customerName} · {editTargetBooking.customerPhone}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={bookingActionId === editTargetBooking.id}
+                onClick={() => setEditTargetBooking(null)}
+                aria-label="დახურვა"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveEditBooking(e)}
+              className="flex-1 space-y-4 overflow-y-auto px-5 py-4"
+            >
+              {editModalError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
+                  {editModalError}
+                </div>
+              )}
+
+              {/* Date & Time with Custom Touch Pickers */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    თარიღი
+                  </label>
+                  <TouchDatePicker value={editDate} onChange={setEditDate} />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      დრო
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editTimeUnknown}
+                        onChange={(e) => setEditTimeUnknown(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-rose-600"
+                      />
+                      <span>დასაზუსტებელია</span>
+                    </label>
+                  </div>
+                  <TouchTimePicker
+                    value={editTimeUnknown ? '' : editTime}
+                    isUnknown={editTimeUnknown}
+                    onClearUnknown={() => setEditTimeUnknown(false)}
+                    onChange={(nextTime) => {
+                      setEditTime(nextTime);
+                      if (editTimeUnknown) setEditTimeUnknown(false);
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Services catalog quick select + editable name */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  პროცედურა / მომსახურებები
+                </label>
+                {services.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {services.map((svc) => {
+                      const active = editSelectedServiceIds.includes(svc.id);
+                      return (
+                        <button
+                          key={svc.id}
+                          type="button"
+                          onClick={() => handleToggleEditService(svc)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-rose-600 bg-rose-600 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-rose-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {svc.name} ({svc.durationMinutes} წთ)
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <input
+                  type="text"
+                  required
+                  value={editServiceName}
+                  onChange={(e) => setEditServiceName(e.target.value)}
+                  placeholder="მაგ: გელ-ლაქი + მოხსნა"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              {/* Duration & Price */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    ხანგრძლივობა (წთ)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={600}
+                    step={5}
+                    value={editDurationMinutes}
+                    onChange={(e) => setEditDurationMinutes(Number(e.target.value) || 60)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {EDIT_DURATION_PRESETS.map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => setEditDurationMinutes(mins)}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                          editDurationMinutes === mins
+                            ? 'bg-slate-900 text-white dark:bg-rose-600'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {mins} წთ
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    ფასი (₾)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={editServicePrice}
+                    onChange={(e) => setEditServicePrice(Number(e.target.value) || 0)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Status */}
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  სტატუსი
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'pending', label: '⏳ მოლოდინში' },
+                      { id: 'confirmed', label: '✅ დადასტურებული' },
+                      { id: 'modified', label: '✏️ კორექტირებული' },
+                      { id: 'rejected', label: '✕ უარყოფილი' },
+                    ] as { id: PublicBookingStatus; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setEditStatus(opt.id)}
+                      className={`min-h-[38px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        editStatus === opt.id
+                          ? 'border-rose-600 bg-rose-600 text-white shadow-xs'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Admin Comment */}
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  ადმინის კომენტარი (გამოჩნდება მომხმარებლის კაბინეტში)
+                </label>
+                <textarea
+                  rows={3}
+                  value={editAdminComment}
+                  onChange={(e) => setEditAdminComment(e.target.value)}
+                  placeholder="მაგ: 15:15-ის ნაცვლად 16:30-ზე შეგვიძლია"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={bookingActionId === editTargetBooking.id}
+                  onClick={() => setEditTargetBooking(null)}
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  გაუქმება
+                </button>
+                <button
+                  type="submit"
+                  disabled={bookingActionId === editTargetBooking.id}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>
+                    {bookingActionId === editTargetBooking.id
+                      ? 'ინახება...'
+                      : 'ცვლილებების შენახვა'}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

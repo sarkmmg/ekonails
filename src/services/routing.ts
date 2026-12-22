@@ -1,5 +1,6 @@
 import { RouteEstimate, TransportMode } from '../types';
-import { estimateOfflineRoute } from '../utils/scheduling';
+import { estimateOfflineRoute, haversineKm } from '../utils/scheduling';
+import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
 import { isClientMapsKeyConfigured } from '../utils/firebaseConfig';
 import {
   buildExactGoogleMapsSearchUrl,
@@ -114,6 +115,105 @@ export async function computeRouteWithFallback(
 
   routeCache.set(key, fallback);
   return fallback;
+}
+
+export interface ReverseGeocodeResult {
+  address: string;
+  city: string;
+  district: string;
+  source: 'google' | 'offline';
+}
+
+export async function reverseGeocodeCoords(
+  lat: number,
+  lng: number
+): Promise<ReverseGeocodeResult> {
+  const clientKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim();
+
+  if (isClientMapsKeyConfigured(clientKey) && clientKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(
+        `${lat},${lng}`
+      )}&language=ka&key=${encodeURIComponent(clientKey)}`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          status?: string;
+          results?: Array<{
+            formatted_address?: string;
+            address_components?: Array<{ long_name: string; types: string[] }>;
+          }>;
+        };
+        const top = data.results?.[0];
+        if (data.status === 'OK' && top) {
+          const comps = top.address_components || [];
+          const findComp = (type: string) =>
+            comps.find((c) => c.types.includes(type))?.long_name || '';
+          const city = findComp('locality') || findComp('administrative_area_level_1') || '';
+          const district =
+            findComp('sublocality_level_1') ||
+            findComp('sublocality') ||
+            findComp('neighborhood') ||
+            '';
+          const route = findComp('route');
+          const streetNum = findComp('street_number');
+          const streetAddr = [route, streetNum].filter(Boolean).join(' ');
+          return {
+            address: (streetAddr || top.formatted_address || '').slice(0, 240),
+            city: city.slice(0, 80),
+            district: district.slice(0, 80),
+            source: 'google',
+          };
+        }
+      }
+    } catch {
+      // Fall back cleanly to offline nearest district/city lookup
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Offline fallback: pick nearest known Georgian district (within 8 km) or city (within 25 km)
+  let bestDist: { city: string; district: string; km: number } | null = null;
+  for (const d of GEORGIA_DISTRICTS) {
+    const km = haversineKm(lat, lng, d.lat, d.lng);
+    if (!bestDist || km < bestDist.km) {
+      bestDist = { city: d.city, district: d.name, km };
+    }
+  }
+  if (bestDist && bestDist.km <= 8) {
+    return {
+      address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      city: bestDist.city,
+      district: bestDist.district,
+      source: 'offline',
+    };
+  }
+
+  let bestCity: { city: string; km: number } | null = null;
+  for (const c of GEORGIA_CITIES) {
+    const km = haversineKm(lat, lng, c.lat, c.lng);
+    if (!bestCity || km < bestCity.km) {
+      bestCity = { city: c.name, km };
+    }
+  }
+  if (bestCity && bestCity.km <= 25) {
+    return {
+      address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      city: bestCity.city,
+      district: '',
+      source: 'offline',
+    };
+  }
+
+  return {
+    address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+    city: '',
+    district: '',
+    source: 'offline',
+  };
 }
 
 export function buildGoogleMapsNavUrl(

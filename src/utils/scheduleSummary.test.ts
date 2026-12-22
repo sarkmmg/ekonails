@@ -105,3 +105,68 @@ test('calculateProfitMarginPct computes bounded percentages safely', () => {
   assert.equal(calculateProfitMarginPct(1000, 910), 91);
   assert.equal(calculateProfitMarginPct(200, -10), 0);
 });
+
+test('buildDailyScheduleMetrics includes Home -> Visit 1 -> ... -> Home when home base is configured', () => {
+  const baseSettings = createDefaultSettings('u1');
+  const apt1 = makeApt({
+    id: 'a1',
+    district: 'საბურთალო',
+    startMinutes: 600,
+    totalDurationMinutes: 60,
+    price: 100,
+    lat: 41.725,
+    lng: 44.77,
+  });
+  const apt2 = makeApt({
+    id: 'a2',
+    district: 'ვაკე',
+    startMinutes: 720,
+    totalDurationMinutes: 60,
+    price: 100,
+    lat: 41.709,
+    lng: 44.757,
+  });
+
+  // Without home base: between visits only
+  const noHome = buildDailyScheduleMetrics([apt1, apt2], baseSettings);
+  assert.equal(noHome.summary.hasHomeBase, false);
+  assert.equal(noHome.summary.returnLeg, null);
+  assert.deepEqual(noHome.summary.routeChainLabels, ['საბურთალო', 'ვაკე']);
+
+  // With home base (Gldani) and return trip ON
+  const withHomeReturn = buildDailyScheduleMetrics([apt1, apt2], {
+    ...baseSettings,
+    homeCity: 'თბილისი',
+    homeDistrict: 'გლდანი',
+    homeAddress: 'ხიზანიშვილის 10',
+    homeLat: 41.792,
+    homeLng: 44.815,
+    includeReturnTripHome: true,
+  });
+  assert.equal(withHomeReturn.summary.hasHomeBase, true);
+  assert.ok(withHomeReturn.summary.returnLeg !== null);
+  assert.ok(withHomeReturn.summary.totalDistanceKm > noHome.summary.totalDistanceKm);
+  assert.ok(withHomeReturn.summary.travelCost > noHome.summary.travelCost);
+  assert.ok(withHomeReturn.summary.netProfit <= noHome.summary.netProfit);
+  assert.deepEqual(withHomeReturn.summary.routeChainLabels, [
+    '🏠 სახლი',
+    'საბურთალო',
+    'ვაკე',
+    '🏠 სახლი',
+  ]);
+
+  // With home base and return trip OFF
+  const withHomeOneWay = buildDailyScheduleMetrics([apt1, apt2], {
+    ...baseSettings,
+    homeCity: 'თბილისი',
+    homeDistrict: 'გლდანი',
+    homeLat: 41.792,
+    homeLng: 44.815,
+    includeReturnTripHome: false,
+  });
+  assert.equal(withHomeOneWay.summary.hasHomeBase, true);
+  assert.equal(withHomeOneWay.summary.returnLeg, null);
+  assert.ok(withHomeOneWay.summary.totalDistanceKm < withHomeReturn.summary.totalDistanceKm);
+  assert.ok(withHomeOneWay.summary.totalDistanceKm > noHome.summary.totalDistanceKm);
+  assert.deepEqual(withHomeOneWay.summary.routeChainLabels, ['🏠 სახლი', 'საბურთალო', 'ვაკე']);
+});

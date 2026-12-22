@@ -542,6 +542,11 @@ app.post('/api/public-ai/chat', async (req, res) => {
   } catch {
     return res.status(503).json({
       error: 'AI კონსულტანტი დროებით მიუწვდომელია (სერვერის გასაღები არ არის მითითებული).',
+      diagnostic: {
+        code: 'NO_SERVER_KEY',
+        status: 503,
+        reason: 'GEMINI_API_KEY არ არის მითითებული სერვერზე',
+      },
     });
   }
 
@@ -624,18 +629,30 @@ app.post('/api/public-ai/chat', async (req, res) => {
     .filter(Boolean)
     .join('\n\n');
 
+  const MODEL_TIMEOUT_MS = 15_000;
+
   const fallbackResult = await runWithGeminiModelFallback(
     async (model) => {
+      let timerId: ReturnType<typeof setTimeout> | null = null;
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: sanitizedContents,
-          config: {
-            systemInstruction,
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-          },
-        });
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: sanitizedContents,
+            config: {
+              systemInstruction,
+              temperature: 0.35,
+              responseMimeType: 'application/json',
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(() => {
+              const err = new Error('მოთხოვნის დრო ამოიწურა (15 წმ)');
+              err.name = 'TimeoutError';
+              reject(err);
+            }, MODEL_TIMEOUT_MS);
+          }),
+        ]);
         const raw = (response.text || '').trim();
         const parsed = parseJsonObjectLenient(raw);
         const replyText =
@@ -648,11 +665,14 @@ app.post('/api/public-ai/chat', async (req, res) => {
           return {
             ok: false as const,
             status: 502,
+            code: 'HTTP 502',
+            model,
             detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
           };
         }
         return {
           ok: true as const,
+          model,
           data: {
             reply: replyText,
             bookingDraft:
@@ -662,16 +682,22 @@ app.post('/api/public-ai/chat', async (req, res) => {
           },
         };
       } catch (err: unknown) {
+        const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+        const status = isTimeout ? 408 : extractGeminiSdkErrorStatus(err);
         return {
           ok: false as const,
-          status: extractGeminiSdkErrorStatus(err),
+          status,
+          code: isTimeout ? 'TIMEOUT' : status ? `HTTP ${status}` : 'NETWORK',
+          model,
           detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
         };
+      } finally {
+        if (timerId) clearTimeout(timerId);
       }
     },
     resolveGeminiModelChain(preferredModel),
     {
-      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+      retryDelayMs: 250,
       logPrefix: 'PublicAiServer',
     }
   );
@@ -684,8 +710,25 @@ app.post('/api/public-ai/chat', async (req, res) => {
     fallbackResult.status && fallbackResult.status >= 400 && fallbackResult.status <= 599
       ? fallbackResult.status
       : 503;
+  const diagCode = fallbackResult.code || `HTTP ${httpStatus}`;
+  const diagReason = String(fallbackResult.detail || 'უცნობი შეცდომა').replace(/\s+/g, ' ').trim().slice(0, 180);
+  console.error('[PublicAiServer] All models failed:', {
+    code: diagCode,
+    status: httpStatus,
+    model: fallbackResult.model,
+    reason: diagReason,
+  });
   return res.status(httpStatus).json({
-    error: `AI კონსულტანტი დროებით გადატვირთულია (HTTP ${httpStatus}). სცადეთ რამდენიმე წამში.`,
+    error:
+      diagCode === 'TIMEOUT'
+        ? 'AI კონსულტანტმა 15 წამში პასუხი ვერ დააბრუნა. სცადეთ კიდევ ერთხელ.'
+        : `AI კონსულტანტი დროებით გადატვირთულია (${diagCode}). სცადეთ რამდენიმე წამში.`,
+    diagnostic: {
+      code: diagCode,
+      status: httpStatus,
+      model: fallbackResult.model,
+      reason: diagReason,
+    },
   });
 });
 

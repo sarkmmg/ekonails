@@ -117,6 +117,10 @@ export function mergeCustomerProfilesIntoClients(
     const phoneKey = normalizePhoneKey(profile.phone);
     const emailKey = normalizeEmailKey(profile.email);
     const profileCustomAvatar = sanitizeAvatarDataUrl(profile.customAvatar, 120000);
+    const profileWhatsappAvatar = sanitizeAvatarDataUrl(
+      profile.whatsappAvatar,
+      MAX_AVATAR_DATA_URL_LENGTH
+    );
     const profilePhotoUrl = sanitizeExternalPhotoUrl(profile.photoURL);
 
     let matchIdx: number | undefined = byCustomerUid.get(uid);
@@ -175,6 +179,10 @@ export function mergeCustomerProfilesIntoClients(
         source: 'website',
         registeredVia: profile.registeredVia || existing.registeredVia,
         customAvatar: profileCustomAvatar || existing.customAvatar || '',
+        avatarDataUrl:
+          sanitizeAvatarDataUrl(existing.avatarDataUrl, MAX_AVATAR_DATA_URL_LENGTH) ||
+          profileWhatsappAvatar ||
+          '',
         photoURL: profilePhotoUrl || existing.photoURL || '',
       };
 
@@ -201,6 +209,7 @@ export function mergeCustomerProfilesIntoClients(
         source: 'website',
         registeredVia: profile.registeredVia,
         customAvatar: profileCustomAvatar,
+        ...(profileWhatsappAvatar ? { avatarDataUrl: profileWhatsappAvatar } : {}),
         photoURL: profilePhotoUrl,
         createdAt: profile.createdAt || new Date().toISOString(),
         updatedAt: profile.updatedAt || profile.createdAt || new Date().toISOString(),
@@ -264,7 +273,15 @@ export function buildCustomerAvatarLookupMaps(
     }
   }
 
-  // 2) WhatsApp avatars cached by phone (overrides Google photoURL)
+  // 2) WhatsApp avatars from customer_profiles + cached by phone (overrides Google photoURL)
+  for (const profile of customerProfiles) {
+    const waUrl = sanitizeAvatarDataUrl(profile.whatsappAvatar, MAX_AVATAR_DATA_URL_LENGTH);
+    if (waUrl) {
+      if (profile.uid) byUid[profile.uid] = waUrl;
+      const pKey = normalizePhoneKey(profile.phone);
+      if (pKey) byPhone[pKey] = waUrl;
+    }
+  }
   for (const [phoneKey, entry] of Object.entries(waAvatarsByPhone)) {
     const waUrl = sanitizeAvatarDataUrl(entry.dataUrl, MAX_AVATAR_DATA_URL_LENGTH);
     if (waUrl) {

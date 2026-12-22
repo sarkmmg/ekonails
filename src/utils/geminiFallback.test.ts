@@ -89,7 +89,11 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
   ]);
-  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.5-flash-lite' });
+  assert.deepEqual(res, {
+    ok: true,
+    data: 'ok:gemini-2.5-flash-lite',
+    model: 'gemini-2.5-flash-lite',
+  });
 });
 
 test('falls back through all models on HTTP 404 and transient thrown network errors until one succeeds', async () => {
@@ -114,7 +118,11 @@ test('falls back through all models on HTTP 404 and transient thrown network err
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
   ]);
-  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.5-flash-lite' });
+  assert.deepEqual(res, {
+    ok: true,
+    data: 'ok:gemini-2.5-flash-lite',
+    model: 'gemini-2.5-flash-lite',
+  });
 });
 
 test('stops immediately on auth errors (401/403) without pointless retries', async () => {
@@ -129,7 +137,13 @@ test('stops immediately on auth errors (401/403) without pointless retries', asy
   );
 
   assert.deepEqual(attempted, ['gemini-3.8-flash']);
-  assert.deepEqual(res, { ok: false, status: 401, detail: 'API_KEY_INVALID' });
+  assert.deepEqual(res, {
+    ok: false,
+    status: 401,
+    detail: 'API_KEY_INVALID',
+    model: 'gemini-3.8-flash',
+    code: 'HTTP 401',
+  });
 });
 
 test('returns last failure only after all 3 models fail on 503', async () => {
@@ -144,7 +158,13 @@ test('returns last failure only after all 3 models fail on 503', async () => {
   );
 
   assert.equal(attempted.length, 3);
-  assert.deepEqual(res, { ok: false, status: 503, detail: '503 for gemini-2.5-flash-lite' });
+  assert.deepEqual(res, {
+    ok: false,
+    status: 503,
+    detail: '503 for gemini-2.5-flash-lite',
+    model: 'gemini-2.5-flash-lite',
+    code: 'HTTP 503',
+  });
 });
 
 test('sanitizeGeminiContents strips welcome/error bubbles, maps roles to user/model, drops leading model, and merges consecutive turns', () => {

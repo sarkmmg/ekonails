@@ -11,6 +11,7 @@ import {
   LogOut,
   Mail,
   MapPin,
+  MessageSquare,
   Phone,
   Trash2,
   User as UserIcon,
@@ -19,7 +20,11 @@ import {
 } from 'lucide-react';
 import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
 import { CustomerProfile, PublicBooking, PublicBookingStatus } from '../types';
-import { compressCustomerProfileAvatar, getClientInitials } from '../utils/avatarUtils';
+import {
+  compressCustomerProfileAvatar,
+  getClientInitials,
+  resolveCustomerProfileAvatarSrc,
+} from '../utils/avatarUtils';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
 
@@ -43,16 +48,20 @@ interface CustomerProfileModalProps {
   needsPhoneCompletion: boolean;
   showPricesOnPublicSite: boolean;
   myBookings: PublicBooking[];
+  hiddenOrderIdsByCustomer?: string[];
   onClose: () => void;
   onSignOut: () => Promise<void>;
   onSaveProfile: (params: SaveCustomerProfileInput) => Promise<void>;
   onCancelBooking: (booking: PublicBooking) => Promise<void>;
+  onHideOrdersFromCabinet?: (bookingIds: string[]) => Promise<void> | void;
   onGoToBooking: () => void;
 }
 
 const CITY_PRESETS = ['თბილისი', 'რუსთავი', 'ბათუმი'] as const;
 const OTHER_CITY_VALUE = '__other_city__';
 const OTHER_DISTRICT_VALUE = '__other_district__';
+
+type CabinetOrderFilter = 'all' | 'active' | 'completed' | 'rejected';
 
 const BOOKING_BADGE_META: Record<
   PublicBookingStatus,
@@ -65,6 +74,10 @@ const BOOKING_BADGE_META: Record<
   confirmed: {
     label: '✅ დადასტურებულია',
     className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+  modified: {
+    label: '✏️ კორექტირებულია',
+    className: 'bg-violet-50 text-violet-800 border-violet-200',
   },
   completed: {
     label: '💅 დასრულებულია',
@@ -90,10 +103,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   needsPhoneCompletion,
   showPricesOnPublicSite,
   myBookings,
+  hiddenOrderIdsByCustomer = [],
   onClose,
   onSignOut,
   onSaveProfile,
   onCancelBooking,
+  onHideOrdersFromCabinet,
   onGoToBooking,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -119,6 +134,15 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  // Order history management (filters + soft delete)
+  const [orderFilter, setOrderFilter] = useState<CabinetOrderFilter>('all');
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [pendingDeleteAction, setPendingDeleteAction] = useState<{
+    ids: string[];
+    label: string;
+  } | null>(null);
+  const [deletingOrders, setDeletingOrders] = useState(false);
 
   const allCityOptions = useMemo(() => {
     const rest = GEORGIA_CITIES.map((c) => c.name).filter(
@@ -175,6 +199,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     setIsEditing(needsPhoneCompletion || startInEditMode);
     setSuccessMsg(null);
     setGooglePhotoBroken(false);
+    setSelectedOrderIds([]);
+    setPendingDeleteAction(null);
     hydrateFromProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, needsPhoneCompletion, startInEditMode, matchedProfile, firebaseUser.uid]);
@@ -212,9 +238,69 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   );
 
   const displayName = name.trim() || matchedProfile?.name || firebaseUser.displayName || 'მომხმარებელი';
-  const effectiveAvatarSrc =
-    avatarDraft || (!googlePhotoBroken && firebaseUser.photoURL ? firebaseUser.photoURL : '');
+  const effectiveAvatarSrc = resolveCustomerProfileAvatarSrc(
+    {
+      customAvatar: avatarDraft,
+      whatsappAvatar: matchedProfile?.whatsappAvatar,
+      photoURL: matchedProfile?.photoURL,
+    },
+    firebaseUser.photoURL,
+    googlePhotoBroken
+  );
   const initials = getClientInitials(displayName);
+
+  const hiddenByCustomerSet = useMemo(
+    () => new Set(hiddenOrderIdsByCustomer),
+    [hiddenOrderIdsByCustomer]
+  );
+
+  const visibleCabinetBookings = useMemo(
+    () => myBookings.filter((b) => !hiddenByCustomerSet.has(b.id)),
+    [myBookings, hiddenByCustomerSet]
+  );
+
+  const orderCategoryCounts = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    let rejected = 0;
+    for (const b of visibleCabinetBookings) {
+      if (b.status === 'pending' || b.status === 'confirmed' || b.status === 'modified') {
+        active += 1;
+      } else if (b.status === 'completed') {
+        completed += 1;
+      } else if (b.status === 'rejected' || b.status === 'cancelled') {
+        rejected += 1;
+      }
+    }
+    return {
+      all: visibleCabinetBookings.length,
+      active,
+      completed,
+      rejected,
+    };
+  }, [visibleCabinetBookings]);
+
+  const filteredCabinetBookings = useMemo(() => {
+    return visibleCabinetBookings.filter((b) => {
+      if (orderFilter === 'all') return true;
+      if (orderFilter === 'active') {
+        return b.status === 'pending' || b.status === 'confirmed' || b.status === 'modified';
+      }
+      if (orderFilter === 'completed') {
+        return b.status === 'completed';
+      }
+      return b.status === 'rejected' || b.status === 'cancelled';
+    });
+  }, [visibleCabinetBookings, orderFilter]);
+
+  const selectedInViewIds = useMemo(() => {
+    const viewSet = new Set(filteredCabinetBookings.map((b) => b.id));
+    return selectedOrderIds.filter((id) => viewSet.has(id));
+  }, [filteredCabinetBookings, selectedOrderIds]);
+
+  const allInViewSelected =
+    filteredCabinetBookings.length > 0 &&
+    selectedInViewIds.length === filteredCabinetBookings.length;
 
   if (!open) return null;
 
@@ -346,6 +432,57 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     }
   };
 
+  const toggleSelectOrderId = (bookingId: string) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(bookingId) ? prev.filter((id) => id !== bookingId) : [...prev, bookingId]
+    );
+  };
+
+  const toggleSelectAllInView = () => {
+    if (allInViewSelected) {
+      const viewSet = new Set(filteredCabinetBookings.map((b) => b.id));
+      setSelectedOrderIds((prev) => prev.filter((id) => !viewSet.has(id)));
+    } else {
+      const merged = new Set([...selectedOrderIds, ...filteredCabinetBookings.map((b) => b.id)]);
+      setSelectedOrderIds(Array.from(merged));
+    }
+  };
+
+  const handleConfirmHideOrders = async () => {
+    if (!pendingDeleteAction || !onHideOrdersFromCabinet || pendingDeleteAction.ids.length === 0) {
+      return;
+    }
+    setDeletingOrders(true);
+    setError(null);
+    try {
+      await onHideOrdersFromCabinet(pendingDeleteAction.ids);
+      const removedSet = new Set(pendingDeleteAction.ids);
+      setSelectedOrderIds((prev) => prev.filter((id) => !removedSet.has(id)));
+      setPendingDeleteAction(null);
+      setSuccessMsg(
+        pendingDeleteAction.ids.length === 1
+          ? 'შეკვეთა წაიშალა თქვენი ისტორიიდან.'
+          : `${pendingDeleteAction.ids.length} შეკვეთა წაიშალა თქვენი ისტორიიდან.`
+      );
+    } catch (err) {
+      setError(
+        formatFriendlyFirestoreOrAuthErrorKa(
+          err,
+          'შეკვეთების წაშლა ვერ მოხერხდა. გთხოვთ სცადოთ ხელახლა.'
+        )
+      );
+    } finally {
+      setDeletingOrders(false);
+    }
+  };
+
+  const activeCategoryLabel: Record<CabinetOrderFilter, string> = {
+    all: 'ყველა',
+    active: 'აქტიური',
+    completed: 'დასრულებული',
+    rejected: 'უარყოფილი',
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
@@ -362,12 +499,31 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
       >
         {/* Top Modal Header */}
         <div className="shrink-0 border-b border-[#EAE3DF] bg-white px-5 pb-4 pt-5 sm:px-6">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold tracking-tight text-[#1E1B1E]">ჩემი კაბინეტი</h2>
-              <p className="mt-0.5 truncate text-xs text-[#756A6F]">
-                {firebaseUser.email || customerProfile?.email || 'პირადი სივრცე'}
-              </p>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              {effectiveAvatarSrc ? (
+                <img
+                  src={effectiveAvatarSrc}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (!avatarDraft && !matchedProfile?.whatsappAvatar) {
+                      setGooglePhotoBroken(true);
+                    }
+                  }}
+                  className="h-10 w-10 shrink-0 rounded-full border border-[#9E2A4A]/25 bg-[#F5F0ED] object-cover"
+                />
+              ) : (
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#9E2A4A]/25 bg-gradient-to-br from-[#F7E8EC] to-[#EFE1D9] text-sm font-bold text-[#9E2A4A]">
+                  {initials}
+                </span>
+              )}
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold tracking-tight text-[#1E1B1E]">ჩემი კაბინეტი</h2>
+                <p className="mt-0.5 truncate text-xs text-[#756A6F]">
+                  {firebaseUser.email || customerProfile?.email || 'პირადი სივრცე'}
+                </p>
+              </div>
             </div>
             {!needsPhoneCompletion && (
               <button
@@ -414,7 +570,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
             >
               <Calendar className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                ჩემი შეკვეთები{myBookings.length > 0 ? ` (${myBookings.length})` : ''}
+                ჩემი შეკვეთები
+                {visibleCabinetBookings.length > 0 ? ` (${visibleCabinetBookings.length})` : ''}
               </span>
             </button>
           </div>
@@ -457,7 +614,9 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       alt={displayName}
                       referrerPolicy="no-referrer"
                       onError={() => {
-                        if (!avatarDraft) setGooglePhotoBroken(true);
+                        if (!avatarDraft && !matchedProfile?.whatsappAvatar) {
+                          setGooglePhotoBroken(true);
+                        }
                       }}
                       className="h-[88px] w-[88px] rounded-full border-2 border-[#9E2A4A]/25 bg-[#F5F0ED] object-cover shadow-xs"
                     />
@@ -758,7 +917,126 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           {/* ================= TAB 2: MY BOOKINGS ================= */}
           {activeTab === 'bookings' && (
             <div className="space-y-3.5">
-              {myBookings.length === 0 ? (
+              {/* Status Filter Pills with Counts */}
+              {visibleCabinetBookings.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: 'all', label: 'ყველა', count: orderCategoryCounts.all },
+                      { key: 'active', label: 'აქტიური', count: orderCategoryCounts.active },
+                      { key: 'completed', label: 'დასრულებული', count: orderCategoryCounts.completed },
+                      { key: 'rejected', label: 'უარყოფილი', count: orderCategoryCounts.rejected },
+                    ] as const
+                  ).map((pill) => {
+                    const active = orderFilter === pill.key;
+                    return (
+                      <button
+                        key={pill.key}
+                        type="button"
+                        onClick={() => {
+                          setOrderFilter(pill.key);
+                          setPendingDeleteAction(null);
+                        }}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white'
+                            : 'border-[#E5DDD8] bg-white text-[#574E52] hover:border-[#9E2A4A]/50 hover:text-[#1E1B1E]'
+                        }`}
+                      >
+                        {pill.label} ({pill.count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Selection & Category Clear Toolbar */}
+              {filteredCabinetBookings.length > 0 && onHideOrdersFromCabinet && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EAE3DF] bg-white px-3.5 py-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#574E52] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allInViewSelected}
+                      onChange={toggleSelectAllInView}
+                      className="h-4 w-4 rounded border-[#CFC4BE] accent-[#9E2A4A]"
+                    />
+                    <span>ყველას მონიშვნა</span>
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedInViewIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingDeleteAction({
+                            ids: selectedInViewIds,
+                            label: `წავშალოთ ${selectedInViewIds.length} მონიშნული შეკვეთა თქვენი ისტორიიდან?`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>მონიშნულების წაშლა ({selectedInViewIds.length})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingDeleteAction({
+                          ids: filteredCabinetBookings.map((b) => b.id),
+                          label: `გავასუფთაოთ „${activeCategoryLabel[orderFilter]}“ კატეგორიის ${filteredCabinetBookings.length} შეკვეთა თქვენი ისტორიიდან?`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#DED5D0] bg-[#FAF8F6] px-3 py-1.5 text-xs font-semibold text-[#574E52] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>გასუფთავება</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Delete Confirmation Banner */}
+              {pendingDeleteAction && (
+                <div
+                  role="alertdialog"
+                  aria-label="ისტორიიდან წაშლის დადასტურება"
+                  className="rounded-2xl border border-rose-200 bg-rose-50 p-3.5 space-y-2.5"
+                >
+                  <p className="text-xs font-bold text-rose-900">
+                    {pendingDeleteAction.label}
+                  </p>
+                  <p className="text-[11px] text-rose-700">
+                    შეკვეთა დაიმალება მხოლოდ თქვენი კაბინეტის ისტორიიდან.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingOrders}
+                      onClick={() => void handleConfirmHideOrders()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {deletingOrders ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      <span>{deletingOrders ? 'იშლება...' : '✓ დიახ, წაშლა'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingOrders}
+                      onClick={() => setPendingDeleteAction(null)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#DED5D0] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#574E52] hover:bg-[#FAF8F6] cursor-pointer"
+                    >
+                      <span>✕ გაუქმება</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {visibleCabinetBookings.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#DED5D0] bg-white p-8 text-center">
                   <Calendar className="mx-auto h-8 w-8 text-[#B7A9A2]" />
                   <p className="mt-3 text-sm font-bold text-[#1E1B1E]">
@@ -779,30 +1057,76 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                     <span>ონლაინ ჩაწერა</span>
                   </button>
                 </div>
+              ) : filteredCabinetBookings.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#DED5D0] bg-white p-6 text-center text-xs font-medium text-[#756A6F]">
+                  ამ კატეგორიაში შეკვეთები არ არის.
+                </div>
               ) : (
-                myBookings.map((booking) => {
+                filteredCabinetBookings.map((booking) => {
                   const badge = BOOKING_BADGE_META[booking.status] || BOOKING_BADGE_META.pending;
+                  const isSelected = selectedOrderIds.includes(booking.id);
+                  const canCancel = booking.status === 'pending' || booking.status === 'modified';
+
                   return (
                     <div
                       key={booking.id}
-                      className="rounded-2xl border border-[#EAE3DF] bg-white p-4 shadow-xs"
+                      className={`rounded-2xl border bg-white p-4 shadow-xs transition-colors ${
+                        isSelected ? 'border-[#9E2A4A] bg-[#FFF9FB]' : 'border-[#EAE3DF]'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h4 className="text-sm font-bold text-[#1E1B1E] break-words">
-                            {booking.serviceName}
-                          </h4>
-                          {showPricesOnPublicSite && booking.servicePrice > 0 && (
-                            <p className="mt-0.5 text-xs font-semibold text-[#9E2A4A] tabular-nums">
-                              {booking.servicePrice} ₾
-                            </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          {onHideOrdersFromCabinet && (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectOrderId(booking.id)}
+                              aria-label={`შეკვეთის მონიშვნა: ${booking.serviceName}`}
+                              className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CFC4BE] accent-[#9E2A4A] cursor-pointer"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-bold text-[#1E1B1E] break-words">
+                              {booking.serviceName}
+                            </h4>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                              {showPricesOnPublicSite && booking.servicePrice > 0 && (
+                                <p className="text-xs font-semibold text-[#9E2A4A] tabular-nums">
+                                  {booking.servicePrice} ₾
+                                </p>
+                              )}
+                              {booking.durationMinutes && booking.durationMinutes > 0 && (
+                                <span className="text-[11px] font-medium text-[#756A6F]">
+                                  ~{booking.durationMinutes} წთ
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`inline-flex items-center rounded-xl border px-2.5 py-1 text-[11px] font-semibold ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {onHideOrdersFromCabinet && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDeleteAction({
+                                  ids: [booking.id],
+                                  label: `წავშალოთ „${booking.serviceName}“-ის შეკვეთა თქვენი ისტორიიდან?`,
+                                })
+                              }
+                              title="წაშლა ისტორიიდან"
+                              aria-label="წაშლა ისტორიიდან"
+                              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8D7F85] hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-xl border px-2.5 py-1 text-[11px] font-semibold ${badge.className}`}
-                        >
-                          {badge.label}
-                        </span>
                       </div>
 
                       <div className="mt-3 space-y-1.5 text-xs text-[#574E52]">
@@ -834,9 +1158,18 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                             შენიშვნა: {booking.note}
                           </p>
                         )}
+                        {booking.adminComment && (
+                          <div className="flex items-start gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900 break-words [overflow-wrap:anywhere]">
+                            <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600" />
+                            <span>
+                              <strong className="font-bold">ეკოს კომენტარი:</strong>{' '}
+                              {booking.adminComment}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
-                      {booking.status === 'pending' && (
+                      {canCancel && (
                         <div className="mt-3 border-t border-[#EFE9E5] pt-3">
                           {confirmCancelId === booking.id ? (
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

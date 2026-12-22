@@ -22,6 +22,7 @@ import {
 import { SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
 import { getCurrentAppVersion } from '../services/updater';
+import { isNativePlatformSafe } from '../utils/platform';
 import { EkoLogo } from './EkoLogo';
 import { GeorgianKeyboardTogglePill } from './GeorgianKeyboardController';
 
@@ -37,11 +38,14 @@ interface TopBarProps {
   isCloudSignedIn: boolean;
   isOnline: boolean;
   onSyncClick: () => void;
+  isAssistantOpen: boolean;
+  onToggleAssistant: () => void;
 }
 
 /**
  * Mobile TopBar (< 768px ONLY).
  * Hidden on md+ (md:hidden) where the full-height Left Studio Sidebar owns brand, actions & account state.
+ * Clean mobile layout: [☰] [logo]      [✨] [☀️/🌙] [⚙️]
  */
 export const TopBar: React.FC<TopBarProps> = ({
   theme,
@@ -55,6 +59,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   isCloudSignedIn,
   isOnline,
   onSyncClick,
+  isAssistantOpen,
+  onToggleAssistant,
 }) => {
   const syncLabel = !isOnline
     ? ka.app.syncOffline
@@ -101,19 +107,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={onGoHome}
               aria-label="მთავარ გვერდზე დაბრუნება — ეკოNail"
-              className="flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-2 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all"
+              title="ეკოNail"
+              className="flex items-center justify-center rounded-xl p-1 cursor-pointer hover:opacity-85 active:scale-[0.96] transition-all shrink-0"
             >
               <EkoLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
-              <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
-                {ka.app.brand}
-              </span>
             </button>
           </div>
         )}
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <GeorgianKeyboardTogglePill variant="admin" />
-
           {isSettingsOpen && (
             <button
               type="button"
@@ -125,6 +127,21 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Menu className="w-5 h-5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleAssistant}
+            aria-label={ka.assistant.launcherAria}
+            title={ka.assistant.title}
+            data-testid="mobile-topbar-ai-btn"
+            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+              isAssistantOpen
+                ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-sm'
+                : 'bg-surface-card border-outline text-primary-deep hover:bg-surface-variant'
+            }`}
+          >
+            <Sparkles className="w-[18px] h-[18px]" />
+          </button>
 
           <button
             type="button"
@@ -472,9 +489,13 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         </nav>
       </div>
 
-      {/* Bottom Footer: Georgian keyboard toggle, Public Website toggle (Web only), Google account status, theme toggle, app version */}
+      {/* Bottom Footer: Georgian keyboard toggle (desktop/web/TV/Tesla wide screens ONLY), Public Website toggle (Web only), Google account status, theme toggle, app version */}
       <div className="pt-3 mt-3 border-t border-outline space-y-2 shrink-0">
-        <GeorgianKeyboardTogglePill variant="sidebar" />
+        {!isNativePlatformSafe() && (
+          <div className="hidden md:block">
+            <GeorgianKeyboardTogglePill variant="sidebar" />
+          </div>
+        )}
         {onOpenPublicWebsite && (
           <button
             type="button"

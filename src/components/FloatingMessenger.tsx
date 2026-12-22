@@ -524,7 +524,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
 
   return (
     <>
-      {/* Sleek Bottom-Right Floating Messenger Launcher (Desktop, Tablet & Mobile) */}
+      {/* Sleek Bottom-Right Floating Messenger Launcher (Desktop lg+ web ONLY — hidden on mobile/APK) */}
       {!isPopupVisible && !hideLauncher && (
         <button
           type="button"
@@ -535,7 +535,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
           aria-label={ka.assistant.launcherAria}
           title={ka.assistant.title}
           data-testid="floating-messenger-launcher"
-          className="fixed right-[14px] bottom-[calc(84px+var(--app-safe-bottom))] md:right-[20px] md:bottom-[20px] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 flex items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+          className="hidden lg:flex fixed right-[20px] bottom-[20px] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
         >
           <span className="relative flex items-center justify-center">
             <Sparkles className="w-5 h-5 shrink-0" />
@@ -626,15 +626,17 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setIsMinimized(true)}
-                  title="ჩაკეცვა"
-                  aria-label="ჩაკეცვა"
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-card transition-colors cursor-pointer"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
+                {!hideLauncher && (
+                  <button
+                    type="button"
+                    onClick={() => setIsMinimized(true)}
+                    title="ჩაკეცვა"
+                    aria-label="ჩაკეცვა"
+                    className="hidden lg:flex w-7 h-7 rounded-lg items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-card transition-colors cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsExpanded((v) => !v)}

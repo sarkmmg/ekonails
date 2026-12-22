@@ -23,7 +23,12 @@ import { getLocalIsoDate } from '../data/sampleData';
 import { MESSENGER_EMOJI_CATEGORIES, insertEmojiAtCursor } from '../utils/chatAttachments';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
-import { sendPublicAiConsultantMessage } from '../services/publicAiConsultant';
+import {
+  PublicAiConsultantError,
+  PublicAiDiagnosticInfo,
+  formatAdminDiagnosticLine,
+  sendPublicAiConsultantMessage,
+} from '../services/publicAiConsultant';
 import { EkoLogo } from './EkoLogo';
 import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
@@ -35,6 +40,7 @@ export interface PublicAiConsultantWidgetProps {
   customerProfile: CustomerProfile | null;
   customerDisplayName?: string;
   geminiModel?: string;
+  isAdmin?: boolean;
   onConfirmAiBooking: (draft: PublicAiBookingDraft) => Promise<void>;
 }
 
@@ -59,6 +65,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   customerProfile,
   customerDisplayName,
   geminiModel,
+  isAdmin = false,
   onConfirmAiBooking,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -68,6 +75,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [errorDiagnostic, setErrorDiagnostic] = useState<PublicAiDiagnosticInfo | null>(null);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [emojiCategoryIdx, setEmojiCategoryIdx] = useState(0);
 
@@ -198,6 +206,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setEditingMsgId(null);
     setEditDraft(null);
     setErrorText(null);
+    setErrorDiagnostic(null);
     setInputValue('');
   };
 
@@ -206,6 +215,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     if (!clean || isLoading) return;
 
     setErrorText(null);
+    setErrorDiagnostic(null);
     setIsEmojiOpen(false);
     if (overrideText === undefined) {
       setInputValue('');
@@ -243,11 +253,22 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      setErrorText(
-        err instanceof Error
-          ? err.message
-          : 'კავშირი დროებით შეწყდა. გთხოვთ სცადოთ კიდევ ერთხელ.'
-      );
+      console.error('[PublicAiConsultantWidget] AI request failed:', err);
+      if (err instanceof PublicAiConsultantError) {
+        setErrorText(err.message);
+        setErrorDiagnostic(err.diagnostic);
+      } else {
+        const rawMsg =
+          err instanceof Error
+            ? err.message
+            : 'კავშირი დროებით შეწყდა. გთხოვთ სცადოთ კიდევ ერთხელ.';
+        setErrorText(rawMsg);
+        setErrorDiagnostic({
+          code: 'UNKNOWN',
+          status: null,
+          reason: rawMsg,
+        });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -791,8 +812,13 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
             )}
 
             {errorText && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-                {errorText}
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 space-y-1">
+                <div>{errorText}</div>
+                {isAdmin && errorDiagnostic && (
+                  <div className="rounded-lg bg-rose-100/80 px-2 py-1 font-mono text-[10px] leading-snug text-rose-900 break-words">
+                    დიაგნოსტიკა: {formatAdminDiagnosticLine(errorDiagnostic)}
+                  </div>
+                )}
               </div>
             )}
 

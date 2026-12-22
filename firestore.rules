@@ -284,6 +284,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTelegramDeliveryStatus(data) {
+      return data.keys().hasAll(['ok', 'event', 'reason', 'timestamp', 'updatedAt'])
+        && data.keys().hasOnly(['ok', 'skipped', 'event', 'httpStatus', 'reason', 'timestamp', 'updatedAt'])
+        && data.ok is bool
+        && (!('skipped' in data) || data.skipped is bool)
+        && data.event in ['new_booking', 'new_registration', 'booking_cancelled', 'test']
+        && (!('httpStatus' in data) || (data.httpStatus is number && data.httpStatus >= 0 && data.httpStatus <= 999))
+        && data.reason is string && data.reason.size() <= 240
+        && data.timestamp is string && data.timestamp.size() >= 10 && data.timestamp.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSiteSettingsConfig(data) {
       return data.keys().hasAll(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
         && data.keys().hasOnly(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
@@ -303,17 +315,32 @@ service cloud.firestore {
     }
 
     function isValidSharedGeminiModelField(data) {
-      return data.geminiModel is string
+      return (!('geminiModel' in data) || (
+        data.geminiModel is string
         && data.geminiModel.size() >= 1
         && data.geminiModel.size() <= 80
         && data.geminiModel.matches('^[a-zA-Z0-9._-]+$')
-        && data.updatedAt is timestamp;
+      ))
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedHomeBaseFields(data) {
+      return (!('homeAddress' in data) || (data.homeAddress is string && data.homeAddress.size() <= 240))
+        && (!('homeCity' in data) || (data.homeCity is string && data.homeCity.size() <= 80))
+        && (!('homeDistrict' in data) || (data.homeDistrict is string && data.homeDistrict.size() <= 80))
+        && (!('homeLat' in data) || data.homeLat == null || (data.homeLat is number && data.homeLat >= -90 && data.homeLat <= 90))
+        && (!('homeLng' in data) || data.homeLng == null || (data.homeLng is number && data.homeLng >= -180 && data.homeLng <= 180))
+        && (!('includeReturnTripHome' in data) || data.includeReturnTripHome is bool);
     }
 
     function isValidSharedAppState(data) {
-      return data.keys().hasAll(['geminiModel', 'updatedAt'])
-        && data.keys().hasOnly(['geminiModel', 'updatedAt'])
-        && isValidSharedGeminiModelField(data);
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly([
+          'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
+          'homeLat', 'homeLng', 'includeReturnTripHome', 'updatedAt'
+        ])
+        && isValidSharedGeminiModelField(data)
+        && isValidSharedHomeBaseFields(data);
     }
 
     function isValidPublicAvailability(data) {
@@ -404,7 +431,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'name', 'phone', 'city', 'district', 'address',
-          'note', 'customAvatar', 'photoURL', 'registeredVia', 'createdAt', 'updatedAt'
+          'note', 'customAvatar', 'whatsappAvatar', 'photoURL', 'registeredVia',
+          'hiddenOrderIdsOnMain', 'hiddenOrderIdsByCustomer', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -416,8 +444,11 @@ service cloud.firestore {
         && data.address is string && data.address.size() <= 200
         && (!('note' in data) || (data.note is string && data.note.size() <= 500))
         && (!('customAvatar' in data) || (data.customAvatar is string && data.customAvatar.size() <= 120000))
+        && (!('whatsappAvatar' in data) || (data.whatsappAvatar is string && data.whatsappAvatar.size() <= 64000))
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
         && (!('registeredVia' in data) || data.registeredVia in ['email', 'google'])
+        && (!('hiddenOrderIdsOnMain' in data) || (data.hiddenOrderIdsOnMain is list && data.hiddenOrderIdsOnMain.size() <= 200 && (data.hiddenOrderIdsOnMain.size() == 0 || (data.hiddenOrderIdsOnMain[0] is string && data.hiddenOrderIdsOnMain[0].size() <= 128))))
+        && (!('hiddenOrderIdsByCustomer' in data) || (data.hiddenOrderIdsByCustomer is list && data.hiddenOrderIdsByCustomer.size() <= 200 && (data.hiddenOrderIdsByCustomer.size() == 0 || (data.hiddenOrderIdsByCustomer[0] is string && data.hiddenOrderIdsByCustomer[0].size() <= 128))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -430,9 +461,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'userId', 'userEmail', 'customerName', 'customerPhone',
-          'serviceId', 'serviceName', 'servicePrice', 'date', 'time', 'timeUnknown',
-          'city', 'district', 'address', 'note', 'status', 'source', 'isGuest',
-          'createdAt', 'updatedAt'
+          'serviceId', 'serviceName', 'servicePrice', 'durationMinutes', 'date', 'time', 'timeUnknown',
+          'city', 'district', 'address', 'note', 'status', 'adminComment', 'editedByAdmin',
+          'source', 'isGuest', 'createdAt', 'updatedAt'
         ])
         && data.id == bookingId
         && isValidId(data.id)
@@ -443,6 +474,7 @@ service cloud.firestore {
         && data.serviceId is string && data.serviceId.size() <= 128
         && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 140
         && data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 10000
+        && (!('durationMinutes' in data) || (data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 600))
         && isValidDateString(data.date)
         && isValidOptionalTimeString(data.time)
         && data.timeUnknown is bool
@@ -450,7 +482,9 @@ service cloud.firestore {
         && data.district is string && data.district.size() <= 80
         && data.address is string && data.address.size() <= 220
         && data.note is string && data.note.size() <= 500
-        && data.status in ['pending', 'confirmed', 'completed', 'rejected', 'cancelled']
+        && data.status in ['pending', 'confirmed', 'modified', 'completed', 'rejected', 'cancelled']
+        && (!('adminComment' in data) || (data.adminComment is string && data.adminComment.size() <= 500))
+        && (!('editedByAdmin' in data) || data.editedByAdmin is bool)
         && (!('source' in data) || data.source in ['web_form', 'ai_chat'])
         && (!('isGuest' in data) || data.isGuest is bool)
         && data.createdAt is timestamp
@@ -624,54 +658,76 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Dynamic Config Documents (config/admins & config/telegram = Admin-Only; config/site_settings & config/public_ai = Public Read, Admin Write)
+    // Dynamic Config Documents (config/admins, config/telegram & config/telegram_status = Admin Read; config/site_settings & config/public_ai = Public Read, Admin Write)
     match /config/{configId} {
       allow get: if isValidId(configId)
         && (
           configId in ['site_settings', 'public_ai']
-          || (configId in ['admins', 'telegram'] && isAdmin())
+          || (configId in ['admins', 'telegram', 'telegram_status'] && isAdmin())
         );
       allow list, delete: if false;
       allow create: if isValidId(configId)
-        && isAdmin()
         && incoming().updatedAt == request.time
         && (
-          (configId == 'admins' && isValidAdminsConfig(incoming()))
-          || (configId == 'telegram' && isValidTelegramConfig(incoming()))
-          || (configId == 'site_settings' && isValidSiteSettingsConfig(incoming()))
-          || (configId == 'public_ai' && isValidPublicAiConfig(incoming()))
+          (
+            isAdmin()
+            && (
+              (configId == 'admins' && isValidAdminsConfig(incoming()))
+              || (configId == 'telegram' && isValidTelegramConfig(incoming()))
+              || (configId == 'site_settings' && isValidSiteSettingsConfig(incoming()))
+              || (configId == 'public_ai' && isValidPublicAiConfig(incoming()))
+            )
+          )
+          || (
+            configId == 'telegram_status'
+            && isSignedIn()
+            && isValidTelegramDeliveryStatus(incoming())
+          )
         );
       allow update: if isValidId(configId)
-        && isAdmin()
         && incoming().updatedAt == request.time
         && (
           (
-            configId == 'admins'
-            && isValidAdminsConfig(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['emails', 'updatedAt'])
+            isAdmin()
+            && (
+              (
+                configId == 'admins'
+                && isValidAdminsConfig(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly(['emails', 'updatedAt'])
+              )
+              ||
+              (
+                configId == 'telegram'
+                && isValidTelegramConfig(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'enabled', 'botToken', 'recipients', 'chatIds', 'template', 'events', 'updatedAt'
+                ])
+              )
+              ||
+              (
+                configId == 'site_settings'
+                && isValidSiteSettingsConfig(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'
+                ])
+              )
+              ||
+              (
+                configId == 'public_ai'
+                && isValidPublicAiConfig(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'enabled', 'allowChatBooking', 'welcomeMessage', 'bookingRules', 'updatedAt'
+                ])
+              )
+            )
           )
           ||
           (
-            configId == 'telegram'
-            && isValidTelegramConfig(incoming())
+            configId == 'telegram_status'
+            && isSignedIn()
+            && isValidTelegramDeliveryStatus(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'enabled', 'botToken', 'recipients', 'chatIds', 'template', 'events', 'updatedAt'
-            ])
-          )
-          ||
-          (
-            configId == 'site_settings'
-            && isValidSiteSettingsConfig(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'
-            ])
-          )
-          ||
-          (
-            configId == 'public_ai'
-            && isValidPublicAiConfig(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'enabled', 'allowChatBooking', 'welcomeMessage', 'bookingRules', 'updatedAt'
+              'ok', 'skipped', 'event', 'httpStatus', 'reason', 'timestamp', 'updatedAt'
             ])
           )
         );
@@ -689,9 +745,12 @@ service cloud.firestore {
       allow update: if isValidId(docId)
         && docId == 'state'
         && isAdmin()
-        && isValidSharedGeminiModelField(incoming())
+        && isValidSharedAppState(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['geminiModel', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
+          'homeLat', 'homeLng', 'includeReturnTripHome', 'updatedAt'
+        ]);
     }
 
     // Anonymized Public Availability Slots (public_availability/slots: ZERO PII, Public Read, Admin-Only Write)
@@ -791,7 +850,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'email', 'name', 'phone', 'city', 'district', 'address', 'note',
-          'customAvatar', 'photoURL', 'registeredVia', 'updatedAt'
+          'customAvatar', 'whatsappAvatar', 'photoURL', 'registeredVia',
+          'hiddenOrderIdsOnMain', 'hiddenOrderIdsByCustomer', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -885,7 +945,7 @@ service cloud.firestore {
           isAdmin()
           || (
             existing().userId == request.auth.uid
-            && existing().status == 'pending'
+            && existing().status in ['pending', 'modified']
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )

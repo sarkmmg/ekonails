@@ -113,6 +113,35 @@ export function getClientAvatarSrc(
   return '';
 }
 
+export interface CustomerProfileAvatarSources {
+  customAvatar?: string;
+  whatsappAvatar?: string;
+  photoURL?: string;
+}
+
+/**
+ * Resolves a public website customer's avatar in strict priority:
+ * 1) `customAvatar` (manually uploaded by customer)
+ * 2) `whatsappAvatar` (synced from Admin's WhatsApp Avatar API)
+ * 3) `photoURL` (Google account photo, skipped if external image failed to load)
+ * 4) '' (caller falls back to monogram initials)
+ */
+export function resolveCustomerProfileAvatarSrc(
+  profile: CustomerProfileAvatarSources | null | undefined,
+  fallbackGooglePhotoUrl?: string | null,
+  externalPhotoBroken = false
+): string {
+  const custom = sanitizeAvatarDataUrl(profile?.customAvatar, 120000);
+  if (custom) return custom;
+  const wa = sanitizeAvatarDataUrl(profile?.whatsappAvatar, MAX_AVATAR_DATA_URL_LENGTH);
+  if (wa) return wa;
+  if (!externalPhotoBroken) {
+    const external = sanitizeExternalPhotoUrl(profile?.photoURL || fallbackGooglePhotoUrl);
+    if (external) return external;
+  }
+  return '';
+}
+
 /**
  * Extracts 1-2 clean monogram initials from Georgian or Latin client names.
  */

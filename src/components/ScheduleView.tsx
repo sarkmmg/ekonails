@@ -61,6 +61,7 @@ interface ScheduleViewProps {
   onCompleteAppointment: (apt: Appointment) => void;
   onOpenGapBooking: (date: string, suggestedStartMinutes: number) => void;
   onOpenNewBooking: () => void;
+  onOpenSettings?: () => void;
 }
 
 const WEEKDAYS_FULL_KA = [
@@ -84,6 +85,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onCompleteAppointment,
   onOpenGapBooking,
   onOpenNewBooking,
+  onOpenSettings,
 }) => {
   const [messageMenuAptId, setMessageMenuAptId] = useState<string | null>(null);
 
@@ -1034,6 +1036,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               )}
             </div>
 
+            {/* Compact active route chain */}
+            {summary.routeChainLabels.length > 0 && (
+              <div className="rounded-xl bg-surface-variant/65 border border-outline/60 px-3 py-2 text-[11.5px] font-medium text-on-surface-variant leading-relaxed break-words">
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  {summary.routeChainLabels.map((stop, idx) => (
+                    <React.Fragment key={`${stop}-${idx}`}>
+                      <span
+                        className={
+                          stop.startsWith('🏠')
+                            ? 'font-bold text-primary-deep'
+                            : 'font-semibold text-on-surface'
+                        }
+                      >
+                        {stop}
+                      </span>
+                      {idx < summary.routeChainLabels.length - 1 && (
+                        <span className="text-on-surface-variant/60" aria-hidden="true">
+                          →
+                        </span>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </span>
+              </div>
+            )}
+
             <div className="space-y-2.5 text-sm min-w-0">
               <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
                 <span className="text-on-surface-variant">სულ მანძილი</span>
@@ -1047,7 +1075,29 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   {summary.totalTravelMinutes} {ka.units.min}
                 </span>
               </div>
+              <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+                <span className="text-on-surface-variant">გზის ხარჯი</span>
+                <span className="font-semibold text-on-surface tabular-nums whitespace-nowrap">
+                  {summary.travelCost} {ka.units.gel}
+                </span>
+              </div>
             </div>
+
+            {!summary.hasHomeBase && (
+              <div className="rounded-xl bg-surface-variant/60 border border-dashed border-outline px-3 py-2 text-[11.5px] text-on-surface-variant leading-snug">
+                {onOpenSettings ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="text-left hover:text-primary-deep transition-colors cursor-pointer"
+                  >
+                    🏠 ზუსტი მანძილისთვის მიუთითე საწყისი მისამართი პარამეტრებში →
+                  </button>
+                ) : (
+                  <span>🏠 ზუსტი მანძილისთვის მიუთითე საწყისი მისამართი პარამეტრებში</span>
+                )}
+              </div>
+            )}
 
             <div className="pt-3.5 border-t border-outline flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 min-w-0">
               <span className="text-sm font-semibold text-on-surface">სუფთა მოგება</span>

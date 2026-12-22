@@ -151,6 +151,86 @@ export function convertLatinTextToGeorgian(text: string): string {
   return out;
 }
 
+export interface ConvertedInputDeltaResult {
+  value: string;
+  caret: number;
+  changed: boolean;
+}
+
+/**
+ * Converts ONLY the newly inserted Latin characters in an input/composition update
+ * while strictly preserving all pre-existing text (including earlier English text)
+ * and maintaining the exact caret position.
+ *
+ * Used by Android TV (TCL Leanback IME), Gboard, Samsung Keyboard, and other virtual/IME
+ * keyboards that fire `keydown` with `key === 'Unidentified'` and emit `input` /
+ * `insertCompositionText` / `compositionend` events instead of cancellable keydown events.
+ */
+export function convertInsertedLatinDelta(
+  prevValue: string,
+  nextValue: string,
+  caretPos: number,
+  insertedDataHint?: string | null
+): ConvertedInputDeltaResult {
+  const safeCaret = Math.max(0, Math.min(nextValue.length, caretPos));
+  if (!nextValue) {
+    return { value: nextValue, caret: safeCaret, changed: false };
+  }
+
+  // Fast & exact path: when the InputEvent provides `data` matching the slice ending at caret,
+  // convert ONLY that inserted/composed slice (protects against stale prevValue after React prefill).
+  if (insertedDataHint && insertedDataHint.length > 0 && safeCaret >= insertedDataHint.length) {
+    const sliceStart = safeCaret - insertedDataHint.length;
+    if (nextValue.slice(sliceStart, safeCaret) === insertedDataHint) {
+      const convertedHint = convertLatinTextToGeorgian(insertedDataHint);
+      if (convertedHint === insertedDataHint) {
+        return { value: nextValue, caret: safeCaret, changed: false };
+      }
+      const value = nextValue.slice(0, sliceStart) + convertedHint + nextValue.slice(safeCaret);
+      return {
+        value,
+        caret: sliceStart + convertedHint.length,
+        changed: true,
+      };
+    }
+  }
+
+  // General diff path (when InputEvent.data is absent, e.g. compositionend or legacy IME):
+  // Find common suffix strictly to the right of `safeCaret`, then common prefix to the left.
+  let suffixLen = 0;
+  while (
+    nextValue.length - 1 - suffixLen >= safeCaret &&
+    prevValue.length - 1 - suffixLen >= 0 &&
+    nextValue[nextValue.length - 1 - suffixLen] === prevValue[prevValue.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+
+  const maxPrefixLen = Math.min(safeCaret, prevValue.length - suffixLen);
+  let prefixLen = 0;
+  while (prefixLen < maxPrefixLen && nextValue[prefixLen] === prevValue[prefixLen]) {
+    prefixLen += 1;
+  }
+
+  const insertEnd = safeCaret;
+  if (insertEnd <= prefixLen) {
+    return { value: nextValue, caret: safeCaret, changed: false };
+  }
+
+  const inserted = nextValue.slice(prefixLen, insertEnd);
+  const converted = convertLatinTextToGeorgian(inserted);
+  if (converted === inserted) {
+    return { value: nextValue, caret: safeCaret, changed: false };
+  }
+
+  const value = nextValue.slice(0, prefixLen) + converted + nextValue.slice(insertEnd);
+  return {
+    value,
+    caret: prefixLen + converted.length,
+    changed: true,
+  };
+}
+
 export function georgianToSearchLatin(text: string): string {
   if (!text) return '';
   let out = '';

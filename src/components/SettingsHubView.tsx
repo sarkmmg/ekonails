@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Car,
   ChevronDown,
@@ -29,6 +29,9 @@ import {
   Plus,
   Trash2,
   Lock,
+  Home,
+  LocateFixed,
+  Loader2,
 } from 'lucide-react';
 import { SUPER_ADMIN_EMAIL, sanitizeAdminEmailsList } from '../utils/cmsUtils';
 import {
@@ -42,6 +45,7 @@ import {
   BackupFrequency,
   GpsPermissionsState,
   GpsPermissionStatus,
+  HomeBaseConfig,
   ServiceItem,
   SettingsSubPage,
   UserSettings,
@@ -50,6 +54,19 @@ import { ka } from '../locales/ka';
 import { getActiveCar } from '../utils/scheduling';
 import { formatBackupDateKa } from '../utils/backupUtils';
 import { getPlatformUpdatePolicy, isNativePlatformSafe } from '../utils/platform';
+import {
+  extractHomeBaseFromSettings,
+  formatHomeBaseLabel,
+  hasConfiguredHomeBase,
+} from '../utils/settingsSync';
+import {
+  GEORGIA_CITIES,
+  GEORGIA_DISTRICTS,
+  GEORGIA_STREETS,
+} from '../data/georgiaLocations';
+import { getCurrentGpsPositionOnce } from '../services/gpsService';
+import { reverseGeocodeCoords } from '../services/routing';
+import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
 import { TouchTimePicker } from './TouchDateTimePickers';
 import { getCurrentAppVersion, LATEST_RELEASE_URL } from '../services/updater';
 import { NumericInput } from './CommonUI';
@@ -92,9 +109,16 @@ interface SettingsHubViewProps {
   onSaveAdminEmails?: (emails: string[]) => Promise<void>;
   geminiModel?: string;
   onSaveGeminiModel?: (model: string) => Promise<void>;
+  onSaveHomeBase?: (home: HomeBaseConfig) => Promise<void> | void;
 }
 
-type CollapsiblePanelKey = 'recurring' | 'workingHours' | 'gps' | 'backup' | 'integrations';
+type CollapsiblePanelKey =
+  | 'homeBase'
+  | 'recurring'
+  | 'workingHours'
+  | 'gps'
+  | 'backup'
+  | 'integrations';
 
 const BACKUP_FREQ_OPTIONS: BackupFrequency[] = ['1w', '2w', '1m', '2m', '6m', '1y'];
 
@@ -154,6 +178,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onSaveAdminEmails,
   geminiModel = GEMINI_MODEL_AUTO,
   onSaveGeminiModel,
+  onSaveHomeBase,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupSectionRef = useRef<HTMLElement>(null);
@@ -162,6 +187,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
   // Collapsed by default on mobile (< 768px); Desktop (md+) always displays panels expanded via md:block.
   const [expandedPanels, setExpandedPanels] = useState<Record<CollapsiblePanelKey, boolean>>({
+    homeBase: false,
     recurring: false,
     workingHours: false,
     gps: false,
@@ -222,6 +248,188 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       setDraftAdminEmails(adminEmails);
     }
   }, [adminEmails, editingAdmins]);
+
+  // Read-only by default protection for Home / Starting Address (ათვლის წერტილი)
+  const currentHomeBase = useMemo(() => extractHomeBaseFromSettings(settings), [settings]);
+  const [editingHomeBase, setEditingHomeBase] = useState(false);
+  const [draftHomeCity, setDraftHomeCity] = useState(currentHomeBase.city);
+  const [draftHomeDistrict, setDraftHomeDistrict] = useState(currentHomeBase.district);
+  const [draftHomeAddress, setDraftHomeAddress] = useState(currentHomeBase.address);
+  const [draftHomeLat, setDraftHomeLat] = useState<number | null>(currentHomeBase.lat);
+  const [draftHomeLng, setDraftHomeLng] = useState<number | null>(currentHomeBase.lng);
+  const [draftIncludeReturnTrip, setDraftIncludeReturnTrip] = useState<boolean>(
+    currentHomeBase.includeReturnTrip
+  );
+  const [gpsDetectBusy, setGpsDetectBusy] = useState(false);
+  const [gpsDetectMessage, setGpsDetectMessage] = useState<string | null>(null);
+  const [gpsDetectError, setGpsDetectError] = useState<string | null>(null);
+  const [savingHomeBase, setSavingHomeBase] = useState(false);
+
+  useEffect(() => {
+    if (!editingHomeBase) {
+      setDraftHomeCity(currentHomeBase.city);
+      setDraftHomeDistrict(currentHomeBase.district);
+      setDraftHomeAddress(currentHomeBase.address);
+      setDraftHomeLat(currentHomeBase.lat);
+      setDraftHomeLng(currentHomeBase.lng);
+      setDraftIncludeReturnTrip(currentHomeBase.includeReturnTrip);
+      setGpsDetectMessage(null);
+      setGpsDetectError(null);
+    }
+  }, [currentHomeBase, editingHomeBase]);
+
+  const homeCityOptions = useMemo<ComboboxOption[]>(
+    () =>
+      GEORGIA_CITIES.map((c) => ({
+        id: `home-city-${c.name}`,
+        label: c.name,
+        subtitle: c.region !== c.name ? c.region : undefined,
+      })),
+    []
+  );
+
+  const homeDistrictOptions = useMemo<ComboboxOption[]>(() => {
+    const cleanCity = draftHomeCity.trim().toLowerCase();
+    const filtered = cleanCity
+      ? GEORGIA_DISTRICTS.filter((d) => d.city.toLowerCase() === cleanCity)
+      : GEORGIA_DISTRICTS;
+    const list = filtered.length > 0 ? filtered : GEORGIA_DISTRICTS;
+    return list.map((d) => ({
+      id: `home-dist-${d.city}-${d.name}`,
+      label: d.name,
+      subtitle: d.city,
+    }));
+  }, [draftHomeCity]);
+
+  const homeStreetOptions = useMemo<ComboboxOption[]>(() => {
+    const cleanCity = draftHomeCity.trim().toLowerCase();
+    const cleanDistrict = draftHomeDistrict.trim().toLowerCase();
+    const byCityAndDistrict = GEORGIA_STREETS.filter((s) => {
+      const cityMatch = !cleanCity || s.city.toLowerCase() === cleanCity;
+      const distMatch = !cleanDistrict || s.district.toLowerCase() === cleanDistrict;
+      return cityMatch && distMatch;
+    });
+    const list =
+      byCityAndDistrict.length > 0
+        ? byCityAndDistrict
+        : cleanCity
+          ? GEORGIA_STREETS.filter((s) => s.city.toLowerCase() === cleanCity)
+          : GEORGIA_STREETS;
+    return list.map((s) => ({
+      id: `home-st-${s.city}-${s.district}-${s.name}`,
+      label: s.name,
+      subtitle: `${s.district}, ${s.city}`,
+      keywords: `${s.district} ${s.city}`,
+      data: s,
+    }));
+  }, [draftHomeCity, draftHomeDistrict]);
+
+  const handleStartEditHomeBase = () => {
+    setDraftHomeCity(currentHomeBase.city);
+    setDraftHomeDistrict(currentHomeBase.district);
+    setDraftHomeAddress(currentHomeBase.address);
+    setDraftHomeLat(currentHomeBase.lat);
+    setDraftHomeLng(currentHomeBase.lng);
+    setDraftIncludeReturnTrip(currentHomeBase.includeReturnTrip);
+    setGpsDetectMessage(null);
+    setGpsDetectError(null);
+    setEditingHomeBase(true);
+  };
+
+  const handleCancelHomeBase = () => {
+    setDraftHomeCity(currentHomeBase.city);
+    setDraftHomeDistrict(currentHomeBase.district);
+    setDraftHomeAddress(currentHomeBase.address);
+    setDraftHomeLat(currentHomeBase.lat);
+    setDraftHomeLng(currentHomeBase.lng);
+    setDraftIncludeReturnTrip(currentHomeBase.includeReturnTrip);
+    setGpsDetectMessage(null);
+    setGpsDetectError(null);
+    setEditingHomeBase(false);
+  };
+
+  const handleDetectHomeGps = async () => {
+    setGpsDetectBusy(true);
+    setGpsDetectMessage(null);
+    setGpsDetectError(null);
+    try {
+      const coords = await getCurrentGpsPositionOnce();
+      const roundedLat = Number(coords.lat.toFixed(6));
+      const roundedLng = Number(coords.lng.toFixed(6));
+      setDraftHomeLat(roundedLat);
+      setDraftHomeLng(roundedLng);
+
+      const geocoded = await reverseGeocodeCoords(roundedLat, roundedLng);
+      if (geocoded.city) setDraftHomeCity(geocoded.city);
+      if (geocoded.district) setDraftHomeDistrict(geocoded.district);
+      if (geocoded.address) {
+        setDraftHomeAddress(geocoded.address);
+      }
+      setGpsDetectMessage(
+        geocoded.source === 'google'
+          ? 'მდებარეობა და ზუსტი მისამართი GPS-ით დადგენილია'
+          : 'GPS კოორდინატები და უახლოესი უბანი შევსებულია — სურვილისამებრ დააზუსტე ქუჩა'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'GPS მდებარეობის მიღება ვერ მოხერხდა. შეამოწმეთ მდებარეობის უფლება.';
+      setGpsDetectError(msg);
+    } finally {
+      setGpsDetectBusy(false);
+    }
+  };
+
+  const handleSaveHomeBaseClick = async () => {
+    if (!onSaveHomeBase) {
+      setEditingHomeBase(false);
+      return;
+    }
+    setSavingHomeBase(true);
+    setGpsDetectError(null);
+    try {
+      await onSaveHomeBase({
+        city: draftHomeCity.trim(),
+        district: draftHomeDistrict.trim(),
+        address: draftHomeAddress.trim(),
+        lat: typeof draftHomeLat === 'number' && Number.isFinite(draftHomeLat) ? draftHomeLat : null,
+        lng: typeof draftHomeLng === 'number' && Number.isFinite(draftHomeLng) ? draftHomeLng : null,
+        includeReturnTrip: draftIncludeReturnTrip,
+      });
+      setEditingHomeBase(false);
+    } catch {
+      setGpsDetectError('შენახვა ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.');
+    } finally {
+      setSavingHomeBase(false);
+    }
+  };
+
+  const handleClearHomeBaseClick = async () => {
+    if (!onSaveHomeBase) return;
+    setSavingHomeBase(true);
+    setGpsDetectError(null);
+    try {
+      await onSaveHomeBase({
+        city: '',
+        district: '',
+        address: '',
+        lat: null,
+        lng: null,
+        includeReturnTrip: draftIncludeReturnTrip,
+      });
+      setDraftHomeCity('');
+      setDraftHomeDistrict('');
+      setDraftHomeAddress('');
+      setDraftHomeLat(null);
+      setDraftHomeLng(null);
+      setEditingHomeBase(false);
+    } catch {
+      setGpsDetectError('გასუფთავება ვერ მოხერხდა.');
+    } finally {
+      setSavingHomeBase(false);
+    }
+  };
 
   useEffect(() => {
     if (!editingGeminiModel) {
@@ -393,6 +601,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         ? `${ka.transport.modeTaxi} · ${settings.taxiAvgFare} ${ka.units.gel}`
         : `${ka.transport.modeTransit} · ${settings.transitFare} ${ka.units.gel}`;
 
+  const homeBaseConfigured = hasConfiguredHomeBase(settings);
+  const homeBaseDisplayLabel = formatHomeBaseLabel(settings);
+  const homeBaseSubtitle = homeBaseConfigured
+    ? `${homeBaseDisplayLabel}${currentHomeBase.includeReturnTrip ? ' · უკან გზით' : ''}`
+    : 'მიუთითებელია · მხოლოდ ვიზიტებს შორის';
+
   const lastBackupFormatted = formatBackupDateKa(settings.lastBackupAt);
   const recurringSubtitle = `${settings.recurringMinDays}–${settings.recurringMaxDays} დღე`;
   const workingHoursSubtitle = `${settings.workStartTime} – ${settings.workEndTime}`;
@@ -528,6 +742,273 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           </div>
           <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
         </button>
+
+        {/* Panel 0: Starting / Home Address (ათვლის წერტილი — Collapsible on Mobile < 768px, Expanded on md+, Read-Only by default) */}
+        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+          {renderMobileAccordionHeader(
+            'homeBase',
+            <Home className="w-5 h-5" />,
+            'საწყისი მისამართი / ათვლის წერტილი',
+            homeBaseSubtitle
+          )}
+
+          <div
+            className={`${
+              expandedPanels.homeBase ? 'block border-t border-outline/60' : 'hidden'
+            } md:block md:border-t-0 p-4 md:p-5 space-y-3.5`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm min-w-0">
+                <Home className="w-4 h-4 shrink-0" />
+                <span className="leading-snug">საწყისი მისამართი / ათვლის წერტილი</span>
+              </div>
+              <span className="md:hidden text-xs font-semibold text-on-surface-variant">
+                მარშრუტის ათვლის წერტილი
+              </span>
+              {!editingHomeBase && (
+                <button
+                  type="button"
+                  onClick={handleStartEditHomeBase}
+                  className="h-8 px-2.5 rounded-xl bg-surface-variant hover:bg-primary-container hover:text-primary-deep text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <Pencil className="w-3.5 h-3.5 shrink-0" />
+                  <span>{ka.common.edit}</span>
+                </button>
+              )}
+            </div>
+
+            <p className="text-xs text-on-surface-variant leading-relaxed">
+              გამოიყენება ყოველდღიური მარშრუტის, მანძილის, საწვავის ხარჯისა და წმინდა მოგების ზუსტი გამოთვლისთვის (სახლი → ვიზიტები → სახლი).
+            </p>
+
+            {editingHomeBase ? (
+              <div className="space-y-3">
+                {/* GPS Auto-Detect Button */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleDetectHomeGps()}
+                    disabled={gpsDetectBusy || savingHomeBase}
+                    className="h-10 px-3.5 rounded-xl bg-primary-container hover:bg-primary/20 text-primary-deep text-xs font-bold inline-flex items-center gap-2 border border-primary/25 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {gpsDetectBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <LocateFixed className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{gpsDetectBusy ? 'მდებარეობა დგინდება...' : '📍 GPS-ით დადგენა'}</span>
+                  </button>
+
+                  {typeof draftHomeLat === 'number' && typeof draftHomeLng === 'number' && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-fits-container/80 text-on-fits-container text-[11px] font-semibold tabular-nums">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {draftHomeLat.toFixed(5)}, {draftHomeLng.toFixed(5)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftHomeLat(null);
+                          setDraftHomeLng(null);
+                          setGpsDetectMessage(null);
+                        }}
+                        title="კოორდინატების წაშლა"
+                        className="ml-0.5 w-4 h-4 rounded-full hover:bg-black/10 inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+
+                {gpsDetectMessage && (
+                  <div className="rounded-xl bg-fits-container/70 text-on-fits-container px-3 py-2 text-xs font-medium">
+                    ✓ {gpsDetectMessage}
+                  </div>
+                )}
+                {gpsDetectError && (
+                  <div className="rounded-xl bg-conflict-container/80 text-on-conflict-container px-3 py-2 text-xs font-medium">
+                    {gpsDetectError}
+                  </div>
+                )}
+
+                {/* City & District Autocomplete */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                      ქალაქი
+                    </label>
+                    <SearchableCombobox
+                      value={draftHomeCity}
+                      onChange={(val) => {
+                        setDraftHomeCity(val);
+                        setDraftHomeLat(null);
+                        setDraftHomeLng(null);
+                      }}
+                      options={homeCityOptions}
+                      placeholder="მაგ.: თბილისი"
+                      allowCustom
+                      variant="admin"
+                      ariaLabel="საწყისი ქალაქი"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                      უბანი / რაიონი
+                    </label>
+                    <SearchableCombobox
+                      value={draftHomeDistrict}
+                      onChange={(val) => {
+                        setDraftHomeDistrict(val);
+                        setDraftHomeLat(null);
+                        setDraftHomeLng(null);
+                      }}
+                      options={homeDistrictOptions}
+                      onSelectOption={(opt) => {
+                        setDraftHomeDistrict(opt.label);
+                        if (!draftHomeCity.trim() && opt.subtitle) {
+                          setDraftHomeCity(opt.subtitle);
+                        }
+                        setDraftHomeLat(null);
+                        setDraftHomeLng(null);
+                      }}
+                      placeholder="მაგ.: საბურთალო"
+                      allowCustom
+                      variant="admin"
+                      ariaLabel="საწყისი უბანი"
+                    />
+                  </div>
+                </div>
+
+                {/* Street / Full Address Autocomplete */}
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                    მისამართი / ქუჩა
+                  </label>
+                  <SearchableCombobox
+                    value={draftHomeAddress}
+                    onChange={(val) => {
+                      setDraftHomeAddress(val);
+                      setDraftHomeLat(null);
+                      setDraftHomeLng(null);
+                    }}
+                    options={homeStreetOptions}
+                    onSelectOption={(opt) => {
+                      setDraftHomeAddress(opt.label);
+                      const streetData = opt.data as
+                        | { city?: string; district?: string; lat?: number; lng?: number }
+                        | undefined;
+                      if (streetData?.city) setDraftHomeCity(streetData.city);
+                      if (streetData?.district) setDraftHomeDistrict(streetData.district);
+                      if (
+                        typeof streetData?.lat === 'number' &&
+                        typeof streetData?.lng === 'number'
+                      ) {
+                        setDraftHomeLat(streetData.lat);
+                        setDraftHomeLng(streetData.lng);
+                      }
+                    }}
+                    placeholder="მაგ.: პეკინის გამზირი 24"
+                    allowCustom
+                    variant="admin"
+                    ariaLabel="საწყისი მისამართი"
+                  />
+                </div>
+
+                {/* Return Trip Toggle */}
+                <label className="flex items-center justify-between gap-3 rounded-xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5 cursor-pointer select-none">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-on-surface leading-snug">
+                      უკან დაბრუნების გზის ჩათვლა (ბოლო ვიზიტი → სახლი)
+                    </div>
+                    <div className="text-[11px] text-on-surface-variant mt-0.5">
+                      ჩართულზე ემატება დღის ბოლო ვიზიტიდან სახლში დაბრუნების მანძილი და საწვავი
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draftIncludeReturnTrip}
+                    onChange={(e) => setDraftIncludeReturnTrip(e.target.checked)}
+                    className="w-5 h-5 accent-[#9E5242] rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                {/* Save / Cancel / Clear Actions */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingHomeBase}
+                    onClick={() => void handleSaveHomeBaseClick()}
+                    className="flex-1 h-10 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{savingHomeBase ? 'ინახება...' : ka.common.save}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingHomeBase}
+                    onClick={handleCancelHomeBase}
+                    className="flex-1 h-10 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline/70 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{ka.common.cancel}</span>
+                  </button>
+                  {homeBaseConfigured && (
+                    <button
+                      type="button"
+                      disabled={savingHomeBase}
+                      onClick={() => void handleClearHomeBaseClick()}
+                      title="საწყისი მისამართის წაშლა"
+                      className="h-10 px-3 rounded-xl bg-conflict-container/70 hover:bg-conflict-container text-on-conflict-container text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="rounded-xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5">
+                  <div className="text-[11px] font-semibold text-on-surface-variant">
+                    შენახული ათვლის წერტილი
+                  </div>
+                  {homeBaseConfigured ? (
+                    <div className="mt-1 space-y-1">
+                      <div className="text-sm font-bold text-on-surface leading-snug">
+                        🏠 {homeBaseDisplayLabel}
+                      </div>
+                      {typeof currentHomeBase.lat === 'number' &&
+                        typeof currentHomeBase.lng === 'number' && (
+                          <div className="text-[11px] text-on-surface-variant tabular-nums">
+                            GPS: {currentHomeBase.lat.toFixed(5)}, {currentHomeBase.lng.toFixed(5)}
+                          </div>
+                        )}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-on-surface-variant mt-1">
+                      მიუთითებელია — მარშრუტი გამოითვლება მხოლოდ ვიზიტებს შორის
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-variant/50 border border-outline/50 px-3.5 py-2 text-xs">
+                  <span className="text-on-surface-variant font-medium">
+                    უკან დაბრუნების გზა (ბოლო ვიზიტი → სახლი)
+                  </span>
+                  <span
+                    className={`font-bold shrink-0 ${
+                      currentHomeBase.includeReturnTrip
+                        ? 'text-on-fits-container'
+                        : 'text-on-surface-variant'
+                    }`}
+                  >
+                    {currentHomeBase.includeReturnTrip ? 'ჩართულია' : 'გამორთულია'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
 
         {/* Panel 1: Recurring Client Visit Interval (Collapsible on Mobile < 768px, Expanded on md+) */}
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">

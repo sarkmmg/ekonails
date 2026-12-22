@@ -38,7 +38,7 @@ import {
 } from '../utils/cmsUtils';
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
-import { getClientInitials } from '../utils/avatarUtils';
+import { getClientInitials, resolveCustomerProfileAvatarSrc } from '../utils/avatarUtils';
 import {
   DEFAULT_PUBLIC_AVAILABILITY,
   PublicAvailabilityState,
@@ -78,10 +78,15 @@ interface PublicWebsiteViewProps {
   }) => Promise<void>;
   onSignOut: () => Promise<void>;
   onSaveCustomerProfile: (params: SaveCustomerProfileInput) => Promise<void>;
+  onUpdateCustomerHiddenOrders?: (patch: {
+    hiddenOrderIdsOnMain?: string[];
+    hiddenOrderIdsByCustomer?: string[];
+  }) => Promise<void> | void;
   onSubmitPublicBooking: (params: {
     serviceId: string;
     serviceName: string;
     servicePrice: number;
+    durationMinutes?: number;
     date: string;
     time: string;
     timeUnknown: boolean;
@@ -151,6 +156,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   onSignUpEmail,
   onSignOut,
   onSaveCustomerProfile,
+  onUpdateCustomerHiddenOrders,
   onSubmitPublicBooking,
   onSubmitAiChatBooking,
   onCancelPublicBooking,
@@ -229,10 +235,91 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
   const customerDisplayName =
     matchedCustomerProfile?.name || firebaseUser?.displayName || 'მომხმარებელი';
-  const customerAvatarSrc =
-    matchedCustomerProfile?.customAvatar ||
-    (!navPhotoBroken && firebaseUser?.photoURL ? firebaseUser.photoURL : '');
+  const customerAvatarSrc = resolveCustomerProfileAvatarSrc(
+    matchedCustomerProfile,
+    firebaseUser?.photoURL,
+    navPhotoBroken
+  );
   const customerInitials = getClientInitials(customerDisplayName);
+
+  // Per-user hidden order IDs (main-page dismiss + Cabinet history soft-delete) with localStorage fallback
+  const [localHiddenMainIds, setLocalHiddenMainIds] = useState<string[]>([]);
+  const [localHiddenCabinetIds, setLocalHiddenCabinetIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) {
+      setLocalHiddenMainIds([]);
+      setLocalHiddenCabinetIds([]);
+      return;
+    }
+    try {
+      const rawMain = localStorage.getItem(`ekonails_hidden_main_orders_v1_${uid}`);
+      const rawCab = localStorage.getItem(`ekonails_hidden_cabinet_orders_v1_${uid}`);
+      const parsedMain = rawMain ? JSON.parse(rawMain) : [];
+      const parsedCab = rawCab ? JSON.parse(rawCab) : [];
+      setLocalHiddenMainIds(
+        Array.isArray(parsedMain) ? parsedMain.filter((x): x is string => typeof x === 'string') : []
+      );
+      setLocalHiddenCabinetIds(
+        Array.isArray(parsedCab) ? parsedCab.filter((x): x is string => typeof x === 'string') : []
+      );
+    } catch {
+      setLocalHiddenMainIds([]);
+      setLocalHiddenCabinetIds([]);
+    }
+  }, [firebaseUser?.uid]);
+
+  const hiddenOrderIdsOnMain = useMemo(() => {
+    const set = new Set<string>([
+      ...localHiddenMainIds,
+      ...(matchedCustomerProfile?.hiddenOrderIdsOnMain || []),
+    ]);
+    return Array.from(set).slice(-300);
+  }, [localHiddenMainIds, matchedCustomerProfile?.hiddenOrderIdsOnMain]);
+
+  const hiddenOrderIdsByCustomer = useMemo(() => {
+    const set = new Set<string>([
+      ...localHiddenCabinetIds,
+      ...(matchedCustomerProfile?.hiddenOrderIdsByCustomer || []),
+    ]);
+    return Array.from(set).slice(-300);
+  }, [localHiddenCabinetIds, matchedCustomerProfile?.hiddenOrderIdsByCustomer]);
+
+  const handleDismissOrderFromMain = (bookingId: string) => {
+    const uid = firebaseUser?.uid;
+    const nextMain = Array.from(new Set([...hiddenOrderIdsOnMain, bookingId])).slice(-300);
+    setLocalHiddenMainIds(nextMain);
+    if (uid) {
+      try {
+        localStorage.setItem(`ekonails_hidden_main_orders_v1_${uid}`, JSON.stringify(nextMain));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    void onUpdateCustomerHiddenOrders?.({ hiddenOrderIdsOnMain: nextMain });
+  };
+
+  const handleHideOrdersFromCabinet = async (bookingIds: string[]) => {
+    if (bookingIds.length === 0) return;
+    const uid = firebaseUser?.uid;
+    const nextCabinet = Array.from(new Set([...hiddenOrderIdsByCustomer, ...bookingIds])).slice(-300);
+    const nextMain = Array.from(new Set([...hiddenOrderIdsOnMain, ...bookingIds])).slice(-300);
+    setLocalHiddenCabinetIds(nextCabinet);
+    setLocalHiddenMainIds(nextMain);
+    if (uid) {
+      try {
+        localStorage.setItem(`ekonails_hidden_cabinet_orders_v1_${uid}`, JSON.stringify(nextCabinet));
+        localStorage.setItem(`ekonails_hidden_main_orders_v1_${uid}`, JSON.stringify(nextMain));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    await onUpdateCustomerHiddenOrders?.({
+      hiddenOrderIdsByCustomer: nextCabinet,
+      hiddenOrderIdsOnMain: nextMain,
+    });
+  };
 
   const totalCartCount = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
@@ -562,7 +649,12 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       alt={customerDisplayName}
                       referrerPolicy="no-referrer"
                       onError={() => {
-                        if (!customerProfile?.customAvatar) setNavPhotoBroken(true);
+                        if (
+                          !matchedCustomerProfile?.customAvatar &&
+                          !matchedCustomerProfile?.whatsappAvatar
+                        ) {
+                          setNavPhotoBroken(true);
+                        }
                       }}
                       className="h-7 w-7 shrink-0 rounded-full border border-[#9E2A4A]/20 object-cover"
                     />
@@ -882,6 +974,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         onMergeItemToFirstGroup={handleMergeCartItemToFirstGroup}
         onClearCart={() => setCartItems([])}
         myBookings={myBookings}
+        hiddenOrderIdsOnMain={hiddenOrderIdsOnMain}
+        hiddenOrderIdsByCustomer={hiddenOrderIdsByCustomer}
+        onDismissOrderFromMain={handleDismissOrderFromMain}
+        onOpenCabinetOrders={() => openCustomerProfile('bookings')}
         onSubmitPublicBooking={onSubmitPublicBooking}
         onCancelPublicBooking={handleCancelBookingById}
         onOpenAuthModal={() => openAuthModal('login')}
@@ -1233,6 +1329,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           needsPhoneCompletion={needsPhoneCompletion}
           showPricesOnPublicSite={siteSettings.showPricesOnPublicSite}
           myBookings={myBookings}
+          hiddenOrderIdsByCustomer={hiddenOrderIdsByCustomer}
           onClose={() => {
             setProfileModalOpen(false);
             setProfileCompletionNotice(null);
@@ -1241,6 +1338,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           onSignOut={onSignOut}
           onSaveProfile={handleSaveProfileAndReturn}
           onCancelBooking={onCancelPublicBooking}
+          onHideOrdersFromCabinet={handleHideOrdersFromCabinet}
           onGoToBooking={() => scrollToSection('my-orders')}
         />
       )}
@@ -1254,6 +1352,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         customerProfile={matchedCustomerProfile}
         customerDisplayName={firebaseUser?.displayName || ''}
         geminiModel={geminiModel}
+        isAdmin={effectiveIsAdmin}
         onConfirmAiBooking={onSubmitAiChatBooking}
       />
     </div>

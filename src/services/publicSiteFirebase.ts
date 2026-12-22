@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import {
   CustomerProfile,
+  HomeBaseConfig,
   PublicAiConfig,
   PublicBooking,
   PublicBookingSource,
@@ -24,7 +25,9 @@ import {
   PublicSiteSettings,
   ServiceItem,
   TelegramConfig,
+  TelegramDeliveryStatus,
 } from '../types';
+import { sanitizeHomeBaseConfig } from '../utils/settingsSync';
 import {
   DEFAULT_PUBLIC_AI_CONFIG,
   DEFAULT_PUBLIC_SITE_SETTINGS,
@@ -211,6 +214,74 @@ export async function saveTelegramConfigCloud(config: TelegramConfig): Promise<T
   }
 }
 
+export function subscribeTelegramDeliveryStatusCloud(
+  onStatus: (status: TelegramDeliveryStatus | null) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onStatus(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'config', 'telegram_status'),
+    (snap) => {
+      if (!snap.exists()) {
+        onStatus(null);
+        return;
+      }
+      const data = snap.data();
+      const validEvents = ['new_booking', 'new_registration', 'booking_cancelled', 'test'];
+      const event = validEvents.includes(String(data.event))
+        ? (data.event as TelegramDeliveryStatus['event'])
+        : 'new_booking';
+      onStatus({
+        ok: Boolean(data.ok),
+        skipped: Boolean(data.skipped),
+        event,
+        ...(typeof data.httpStatus === 'number' ? { httpStatus: data.httpStatus } : {}),
+        reason: clampStr(typeof data.reason === 'string' ? data.reason : '', 240),
+        timestamp: clampStr(
+          typeof data.timestamp === 'string' ? data.timestamp : timestampToIso(data.updatedAt),
+          40
+        ),
+      });
+    },
+    (err) => {
+      if (isFirestoreOfflineError(err)) return;
+      console.warn('[TelegramStatus] subscribe failed safely:', err);
+    }
+  );
+}
+
+export async function saveTelegramDeliveryStatusCloud(
+  status: TelegramDeliveryStatus
+): Promise<void> {
+  const { db, auth } = getFirebaseInstances();
+  if (!db || !auth?.currentUser) return;
+  try {
+    await setDoc(
+      doc(db, 'config', 'telegram_status'),
+      {
+        ok: Boolean(status.ok),
+        skipped: Boolean(status.skipped),
+        event: status.event,
+        ...(typeof status.httpStatus === 'number' &&
+        status.httpStatus >= 0 &&
+        status.httpStatus <= 999
+          ? { httpStatus: Math.round(status.httpStatus) }
+          : {}),
+        reason: clampStr(status.reason, 240),
+        timestamp: clampStr(status.timestamp || new Date().toISOString(), 40),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    // Non-blocking diagnostic write
+    console.warn('[TelegramStatus] cloud log write skipped:', err);
+  }
+}
+
 export function subscribePublicSiteSettings(
   onSettings: (settings: PublicSiteSettings) => void,
   onError?: (err: Error) => void
@@ -381,6 +452,103 @@ export async function saveSharedGeminiModelCloud(model: string): Promise<string>
       { merge: true }
     );
     return sanitized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+const HOME_BASE_STORAGE_KEY = 'ekonails_home_base_v1';
+
+export function loadStoredHomeBase(): HomeBaseConfig {
+  try {
+    const raw = localStorage.getItem(HOME_BASE_STORAGE_KEY);
+    if (!raw) return sanitizeHomeBaseConfig(null);
+    return sanitizeHomeBaseConfig(JSON.parse(raw) as Partial<HomeBaseConfig>);
+  } catch {
+    return sanitizeHomeBaseConfig(null);
+  }
+}
+
+export function saveStoredHomeBase(home: Partial<HomeBaseConfig>): HomeBaseConfig {
+  const clean = sanitizeHomeBaseConfig(home);
+  try {
+    localStorage.setItem(HOME_BASE_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function subscribeSharedHomeBase(
+  onHome: (home: HomeBaseConfig) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onHome(loadStoredHomeBase());
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'ekonails_shared', 'state'),
+    (snap) => {
+      if (!snap.exists()) {
+        onHome(loadStoredHomeBase());
+        return;
+      }
+      const data = snap.data() as Record<string, unknown> | undefined;
+      if (
+        !data ||
+        (data.homeAddress === undefined &&
+          data.homeCity === undefined &&
+          data.homeDistrict === undefined &&
+          data.homeLat === undefined &&
+          data.homeLng === undefined &&
+          data.includeReturnTripHome === undefined)
+      ) {
+        onHome(loadStoredHomeBase());
+        return;
+      }
+      const clean = saveStoredHomeBase({
+        address: typeof data.homeAddress === 'string' ? data.homeAddress : '',
+        city: typeof data.homeCity === 'string' ? data.homeCity : '',
+        district: typeof data.homeDistrict === 'string' ? data.homeDistrict : '',
+        lat: typeof data.homeLat === 'number' ? data.homeLat : null,
+        lng: typeof data.homeLng === 'number' ? data.homeLng : null,
+        includeReturnTrip:
+          typeof data.includeReturnTripHome === 'boolean' ? data.includeReturnTripHome : true,
+      });
+      onHome(clean);
+    },
+    (err) => {
+      onHome(loadStoredHomeBase());
+      if (isFirestoreOfflineError(err)) return;
+      if (onError) onError(err as Error);
+    }
+  );
+}
+
+export async function saveSharedHomeBaseCloud(
+  home: Partial<HomeBaseConfig>
+): Promise<HomeBaseConfig> {
+  const { db } = getFirebaseInstances();
+  const clean = saveStoredHomeBase(home);
+  if (!db) return clean;
+  const path = 'ekonails_shared/state';
+  try {
+    await setDoc(
+      doc(db, 'ekonails_shared', 'state'),
+      {
+        homeAddress: clean.address,
+        homeCity: clean.city,
+        homeDistrict: clean.district,
+        homeLat: clean.lat,
+        homeLng: clean.lng,
+        includeReturnTripHome: clean.includeReturnTrip,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -650,36 +818,84 @@ export async function syncPublicServicesCloud(services: ServiceItem[]): Promise<
   }
 }
 
+function sanitizeOrderIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 128);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+function mapCustomerProfileDoc(uid: string, data: Record<string, unknown>): CustomerProfile {
+  return {
+    uid: String(data.uid || uid),
+    email: String(data.email || ''),
+    name: String(data.name || ''),
+    phone: String(data.phone || ''),
+    city: String(data.city || 'თბილისი'),
+    district: String(data.district || ''),
+    address: String(data.address || ''),
+    note: typeof data.note === 'string' ? data.note : '',
+    customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
+    whatsappAvatar: typeof data.whatsappAvatar === 'string' ? data.whatsappAvatar : '',
+    photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+    registeredVia:
+      data.registeredVia === 'email' || data.registeredVia === 'google'
+        ? data.registeredVia
+        : undefined,
+    hiddenOrderIdsOnMain: sanitizeOrderIdList(data.hiddenOrderIdsOnMain),
+    hiddenOrderIdsByCustomer: sanitizeOrderIdList(data.hiddenOrderIdsByCustomer),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
 export async function loadCustomerProfileCloud(uid: string): Promise<CustomerProfile | null> {
   const { db } = getFirebaseInstances();
   if (!db || !uid) return null;
   try {
     const snap = await getDoc(doc(db, 'customer_profiles', uid));
     if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      uid: String(data.uid || uid),
-      email: String(data.email || ''),
-      name: String(data.name || ''),
-      phone: String(data.phone || ''),
-      city: String(data.city || 'თბილისი'),
-      district: String(data.district || ''),
-      address: String(data.address || ''),
-      note: typeof data.note === 'string' ? data.note : '',
-      customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
-      photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
-      registeredVia:
-        data.registeredVia === 'email' || data.registeredVia === 'google'
-          ? data.registeredVia
-          : undefined,
-      createdAt: timestampToIso(data.createdAt),
-      updatedAt: timestampToIso(data.updatedAt),
-    };
+    return mapCustomerProfileDoc(uid, snap.data() as Record<string, unknown>);
   } catch (error) {
     // Never break login if Firestore customer_profiles read fails transiently
     console.warn(`[CustomerProfile] read failed for customer_profiles/${uid}:`, error);
     return null;
   }
+}
+
+export function subscribeCustomerProfileCloud(
+  uid: string,
+  onProfile: (profile: CustomerProfile | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db || !uid) {
+    onProfile(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'customer_profiles', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onProfile(null);
+        return;
+      }
+      onProfile(mapCustomerProfileDoc(uid, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.warn(`[CustomerProfile] live subscribe failed for ${uid}:`, err);
+      onProfile(null);
+      if (onError) onError(err as Error);
+    }
+  );
 }
 
 export function subscribeAllCustomerProfiles(
@@ -695,33 +911,77 @@ export function subscribeAllCustomerProfiles(
   return onSnapshot(
     query(collection(db, path), limit(200)),
     (snap) => {
-      const profiles: CustomerProfile[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          uid: String(data.uid || d.id),
-          email: String(data.email || ''),
-          name: String(data.name || ''),
-          phone: String(data.phone || ''),
-          city: String(data.city || 'თბილისი'),
-          district: String(data.district || ''),
-          address: String(data.address || ''),
-          note: typeof data.note === 'string' ? data.note : '',
-          customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
-          photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
-          registeredVia:
-            data.registeredVia === 'email' || data.registeredVia === 'google'
-              ? data.registeredVia
-              : undefined,
-          createdAt: timestampToIso(data.createdAt),
-          updatedAt: timestampToIso(data.updatedAt),
-        };
-      });
+      const profiles: CustomerProfile[] = snap.docs.map((d) =>
+        mapCustomerProfileDoc(d.id, d.data() as Record<string, unknown>)
+      );
       onProfiles(profiles);
     },
     (err) => {
       if (onError) onError(err as Error);
     }
   );
+}
+
+export async function syncCustomerProfileWhatsAppAvatarCloud(
+  uid: string,
+  whatsappAvatarDataUrl: string
+): Promise<void> {
+  const { db } = getFirebaseInstances();
+  if (!db || !uid) return;
+  const trimmed = String(whatsappAvatarDataUrl || '').trim();
+  if (!trimmed.startsWith('data:image/') || trimmed.length > 64000) return;
+
+  try {
+    const ref = doc(db, 'customer_profiles', uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const data = snap.data();
+    // Respect manually uploaded customer customAvatar & skip no-op writes
+    if (typeof data.customAvatar === 'string' && data.customAvatar.trim().startsWith('data:image/')) {
+      return;
+    }
+    if (typeof data.whatsappAvatar === 'string' && data.whatsappAvatar.trim() === trimmed) {
+      return;
+    }
+    await setDoc(
+      ref,
+      {
+        whatsappAvatar: trimmed,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn(`[CustomerProfile] whatsappAvatar sync skipped for ${uid}:`, err);
+  }
+}
+
+export async function updateCustomerHiddenOrdersCloud(
+  uid: string,
+  patch: {
+    hiddenOrderIdsOnMain?: string[];
+    hiddenOrderIdsByCustomer?: string[];
+  }
+): Promise<void> {
+  const { db } = getFirebaseInstances();
+  if (!db || !uid) return;
+  const ref = doc(db, 'customer_profiles', uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.hiddenOrderIdsOnMain !== undefined) {
+      payload.hiddenOrderIdsOnMain = sanitizeOrderIdList(patch.hiddenOrderIdsOnMain);
+    }
+    if (patch.hiddenOrderIdsByCustomer !== undefined) {
+      payload.hiddenOrderIdsByCustomer = sanitizeOrderIdList(patch.hiddenOrderIdsByCustomer);
+    }
+    await setDoc(ref, payload, { merge: true });
+  } catch (err) {
+    console.warn(`[CustomerProfile] hidden orders update skipped for ${uid}:`, err);
+  }
 }
 
 export async function saveCustomerProfileCloud(
@@ -739,6 +999,12 @@ export async function saveCustomerProfileCloud(
     profile.customAvatar.trim().length <= 120000
       ? profile.customAvatar.trim()
       : '';
+  const safeWhatsappAvatar =
+    typeof profile.whatsappAvatar === 'string' &&
+    profile.whatsappAvatar.trim().startsWith('data:image/') &&
+    profile.whatsappAvatar.trim().length <= 64000
+      ? profile.whatsappAvatar.trim()
+      : undefined;
   const safePhotoUrl =
     typeof profile.photoURL === 'string' &&
     /^https:\/\/[^\s<>"]+$/i.test(profile.photoURL.trim()) &&
@@ -749,6 +1015,15 @@ export async function saveCustomerProfileCloud(
     profile.registeredVia === 'email' || profile.registeredVia === 'google'
       ? profile.registeredVia
       : undefined;
+  const safeHiddenMain =
+    profile.hiddenOrderIdsOnMain !== undefined
+      ? sanitizeOrderIdList(profile.hiddenOrderIdsOnMain)
+      : undefined;
+  const safeHiddenCustomer =
+    profile.hiddenOrderIdsByCustomer !== undefined
+      ? sanitizeOrderIdList(profile.hiddenOrderIdsByCustomer)
+      : undefined;
+
   const cleanProfile: CustomerProfile = {
     uid: profile.uid,
     email: clampStr(profile.email.trim().toLowerCase(), 160),
@@ -759,8 +1034,11 @@ export async function saveCustomerProfileCloud(
     address: clampStr((profile.address || '').trim(), 200),
     note: clampStr((profile.note || '').trim(), 500),
     customAvatar: safeAvatar,
+    ...(safeWhatsappAvatar !== undefined ? { whatsappAvatar: safeWhatsappAvatar } : {}),
     photoURL: safePhotoUrl,
     ...(safeRegisteredVia ? { registeredVia: safeRegisteredVia } : {}),
+    ...(safeHiddenMain !== undefined ? { hiddenOrderIdsOnMain: safeHiddenMain } : {}),
+    ...(safeHiddenCustomer !== undefined ? { hiddenOrderIdsByCustomer: safeHiddenCustomer } : {}),
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -789,8 +1067,13 @@ export async function saveCustomerProfileCloud(
         address: cleanProfile.address,
         note: cleanProfile.note,
         customAvatar: cleanProfile.customAvatar,
+        ...(safeWhatsappAvatar !== undefined ? { whatsappAvatar: safeWhatsappAvatar } : {}),
         photoURL: cleanProfile.photoURL || '',
         ...(safeRegisteredVia ? { registeredVia: safeRegisteredVia } : {}),
+        ...(safeHiddenMain !== undefined ? { hiddenOrderIdsOnMain: safeHiddenMain } : {}),
+        ...(safeHiddenCustomer !== undefined
+          ? { hiddenOrderIdsByCustomer: safeHiddenCustomer }
+          : {}),
         updatedAt: serverTimestamp(),
         ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
       },
@@ -803,15 +1086,21 @@ export async function saveCustomerProfileCloud(
 }
 
 function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicBooking {
-  const status = (['pending', 'confirmed', 'completed', 'rejected', 'cancelled'].includes(
-    String(data.status)
-  )
+  const status = ([
+    'pending',
+    'confirmed',
+    'modified',
+    'completed',
+    'rejected',
+    'cancelled',
+  ].includes(String(data.status))
     ? data.status
     : 'pending') as PublicBookingStatus;
   const source: PublicBookingSource =
     data.source === 'ai_chat' ? 'ai_chat' : 'web_form';
   const isGuest =
     typeof data.isGuest === 'boolean' ? data.isGuest : String(data.userId || '') === 'guest';
+  const rawDuration = Number(data.durationMinutes);
   return {
     id: String(data.id || id),
     userId: String(data.userId || ''),
@@ -821,6 +1110,9 @@ function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicB
     serviceId: String(data.serviceId || ''),
     serviceName: String(data.serviceName || 'ჯერ არ ვიცი'),
     servicePrice: Number(data.servicePrice) || 0,
+    ...(Number.isFinite(rawDuration) && rawDuration >= 5 && rawDuration <= 600
+      ? { durationMinutes: Math.round(rawDuration) }
+      : {}),
     date: String(data.date || ''),
     time: String(data.time || ''),
     timeUnknown: Boolean(data.timeUnknown),
@@ -829,6 +1121,10 @@ function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicB
     address: String(data.address || ''),
     note: String(data.note || ''),
     status,
+    ...(typeof data.adminComment === 'string' && data.adminComment.trim()
+      ? { adminComment: data.adminComment.trim() }
+      : {}),
+    ...(typeof data.editedByAdmin === 'boolean' ? { editedByAdmin: data.editedByAdmin } : {}),
     source,
     isGuest,
     createdAt: timestampToIso(data.createdAt),
@@ -897,6 +1193,13 @@ export async function createPublicBookingCloud(
   const source: PublicBookingSource = booking.source === 'ai_chat' ? 'ai_chat' : 'web_form';
   const isGuest =
     typeof booking.isGuest === 'boolean' ? booking.isGuest : booking.userId === 'guest';
+  const safeDuration =
+    typeof booking.durationMinutes === 'number' &&
+    Number.isFinite(booking.durationMinutes) &&
+    booking.durationMinutes >= 5
+      ? Math.max(5, Math.min(600, Math.round(booking.durationMinutes)))
+      : undefined;
+
   const cleanBooking: PublicBooking = {
     ...booking,
     customerName: clampStr(booking.customerName.trim() || 'მომხმარებელი', 120),
@@ -905,6 +1208,7 @@ export async function createPublicBookingCloud(
     serviceId: clampStr(booking.serviceId, 128),
     serviceName: clampStr(booking.serviceName.trim() || 'ჯერ არ ვიცი', 140),
     servicePrice: Math.max(0, Math.min(10000, Number(booking.servicePrice) || 0)),
+    ...(safeDuration !== undefined ? { durationMinutes: safeDuration } : {}),
     date: booking.date,
     time: booking.timeUnknown ? '' : clampStr(booking.time, 5),
     timeUnknown: Boolean(booking.timeUnknown || !booking.time),
@@ -931,6 +1235,7 @@ export async function createPublicBookingCloud(
       serviceId: cleanBooking.serviceId,
       serviceName: cleanBooking.serviceName,
       servicePrice: cleanBooking.servicePrice,
+      ...(safeDuration !== undefined ? { durationMinutes: safeDuration } : {}),
       date: cleanBooking.date,
       time: cleanBooking.time,
       timeUnknown: cleanBooking.timeUnknown,
@@ -952,16 +1257,64 @@ export async function createPublicBookingCloud(
 
 export async function updatePublicBookingStatusCloud(
   bookingId: string,
-  status: PublicBookingStatus
+  status: PublicBookingStatus,
+  options?: { adminComment?: string; editedByAdmin?: boolean }
 ): Promise<void> {
   const { db } = getFirebaseInstances();
   if (!db) return;
   const path = `public_bookings/${bookingId}`;
   try {
+    const payload: Record<string, unknown> = {
+      status,
+      updatedAt: serverTimestamp(),
+    };
+    if (options?.adminComment !== undefined) {
+      payload.adminComment = clampStr(options.adminComment.trim(), 500);
+    }
+    if (options?.editedByAdmin !== undefined) {
+      payload.editedByAdmin = Boolean(options.editedByAdmin);
+    }
+    await setDoc(doc(db, 'public_bookings', bookingId), payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface AdminEditPublicBookingInput {
+  date: string;
+  time: string;
+  timeUnknown: boolean;
+  serviceId: string;
+  serviceName: string;
+  servicePrice: number;
+  durationMinutes: number;
+  status: PublicBookingStatus;
+  adminComment: string;
+}
+
+export async function updatePublicBookingByAdminCloud(
+  bookingId: string,
+  patch: AdminEditPublicBookingInput
+): Promise<void> {
+  const { db } = getFirebaseInstances();
+  if (!db) return;
+  const path = `public_bookings/${bookingId}`;
+  const cleanTime = patch.timeUnknown ? '' : clampStr(patch.time.trim(), 5);
+  const safeDuration = Math.max(5, Math.min(600, Math.round(Number(patch.durationMinutes) || 60)));
+  try {
     await setDoc(
       doc(db, 'public_bookings', bookingId),
       {
-        status,
+        date: clampStr(patch.date.trim(), 10),
+        time: cleanTime,
+        timeUnknown: Boolean(patch.timeUnknown || !cleanTime),
+        serviceId: clampStr(patch.serviceId.trim(), 128),
+        serviceName: clampStr(patch.serviceName.trim() || 'ჯერ არ ვიცი', 140),
+        servicePrice: Math.max(0, Math.min(10000, Number(patch.servicePrice) || 0)),
+        durationMinutes: safeDuration,
+        status: patch.status,
+        adminComment: clampStr(patch.adminComment.trim(), 500),
+        editedByAdmin: true,
         updatedAt: serverTimestamp(),
       },
       { merge: true }

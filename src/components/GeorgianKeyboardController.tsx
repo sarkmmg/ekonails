@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Keyboard } from 'lucide-react';
 import {
+  convertInsertedLatinDelta,
   convertLatinCharToGeorgian,
   convertLatinTextToGeorgian,
   isEligibleGeorgianInput,
@@ -24,18 +25,36 @@ export function useGeorgianKeyboard(): GeorgianKeyboardContextValue {
   return useContext(GeorgianKeyboardContext);
 }
 
-/**
- * Safely updates a React-controlled <input> or <textarea> value by invoking
- * the native prototype setter and dispatching a bubbling `input` event.
- */
-function insertConvertedTextIntoInput(
-  el: HTMLInputElement | HTMLTextAreaElement,
-  convertedText: string
-) {
-  const start = el.selectionStart ?? el.value.length;
-  const end = el.selectionEnd ?? el.value.length;
-  const nextVal = el.value.slice(0, start) + convertedText + el.value.slice(end);
+const SKIPPED_INPUT_TYPES = new Set([
+  'insertFromPaste',
+  'insertFromPasteAsQuotation',
+  'insertFromDrop',
+  'insertFromYank',
+  'insertReplacementText',
+  'historyUndo',
+  'historyRedo',
+]);
 
+function shouldProcessInputEventType(inputType: string | undefined): boolean {
+  if (!inputType) return true;
+  if (SKIPPED_INPUT_TYPES.has(inputType)) return false;
+  if (inputType.startsWith('delete')) return false;
+  return (
+    inputType === 'insertText' ||
+    inputType === 'insertCompositionText' ||
+    inputType === 'insertFromComposition'
+  );
+}
+
+/**
+ * Sets the value of a React-controlled <input> or <textarea> via its native prototype
+ * setter and preserves caret position.
+ */
+function applyNativeValueAndCaret(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  nextVal: string,
+  nextCursor: number
+) {
   const proto =
     el.tagName === 'TEXTAREA'
       ? window.HTMLTextAreaElement.prototype
@@ -47,14 +66,11 @@ function insertConvertedTextIntoInput(
     el.value = nextVal;
   }
 
-  const nextCursor = start + convertedText.length;
   try {
     el.setSelectionRange(nextCursor, nextCursor);
   } catch {
     // Ignore inputs that disallow selectionRange
   }
-
-  el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 interface FloatingBadgeRect {
@@ -65,8 +81,9 @@ interface FloatingBadgeRect {
 /**
  * Global Georgian Keyboard Controller.
  * Intercepts Latin typing across every eligible text input & textarea (physical keyboards,
- * Tesla touchscreen keyboards, and mobile/tablet soft keyboards) while strictly skipping
- * email, password, url, tel, number, numeric inputMode, readOnly/disabled, and `data-no-ka="true"`.
+ * Tesla touchscreen keyboards, Android TV Leanback IME, and mobile/tablet soft keyboards)
+ * while strictly skipping email, password, url, tel, number, numeric inputMode,
+ * readOnly/disabled, and `data-no-ka="true"`.
  */
 export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [enabled, setEnabledState] = useState<boolean>(() => loadGeorgianKeyboardEnabled());
@@ -75,12 +92,20 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
 
   const activeInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const handledKeydownAtRef = useRef<number>(0);
+  const lastKnownValuesRef = useRef<WeakMap<HTMLInputElement | HTMLTextAreaElement, string>>(
+    new WeakMap()
+  );
+  const isDispatchingSyntheticRef = useRef<boolean>(false);
   const [badgeRect, setBadgeRect] = useState<FloatingBadgeRect | null>(null);
 
   const setEnabled = useCallback((next: boolean) => {
     setEnabledState(next);
     enabledRef.current = next;
     saveGeorgianKeyboardEnabled(next);
+    const active = activeInputRef.current;
+    if (active) {
+      lastKnownValuesRef.current.set(active, active.value);
+    }
   }, []);
 
   const toggle = useCallback(() => {
@@ -105,11 +130,59 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
   }, []);
 
   useEffect(() => {
+    const insertConvertedTextIntoInput = (
+      el: HTMLInputElement | HTMLTextAreaElement,
+      convertedText: string
+    ) => {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      const nextVal = el.value.slice(0, start) + convertedText + el.value.slice(end);
+      const nextCursor = start + convertedText.length;
+
+      applyNativeValueAndCaret(el, nextVal, nextCursor);
+      lastKnownValuesRef.current.set(el, nextVal);
+
+      isDispatchingSyntheticRef.current = true;
+      try {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      } finally {
+        isDispatchingSyntheticRef.current = false;
+      }
+    };
+
+    const convertInputElementDelta = (
+      el: HTMLInputElement | HTMLTextAreaElement,
+      insertedDataHint?: string | null
+    ) => {
+      const currentValue = el.value;
+      const prevValue = lastKnownValuesRef.current.get(el) ?? '';
+      const caretPos = el.selectionStart ?? currentValue.length;
+
+      const result = convertInsertedLatinDelta(prevValue, currentValue, caretPos, insertedDataHint);
+      if (!result.changed) {
+        lastKnownValuesRef.current.set(el, currentValue);
+        return;
+      }
+
+      applyNativeValueAndCaret(el, result.value, result.caret);
+      lastKnownValuesRef.current.set(el, result.value);
+
+      // Notify React controlled state of the converted Georgian value.
+      isDispatchingSyntheticRef.current = true;
+      try {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      } finally {
+        isDispatchingSyntheticRef.current = false;
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isEligibleGeorgianInput(e.target)) return;
+      lastKnownValuesRef.current.set(e.target, e.target.value);
+
       if (!enabledRef.current) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       if (!e.key || e.key.length !== 1) return;
-      if (!isEligibleGeorgianInput(e.target)) return;
 
       const mapped = convertLatinCharToGeorgian(e.key);
       if (mapped === e.key) return;
@@ -122,22 +195,60 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
     // Virtual / Tesla touchscreen keyboards often fire `beforeinput` with `insertText`
     // while sending `key === 'Unidentified'` on keydown.
     const onBeforeInput = (e: Event) => {
+      if (!isEligibleGeorgianInput(e.target)) return;
+      lastKnownValuesRef.current.set(e.target, e.target.value);
+
       if (!enabledRef.current) return;
       const inputEvent = e as InputEvent;
       if (inputEvent.inputType !== 'insertText' || !inputEvent.data) return;
+      if (!inputEvent.cancelable) return;
       if (performance.now() - handledKeydownAtRef.current < 35) return;
-      if (!isEligibleGeorgianInput(e.target)) return;
 
       const converted = convertLatinTextToGeorgian(inputEvent.data);
       if (converted === inputEvent.data) return;
 
       e.preventDefault();
+      handledKeydownAtRef.current = performance.now();
       insertConvertedTextIntoInput(e.target, converted);
+    };
+
+    // Android TV (TCL Leanback IME), Gboard, Samsung & virtual IME keyboards frequently emit
+    // `key === 'Unidentified'` and non-cancellable `insertCompositionText` / `input` events.
+    const onInput = (e: Event) => {
+      if (isDispatchingSyntheticRef.current) return;
+      if (!isEligibleGeorgianInput(e.target)) return;
+
+      if (!enabledRef.current) {
+        lastKnownValuesRef.current.set(e.target, e.target.value);
+        return;
+      }
+
+      const inputEvent = e as InputEvent;
+      if (!shouldProcessInputEventType(inputEvent.inputType)) {
+        lastKnownValuesRef.current.set(e.target, e.target.value);
+        return;
+      }
+
+      convertInputElementDelta(e.target, inputEvent.data);
+    };
+
+    // Final safety net for IMEs that hold composition until commit.
+    const onCompositionEnd = (e: CompositionEvent) => {
+      if (isDispatchingSyntheticRef.current) return;
+      if (!isEligibleGeorgianInput(e.target)) return;
+
+      if (!enabledRef.current) {
+        lastKnownValuesRef.current.set(e.target, e.target.value);
+        return;
+      }
+
+      convertInputElementDelta(e.target, e.data);
     };
 
     const onFocusIn = (e: FocusEvent) => {
       if (isEligibleGeorgianInput(e.target)) {
         activeInputRef.current = e.target;
+        lastKnownValuesRef.current.set(e.target, e.target.value);
         updateBadgePosition();
       } else {
         activeInputRef.current = null;
@@ -150,6 +261,7 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
         const current = document.activeElement;
         if (isEligibleGeorgianInput(current)) {
           activeInputRef.current = current;
+          lastKnownValuesRef.current.set(current, current.value);
           updateBadgePosition();
         } else {
           activeInputRef.current = null;
@@ -166,6 +278,8 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
 
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('beforeinput', onBeforeInput, true);
+    document.addEventListener('input', onInput, true);
+    document.addEventListener('compositionend', onCompositionEnd, true);
     document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('focusout', onFocusOut, true);
     window.addEventListener('scroll', onReposition, true);
@@ -174,6 +288,8 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('beforeinput', onBeforeInput, true);
+      document.removeEventListener('input', onInput, true);
+      document.removeEventListener('compositionend', onCompositionEnd, true);
       document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('focusout', onFocusOut, true);
       window.removeEventListener('scroll', onReposition, true);
