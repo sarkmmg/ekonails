@@ -184,11 +184,13 @@
     },
     "SiteSettingsConfig": {
       "title": "SiteSettingsConfig",
-      "description": "Publicly readable, admin-only writable feature toggles for the EkoNails public website.",
+      "description": "Publicly readable, admin-only writable feature toggles and live working hours for the EkoNails public website.",
       "type": "object",
       "properties": {
         "showPricesOnPublicSite": { "type": "boolean" },
         "allowGuestBooking": { "type": "boolean" },
+        "workStart": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "workEnd": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["showPricesOnPublicSite", "allowGuestBooking", "updatedAt"]
@@ -218,6 +220,7 @@
         "homeLat": { "type": ["number", "null"] },
         "homeLng": { "type": ["number", "null"] },
         "includeReturnTripHome": { "type": "boolean" },
+        "deletedClientIds": { "type": "array", "description": "Up to 500 deleted client ID/phone/name keys to prevent resurrection on reload" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["updatedAt"]
@@ -302,6 +305,8 @@
         "registeredVia": { "type": "string", "enum": ["email", "google"] },
         "hiddenOrderIdsOnMain": { "type": "array", "description": "Up to 200 order IDs dismissed by customer from the public main page" },
         "hiddenOrderIdsByCustomer": { "type": "array", "description": "Up to 200 order IDs soft-hidden by customer from their cabinet history" },
+        "isOnline": { "type": "boolean", "description": "Real-time presence flag updated while the customer is active on the public website" },
+        "lastSeenAt": { "type": "number", "description": "Epoch millisecond timestamp of the customer's latest presence heartbeat" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -357,6 +362,7 @@
         "lastMessageAt": { "type": "string", "format": "date-time" },
         "unreadByAdmin": { "type": "number" },
         "unreadByCustomer": { "type": "number" },
+        "mode": { "type": "string", "enum": ["ai", "admin"], "description": "Controls AI vs Admin human takeover handoff to prevent double-replies" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

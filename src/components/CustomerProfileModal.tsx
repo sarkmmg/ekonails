@@ -69,27 +69,27 @@ const BOOKING_BADGE_META: Record<
 > = {
   pending: {
     label: '⏳ მოლოდინშია',
-    className: 'bg-amber-50 text-amber-800 border-amber-200',
+    className: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800/70',
   },
   confirmed: {
     label: '✅ დადასტურებულია',
-    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800/70',
   },
   modified: {
     label: '✏️ კორექტირებულია',
-    className: 'bg-violet-50 text-violet-800 border-violet-200',
+    className: 'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-800/70',
   },
   completed: {
     label: '💅 დასრულებულია',
-    className: 'bg-rose-50 text-[#9E2A4A] border-rose-200',
+    className: 'bg-rose-50 text-[#9E2A4A] border-rose-200 dark:bg-[#3A202B] dark:text-[#F4B6C9] dark:border-[#5D3443]',
   },
   rejected: {
     label: '✕ უარყოფილია',
-    className: 'bg-rose-50 text-rose-700 border-rose-200',
+    className: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-200 dark:border-rose-800/70',
   },
   cancelled: {
     label: '✕ გაუქმებულია',
-    className: 'bg-stone-100 text-stone-600 border-stone-200',
+    className: 'bg-stone-100 text-stone-600 border-stone-200 dark:bg-stone-800/80 dark:text-stone-300 dark:border-stone-700',
   },
 };
 
@@ -495,10 +495,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         aria-modal="true"
         aria-label="ჩემი კაბინეტი"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl border border-[#EAE3DF] bg-[#FAF8F6] text-[#1E1B1E] shadow-2xl sm:max-w-xl sm:rounded-3xl"
+        className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-2xl sm:max-w-xl sm:rounded-3xl"
       >
         {/* Top Modal Header */}
-        <div className="shrink-0 border-b border-[#EAE3DF] bg-white px-5 pb-4 pt-5 sm:px-6">
+        <div className="shrink-0 border-b border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-5 pb-4 pt-5 sm:px-6">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               {effectiveAvatarSrc ? (
@@ -511,16 +511,16 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       setGooglePhotoBroken(true);
                     }
                   }}
-                  className="h-10 w-10 shrink-0 rounded-full border border-[#9E2A4A]/25 bg-[#F5F0ED] object-cover"
+                  className="h-10 w-10 shrink-0 rounded-full border border-[#9E2A4A]/25 dark:border-[#D68A77]/35 bg-[#F5F0ED] dark:bg-[#251F1C] object-cover"
                 />
               ) : (
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#9E2A4A]/25 bg-gradient-to-br from-[#F7E8EC] to-[#EFE1D9] text-sm font-bold text-[#9E2A4A]">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#9E2A4A]/25 dark:border-[#5D3443] bg-gradient-to-br from-[#F7E8EC] to-[#EFE1D9] dark:from-[#3A202B] dark:to-[#2A1D1B] text-sm font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">
                   {initials}
                 </span>
               )}
               <div className="min-w-0">
-                <h2 className="text-lg font-bold tracking-tight text-[#1E1B1E]">ჩემი კაბინეტი</h2>
-                <p className="mt-0.5 truncate text-xs text-[#756A6F]">
+                <h2 className="text-lg font-bold tracking-tight text-[#1E1B1E] dark:text-[#F5EFEA]">ჩემი კაბინეტი</h2>
+                <p className="mt-0.5 truncate text-xs text-[#756A6F] dark:text-[#C2B3AA]">
                   {firebaseUser.email || customerProfile?.email || 'პირადი სივრცე'}
                 </p>
               </div>
@@ -530,7 +530,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="დახურვა"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#756A6F] transition-colors hover:bg-[#F5F0ED] hover:text-[#1E1B1E]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#756A6F] dark:text-[#C2B3AA] transition-colors hover:bg-[#F5F0ED] dark:hover:bg-[#251F1C] hover:text-[#1E1B1E] dark:hover:text-[#F5EFEA] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -538,17 +538,17 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           </div>
 
           {/* 2 Clean Tabs */}
-          <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-[#F3ECE8] p-1">
+          <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-[#F3ECE8] dark:bg-[#251F1C] p-1">
             <button
               type="button"
               onClick={() => {
                 setActiveTab('profile');
                 setError(null);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'profile'
-                  ? 'bg-white text-[#9E2A4A] shadow-xs'
-                  : 'text-[#574E52] hover:text-[#1E1B1E]'
+                  ? 'bg-white dark:bg-[#322A26] text-[#9E2A4A] dark:text-[#F4B6C9] shadow-xs'
+                  : 'text-[#574E52] dark:text-[#C2B3AA] hover:text-[#1E1B1E] dark:hover:text-[#F5EFEA]'
               }`}
             >
               <UserIcon className="h-3.5 w-3.5 shrink-0" />
@@ -562,10 +562,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                 setError(null);
               }}
               disabled={needsPhoneCompletion}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-50 ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-50 cursor-pointer ${
                 activeTab === 'bookings'
-                  ? 'bg-white text-[#9E2A4A] shadow-xs'
-                  : 'text-[#574E52] hover:text-[#1E1B1E]'
+                  ? 'bg-white dark:bg-[#322A26] text-[#9E2A4A] dark:text-[#F4B6C9] shadow-xs'
+                  : 'text-[#574E52] dark:text-[#C2B3AA] hover:text-[#1E1B1E] dark:hover:text-[#F5EFEA]'
               }`}
             >
               <Calendar className="h-3.5 w-3.5 shrink-0" />
@@ -582,14 +582,14 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           {error && (
             <div
               role="alert"
-              className="mb-4 w-full max-w-full whitespace-normal rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700 [overflow-wrap:anywhere] [word-break:break-word]"
+              className="mb-4 w-full max-w-full whitespace-normal rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700 dark:text-rose-200 [overflow-wrap:anywhere] [word-break:break-word]"
             >
               {error}
             </div>
           )}
 
           {successMsg && (
-            <div className="mb-4 flex w-full max-w-full items-start gap-2 whitespace-normal rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium leading-relaxed text-emerald-800 [overflow-wrap:anywhere] [word-break:break-word]">
+            <div className="mb-4 flex w-full max-w-full items-start gap-2 whitespace-normal rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/45 px-4 py-3 text-xs font-medium leading-relaxed text-emerald-800 dark:text-emerald-200 [overflow-wrap:anywhere] [word-break:break-word]">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{successMsg}</span>
             </div>
@@ -599,14 +599,14 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           {activeTab === 'profile' && (
             <div className="space-y-5">
               {(needsPhoneCompletion || completionNotice) && (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium leading-relaxed text-amber-900">
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs font-medium leading-relaxed text-amber-900 dark:text-amber-200">
                   {completionNotice ||
                     'ონლაინ ჩაწერის დასადასტურებლად გთხოვთ მიუთითოთ თქვენი სახელი და მოქმედი მობილურის ნომერი (5XX XX XX XX).'}
                 </div>
               )}
 
               {/* Avatar Uploader Section */}
-              <div className="flex flex-col items-center gap-4 rounded-2xl border border-[#EAE3DF] bg-white p-5 sm:flex-row sm:items-center">
+              <div className="flex flex-col items-center gap-4 rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-5 sm:flex-row sm:items-center">
                 <div className="relative shrink-0">
                   {effectiveAvatarSrc ? (
                     <img
@@ -618,10 +618,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                           setGooglePhotoBroken(true);
                         }
                       }}
-                      className="h-[88px] w-[88px] rounded-full border-2 border-[#9E2A4A]/25 bg-[#F5F0ED] object-cover shadow-xs"
+                      className="h-[88px] w-[88px] rounded-full border-2 border-[#9E2A4A]/25 dark:border-[#D68A77]/35 bg-[#F5F0ED] dark:bg-[#251F1C] object-cover shadow-xs"
                     />
                   ) : (
-                    <div className="flex h-[88px] w-[88px] items-center justify-center rounded-full border-2 border-[#9E2A4A]/25 bg-gradient-to-br from-[#F7E8EC] to-[#EFE1D9] text-2xl font-bold text-[#9E2A4A] shadow-xs">
+                    <div className="flex h-[88px] w-[88px] items-center justify-center rounded-full border-2 border-[#9E2A4A]/25 dark:border-[#5D3443] bg-gradient-to-br from-[#F7E8EC] to-[#EFE1D9] dark:from-[#3A202B] dark:to-[#2A1D1B] text-2xl font-bold text-[#9E2A4A] dark:text-[#F4B6C9] shadow-xs">
                       {initials}
                     </div>
                   )}
@@ -633,8 +633,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                 </div>
 
                 <div className="min-w-0 flex-1 text-center sm:text-left">
-                  <p className="truncate text-base font-bold text-[#1E1B1E]">{displayName}</p>
-                  <p className="mt-0.5 text-xs text-[#756A6F]">
+                  <p className="truncate text-base font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">{displayName}</p>
+                  <p className="mt-0.5 text-xs text-[#756A6F] dark:text-[#C2B3AA]">
                     ფოტო ავტომატურად მუშავდება კვადრატულ ფორმატში (300×300px).
                   </p>
 
@@ -651,7 +651,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       type="button"
                       disabled={avatarBusy}
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#9E2A4A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#9E2A4A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60 cursor-pointer"
                     >
                       <Camera className="h-3.5 w-3.5" />
                       <span>ფოტოს შეცვლა</span>
@@ -662,7 +662,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         type="button"
                         disabled={avatarBusy}
                         onClick={() => void handleRemoveAvatar()}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#DED5D0] bg-[#FAF8F6] px-3 py-2 text-xs font-semibold text-[#574E52] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] transition-colors hover:border-rose-300 dark:hover:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-200 disabled:opacity-60 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>წაშლა</span>
@@ -675,12 +675,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
               {/* Editable Form Protected by Edit / Save / Cancel */}
               <form
                 onSubmit={(e) => void handleSaveForm(e)}
-                className="rounded-2xl border border-[#EAE3DF] bg-white p-5"
+                className="rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-5"
               >
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE9E5] pb-3.5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE9E5] dark:border-[#2C2420] pb-3.5">
                   <div>
-                    <h3 className="text-sm font-bold text-[#1E1B1E]">საკონტაქტო და მისამართის მონაცემები</h3>
-                    <p className="mt-0.5 text-[11px] text-[#756A6F]">
+                    <h3 className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">საკონტაქტო და მისამართის მონაცემები</h3>
+                    <p className="mt-0.5 text-[11px] text-[#756A6F] dark:text-[#C2B3AA]">
                       შენახვის შემდეგ ავტომატურად ივსება „ონლაინ ჩაწერის“ ფორმაში.
                     </p>
                   </div>
@@ -693,7 +693,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         setSuccessMsg(null);
                         setError(null);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#D9CFC9] bg-[#FAF8F6] px-3 py-1.5 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#D9CFC9] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-1.5 text-xs font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       <span>რედაქტირება</span>
@@ -705,7 +705,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                   {/* Name + Phone */}
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         სახელი და გვარი *
                       </label>
                       <input
@@ -716,12 +716,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="მაგ: გიორგი გიორგაძე"
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                       />
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         მობილურის ნომერი (5XX XX XX XX) *
                       </label>
                       <input
@@ -731,18 +731,18 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="599 12 34 56"
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                       />
                     </div>
                   </div>
 
                   {/* Read-Only Email */}
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                       ელფოსტა
                     </label>
-                    <div className="flex items-center gap-2 rounded-xl border border-[#EAE3DF] bg-[#FAF8F6] px-3.5 py-2.5 text-sm text-[#6B6166]">
-                      <Mail className="h-4 w-4 shrink-0 text-[#9A8E93]" />
+                    <div className="flex items-center gap-2 rounded-xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#171210] px-3.5 py-2.5 text-sm text-[#6B6166] dark:text-[#C2B3AA]">
+                      <Mail className="h-4 w-4 shrink-0 text-[#9A8E93] dark:text-[#8E7F78]" />
                       <span className="truncate">
                         {firebaseUser.email || customerProfile?.email || '—'}
                       </span>
@@ -752,7 +752,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                   {/* City + District */}
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         ქალაქი
                       </label>
                       <select
@@ -771,7 +771,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                             setCustomDistrict('');
                           }
                         }}
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                       >
                         {allCityOptions.map((c) => (
                           <option key={c} value={c}>
@@ -787,13 +787,13 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                           value={customCity}
                           onChange={(e) => setCustomCity(e.target.value)}
                           placeholder="ჩაწერეთ ქალაქი / დაბა"
-                          className="mt-2 w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A] disabled:bg-[#FAF8F6]"
+                          className="mt-2 w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210]"
                         />
                       )}
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         უბანი
                       </label>
                       {cityDistrictOptions.length > 0 ? (
@@ -807,7 +807,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                                 setCustomDistrict('');
                               }
                             }}
-                            className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                            className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                           >
                             <option value="">აირჩიეთ უბანი</option>
                             {cityDistrictOptions.map((d) => (
@@ -824,7 +824,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                               value={customDistrict}
                               onChange={(e) => setCustomDistrict(e.target.value)}
                               placeholder="ჩაწერეთ უბანი"
-                              className="mt-2 w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A] disabled:bg-[#FAF8F6]"
+                              className="mt-2 w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210]"
                             />
                           )}
                         </>
@@ -835,7 +835,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                           value={customDistrict}
                           onChange={(e) => setCustomDistrict(e.target.value)}
                           placeholder="უბანი / დასახლება"
-                          className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                          className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                         />
                       )}
                     </div>
@@ -843,7 +843,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
                   {/* Exact Address */}
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                       ზუსტი მისამართი
                     </label>
                     <input
@@ -852,13 +852,13 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
                       placeholder="ქუჩა, კორპუსი, სადარბაზო / კოდი, ბინა"
-                      className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                      className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                     />
                   </div>
 
                   {/* Note for Eko */}
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                       შენიშვნა ეკოსთვის (არასავალდებულო)
                     </label>
                     <textarea
@@ -867,18 +867,18 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       placeholder="მაგ: საყვარელი ფორმა/ფერი, პარკინგი, ალერგია..."
-                      className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none transition-colors focus:border-[#9E2A4A] disabled:bg-[#FAF8F6] disabled:text-[#3F373B]"
+                      className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                     />
                   </div>
                 </div>
 
                 {/* Action Bar */}
                 {isEditing && (
-                  <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-[#EFE9E5] pt-4">
+                  <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-[#EFE9E5] dark:border-[#2C2420] pt-4">
                     <button
                       type="submit"
                       disabled={busy}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60 cursor-pointer"
                     >
                       {busy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -893,7 +893,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         type="button"
                         disabled={busy}
                         onClick={handleCancelEdit}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DED5D0] bg-white px-4 py-2.5 text-xs font-semibold text-[#574E52] transition-colors hover:bg-[#F5F0ED]"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-4 py-2.5 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] transition-colors hover:bg-[#F5F0ED] dark:hover:bg-[#322A26] cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                         <span>გაუქმება</span>
@@ -902,7 +902,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       <button
                         type="button"
                         onClick={() => void onSignOut()}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DED5D0] bg-white px-4 py-2.5 text-xs font-semibold text-[#574E52] transition-colors hover:bg-[#F5F0ED]"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-4 py-2.5 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] transition-colors hover:bg-[#F5F0ED] dark:hover:bg-[#322A26] cursor-pointer"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         <span>გასვლა</span>
@@ -940,7 +940,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                           active
                             ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white'
-                            : 'border-[#E5DDD8] bg-white text-[#574E52] hover:border-[#9E2A4A]/50 hover:text-[#1E1B1E]'
+                            : 'border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#574E52] dark:text-[#C2B3AA] hover:border-[#9E2A4A]/50 dark:hover:border-[#E598AC]/60 hover:text-[#1E1B1E] dark:hover:text-[#F5EFEA]'
                         }`}
                       >
                         {pill.label} ({pill.count})
@@ -952,13 +952,13 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
               {/* Selection & Category Clear Toolbar */}
               {filteredCabinetBookings.length > 0 && onHideOrdersFromCabinet && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EAE3DF] bg-white px-3.5 py-2.5">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#574E52] cursor-pointer select-none">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3.5 py-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={allInViewSelected}
                       onChange={toggleSelectAllInView}
-                      className="h-4 w-4 rounded border-[#CFC4BE] accent-[#9E2A4A]"
+                      className="h-4 w-4 rounded border-[#CFC4BE] dark:border-[#4A3E38] accent-[#9E2A4A]"
                     />
                     <span>ყველას მონიშვნა</span>
                   </label>
@@ -988,7 +988,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                           label: `გავასუფთაოთ „${activeCategoryLabel[orderFilter]}“ კატეგორიის ${filteredCabinetBookings.length} შეკვეთა თქვენი ისტორიიდან?`,
                         })
                       }
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#DED5D0] bg-[#FAF8F6] px-3 py-1.5 text-xs font-semibold text-[#574E52] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-1.5 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] transition-colors hover:border-rose-300 dark:hover:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-200 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>გასუფთავება</span>
@@ -1002,12 +1002,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                 <div
                   role="alertdialog"
                   aria-label="ისტორიიდან წაშლის დადასტურება"
-                  className="rounded-2xl border border-rose-200 bg-rose-50 p-3.5 space-y-2.5"
+                  className="rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/45 p-3.5 space-y-2.5"
                 >
-                  <p className="text-xs font-bold text-rose-900">
+                  <p className="text-xs font-bold text-rose-900 dark:text-rose-100">
                     {pendingDeleteAction.label}
                   </p>
-                  <p className="text-[11px] text-rose-700">
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300">
                     შეკვეთა დაიმალება მხოლოდ თქვენი კაბინეტის ისტორიიდან.
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1028,7 +1028,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       type="button"
                       disabled={deletingOrders}
                       onClick={() => setPendingDeleteAction(null)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#DED5D0] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#574E52] hover:bg-[#FAF8F6] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-1.5 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] hover:bg-[#FAF8F6] dark:hover:bg-[#322A26] cursor-pointer"
                     >
                       <span>✕ გაუქმება</span>
                     </button>
@@ -1037,12 +1037,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
               )}
 
               {visibleCabinetBookings.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#DED5D0] bg-white p-8 text-center">
-                  <Calendar className="mx-auto h-8 w-8 text-[#B7A9A2]" />
-                  <p className="mt-3 text-sm font-bold text-[#1E1B1E]">
+                <div className="rounded-2xl border border-dashed border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#1B1614] p-8 text-center">
+                  <Calendar className="mx-auto h-8 w-8 text-[#B7A9A2] dark:text-[#6B5D56]" />
+                  <p className="mt-3 text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
                     ჯერ გაგზავნილი შეკვეთები არ გაქვთ
                   </p>
-                  <p className="mt-1 text-xs text-[#756A6F]">
+                  <p className="mt-1 text-xs text-[#756A6F] dark:text-[#C2B3AA]">
                     დაჯავშნეთ ვიზიტი ონლაინ და აქვე აკონტროლეთ სტატუსი.
                   </p>
                   <button
@@ -1051,14 +1051,14 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       onClose();
                       onGoToBooking();
                     }}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#84203C]"
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] cursor-pointer"
                   >
                     <Calendar className="h-3.5 w-3.5" />
                     <span>ონლაინ ჩაწერა</span>
                   </button>
                 </div>
               ) : filteredCabinetBookings.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#DED5D0] bg-white p-6 text-center text-xs font-medium text-[#756A6F]">
+                <div className="rounded-2xl border border-dashed border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#1B1614] p-6 text-center text-xs font-medium text-[#756A6F] dark:text-[#C2B3AA]">
                   ამ კატეგორიაში შეკვეთები არ არის.
                 </div>
               ) : (
@@ -1070,8 +1070,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                   return (
                     <div
                       key={booking.id}
-                      className={`rounded-2xl border bg-white p-4 shadow-xs transition-colors ${
-                        isSelected ? 'border-[#9E2A4A] bg-[#FFF9FB]' : 'border-[#EAE3DF]'
+                      className={`rounded-2xl border p-4 shadow-xs transition-colors ${
+                        isSelected
+                          ? 'border-[#9E2A4A] bg-[#FFF9FB] dark:bg-[#2B1B22]'
+                          : 'border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -1082,21 +1084,21 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                               checked={isSelected}
                               onChange={() => toggleSelectOrderId(booking.id)}
                               aria-label={`შეკვეთის მონიშვნა: ${booking.serviceName}`}
-                              className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CFC4BE] accent-[#9E2A4A] cursor-pointer"
+                              className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CFC4BE] dark:border-[#4A3E38] accent-[#9E2A4A] cursor-pointer"
                             />
                           )}
                           <div className="min-w-0">
-                            <h4 className="text-sm font-bold text-[#1E1B1E] break-words">
+                            <h4 className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA] break-words">
                               {booking.serviceName}
                             </h4>
                             <div className="mt-0.5 flex flex-wrap items-center gap-2">
                               {showPricesOnPublicSite && booking.servicePrice > 0 && (
-                                <p className="text-xs font-semibold text-[#9E2A4A] tabular-nums">
+                                <p className="text-xs font-semibold text-[#9E2A4A] dark:text-[#F4B6C9] tabular-nums">
                                   {booking.servicePrice} ₾
                                 </p>
                               )}
                               {booking.durationMinutes && booking.durationMinutes > 0 && (
-                                <span className="text-[11px] font-medium text-[#756A6F]">
+                                <span className="text-[11px] font-medium text-[#756A6F] dark:text-[#C2B3AA]">
                                   ~{booking.durationMinutes} წთ
                                 </span>
                               )}
@@ -1121,7 +1123,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                               }
                               title="წაშლა ისტორიიდან"
                               aria-label="წაშლა ისტორიიდან"
-                              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8D7F85] hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8D7F85] dark:text-[#A89990] hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-300 transition-colors cursor-pointer"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1129,9 +1131,9 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="mt-3 space-y-1.5 text-xs text-[#574E52]">
+                      <div className="mt-3 space-y-1.5 text-xs text-[#574E52] dark:text-[#C2B3AA]">
                         <p className="flex items-center gap-1.5 tabular-nums">
-                          <Clock className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A]" />
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A] dark:text-[#E598AC]" />
                           <span>
                             {booking.date} ·{' '}
                             {booking.timeUnknown || !booking.time
@@ -1140,7 +1142,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                           </span>
                         </p>
                         <p className="flex items-start gap-1.5">
-                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9E2A4A]" />
+                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9E2A4A] dark:text-[#E598AC]" />
                           <span className="break-words">
                             {[booking.city, booking.district, booking.address]
                               .filter(Boolean)
@@ -1149,18 +1151,18 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         </p>
                         {booking.customerPhone && (
                           <p className="flex items-center gap-1.5 tabular-nums">
-                            <Phone className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A]" />
+                            <Phone className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A] dark:text-[#E598AC]" />
                             <span>{booking.customerPhone}</span>
                           </p>
                         )}
                         {booking.note && (
-                          <p className="rounded-xl bg-[#FAF8F6] px-3 py-2 text-xs text-[#574E52] break-words [overflow-wrap:anywhere]">
+                          <p className="rounded-xl bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs text-[#574E52] dark:text-[#C2B3AA] break-words [overflow-wrap:anywhere]">
                             შენიშვნა: {booking.note}
                           </p>
                         )}
                         {booking.adminComment && (
-                          <div className="flex items-start gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900 break-words [overflow-wrap:anywhere]">
-                            <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600" />
+                          <div className="flex items-start gap-1.5 rounded-xl border border-violet-200 dark:border-violet-800/70 bg-violet-50 dark:bg-violet-950/40 px-3 py-2 text-xs text-violet-900 dark:text-violet-200 break-words [overflow-wrap:anywhere]">
+                            <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
                             <span>
                               <strong className="font-bold">ეკოს კომენტარი:</strong>{' '}
                               {booking.adminComment}
@@ -1170,10 +1172,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       </div>
 
                       {canCancel && (
-                        <div className="mt-3 border-t border-[#EFE9E5] pt-3">
+                        <div className="mt-3 border-t border-[#EFE9E5] dark:border-[#2C2420] pt-3">
                           {confirmCancelId === booking.id ? (
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <span className="font-medium text-[#574E52]">
+                              <span className="font-medium text-[#574E52] dark:text-[#C2B3AA]">
                                 ნამდვილად გავაუქმოთ შეკვეთა?
                               </span>
                               <div className="flex items-center gap-2">
@@ -1181,14 +1183,14 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                                   type="button"
                                   disabled={cancellingId === booking.id}
                                   onClick={() => void handleConfirmCancelBooking(booking)}
-                                  className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                                  className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
                                 >
                                   {cancellingId === booking.id ? 'უქმდება...' : 'დიახ, გაუქმება'}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmCancelId(null)}
-                                  className="rounded-lg border border-[#DED5D0] bg-white px-3 py-1.5 font-medium text-[#574E52]"
+                                  className="rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3 py-1.5 font-medium text-[#574E52] dark:text-[#C2B3AA] cursor-pointer"
                                 >
                                   არა
                                 </button>
@@ -1198,7 +1200,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmCancelId(booking.id)}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
                             >
                               <XCircle className="h-3.5 w-3.5" />
                               <span>შეკვეთის გაუქმება</span>

@@ -65,7 +65,11 @@ import {
   GEORGIA_STREETS,
 } from '../data/georgiaLocations';
 import { getCurrentGpsPositionOnce } from '../services/gpsService';
-import { reverseGeocodeCoords } from '../services/routing';
+import {
+  fetchPlaceAutocomplete,
+  PlaceSuggestion,
+  reverseGeocodeCoords,
+} from '../services/routing';
 import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
 import { TouchTimePicker } from './TouchDateTimePickers';
 import { getCurrentAppVersion, LATEST_RELEASE_URL } from '../services/updater';
@@ -104,7 +108,7 @@ interface SettingsHubViewProps {
   onDownloadLocalBackup: () => void;
   onUploadLocalBackupFile: (file: File) => void;
   onCheckUpdate: () => void;
-  externalFocusSection?: { section: 'services' | 'backup'; nonce: number } | null;
+  externalFocusSection?: { section: 'services' | 'backup' | 'homeBase'; nonce: number } | null;
   adminEmails?: string[];
   onSaveAdminEmails?: (emails: string[]) => Promise<void>;
   geminiModel?: string;
@@ -182,6 +186,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupSectionRef = useRef<HTMLElement>(null);
+  const homeBaseSectionRef = useRef<HTMLElement>(null);
+  const homeAutocompleteTokenRef = useRef<string>(
+    `home-${Math.random().toString(36).slice(2, 10)}`
+  );
   const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
   const effectiveVersion = getCurrentAppVersion();
 
@@ -207,6 +215,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       setExpandedPanels((prev) => ({ ...prev, backup: true }));
       window.setTimeout(() => {
         backupSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    } else if (externalFocusSection.section === 'homeBase') {
+      setDesktopServicesOpen(false);
+      setExpandedPanels((prev) => ({ ...prev, homeBase: true }));
+      window.setTimeout(() => {
+        homeBaseSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 60);
     }
   }, [externalFocusSection]);
@@ -257,9 +271,16 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [draftHomeAddress, setDraftHomeAddress] = useState(currentHomeBase.address);
   const [draftHomeLat, setDraftHomeLat] = useState<number | null>(currentHomeBase.lat);
   const [draftHomeLng, setDraftHomeLng] = useState<number | null>(currentHomeBase.lng);
+  const [draftHomeLatText, setDraftHomeLatText] = useState<string>(
+    typeof currentHomeBase.lat === 'number' ? String(currentHomeBase.lat) : ''
+  );
+  const [draftHomeLngText, setDraftHomeLngText] = useState<string>(
+    typeof currentHomeBase.lng === 'number' ? String(currentHomeBase.lng) : ''
+  );
   const [draftIncludeReturnTrip, setDraftIncludeReturnTrip] = useState<boolean>(
     currentHomeBase.includeReturnTrip
   );
+  const [liveHomeSuggestions, setLiveHomeSuggestions] = useState<PlaceSuggestion[]>([]);
   const [gpsDetectBusy, setGpsDetectBusy] = useState(false);
   const [gpsDetectMessage, setGpsDetectMessage] = useState<string | null>(null);
   const [gpsDetectError, setGpsDetectError] = useState<string | null>(null);
@@ -272,11 +293,46 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       setDraftHomeAddress(currentHomeBase.address);
       setDraftHomeLat(currentHomeBase.lat);
       setDraftHomeLng(currentHomeBase.lng);
+      setDraftHomeLatText(
+        typeof currentHomeBase.lat === 'number' ? String(currentHomeBase.lat) : ''
+      );
+      setDraftHomeLngText(
+        typeof currentHomeBase.lng === 'number' ? String(currentHomeBase.lng) : ''
+      );
       setDraftIncludeReturnTrip(currentHomeBase.includeReturnTrip);
+      setLiveHomeSuggestions([]);
       setGpsDetectMessage(null);
       setGpsDetectError(null);
     }
   }, [currentHomeBase, editingHomeBase]);
+
+  // Debounced live Google Places autocomplete for Home Address when in edit mode
+  useEffect(() => {
+    if (!editingHomeBase || !mapsConfigured) {
+      setLiveHomeSuggestions([]);
+      return;
+    }
+    const query = draftHomeAddress.trim();
+    if (query.length < 2) {
+      setLiveHomeSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchPlaceAutocomplete({
+        input: query,
+        city: draftHomeCity.trim() || undefined,
+        type: 'street',
+        sessionToken: homeAutocompleteTokenRef.current,
+      }).then((results) => {
+        if (!cancelled) setLiveHomeSuggestions(results);
+      });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [editingHomeBase, mapsConfigured, draftHomeAddress, draftHomeCity]);
 
   const homeCityOptions = useMemo<ComboboxOption[]>(
     () =>
@@ -315,14 +371,28 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         : cleanCity
           ? GEORGIA_STREETS.filter((s) => s.city.toLowerCase() === cleanCity)
           : GEORGIA_STREETS;
-    return list.map((s) => ({
-      id: `home-st-${s.city}-${s.district}-${s.name}`,
-      label: s.name,
-      subtitle: `${s.district}, ${s.city}`,
-      keywords: `${s.district} ${s.city}`,
-      data: s,
+
+    const liveOpts: ComboboxOption[] = liveHomeSuggestions.map((p) => ({
+      id: `home-live-${p.id}`,
+      label: p.mainText,
+      subtitle: p.secondaryText || 'Google Maps',
+      keywords: `${p.mainText} ${p.secondaryText}`,
     }));
-  }, [draftHomeCity, draftHomeDistrict]);
+    const seen = new Set(liveOpts.map((o) => o.label.toLowerCase()));
+    const localOpts: ComboboxOption[] = [];
+    for (const s of list) {
+      if (seen.has(s.name.toLowerCase())) continue;
+      seen.add(s.name.toLowerCase());
+      localOpts.push({
+        id: `home-st-${s.city}-${s.district}-${s.name}`,
+        label: s.name,
+        subtitle: `${s.district}, ${s.city}`,
+        keywords: `${s.district} ${s.city}`,
+        data: s,
+      });
+    }
+    return [...liveOpts, ...localOpts];
+  }, [draftHomeCity, draftHomeDistrict, liveHomeSuggestions]);
 
   const handleStartEditHomeBase = () => {
     setDraftHomeCity(currentHomeBase.city);
@@ -330,6 +400,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     setDraftHomeAddress(currentHomeBase.address);
     setDraftHomeLat(currentHomeBase.lat);
     setDraftHomeLng(currentHomeBase.lng);
+    setDraftHomeLatText(
+      typeof currentHomeBase.lat === 'number' ? String(currentHomeBase.lat) : ''
+    );
+    setDraftHomeLngText(
+      typeof currentHomeBase.lng === 'number' ? String(currentHomeBase.lng) : ''
+    );
     setDraftIncludeReturnTrip(currentHomeBase.includeReturnTrip);
     setGpsDetectMessage(null);
     setGpsDetectError(null);
@@ -358,6 +434,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       const roundedLng = Number(coords.lng.toFixed(6));
       setDraftHomeLat(roundedLat);
       setDraftHomeLng(roundedLng);
+      setDraftHomeLatText(String(roundedLat));
+      setDraftHomeLngText(String(roundedLng));
 
       const geocoded = await reverseGeocodeCoords(roundedLat, roundedLng);
       if (geocoded.city) setDraftHomeCity(geocoded.city);
@@ -386,6 +464,37 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       setEditingHomeBase(false);
       return;
     }
+
+    const latClean = draftHomeLatText.trim().replace(',', '.');
+    const lngClean = draftHomeLngText.trim().replace(',', '.');
+    let parsedLat: number | null = draftHomeLat;
+    let parsedLng: number | null = draftHomeLng;
+
+    if (latClean || lngClean) {
+      const nLat = Number(latClean);
+      const nLng = Number(lngClean);
+      if (
+        !latClean ||
+        !lngClean ||
+        !Number.isFinite(nLat) ||
+        !Number.isFinite(nLng) ||
+        nLat < -90 ||
+        nLat > 90 ||
+        nLng < -180 ||
+        nLng > 180
+      ) {
+        setGpsDetectError(
+          'შეიყვანეთ სწორი GPS კოორდინატები (მაგ.: 41.7151, 44.7830) ან დატოვეთ ცარიელი.'
+        );
+        return;
+      }
+      parsedLat = Number(nLat.toFixed(6));
+      parsedLng = Number(nLng.toFixed(6));
+    } else {
+      parsedLat = null;
+      parsedLng = null;
+    }
+
     setSavingHomeBase(true);
     setGpsDetectError(null);
     try {
@@ -393,8 +502,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         city: draftHomeCity.trim(),
         district: draftHomeDistrict.trim(),
         address: draftHomeAddress.trim(),
-        lat: typeof draftHomeLat === 'number' && Number.isFinite(draftHomeLat) ? draftHomeLat : null,
-        lng: typeof draftHomeLng === 'number' && Number.isFinite(draftHomeLng) ? draftHomeLng : null,
+        lat: parsedLat,
+        lng: parsedLng,
         includeReturnTrip: draftIncludeReturnTrip,
       });
       setEditingHomeBase(false);
@@ -423,6 +532,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       setDraftHomeAddress('');
       setDraftHomeLat(null);
       setDraftHomeLng(null);
+      setDraftHomeLatText('');
+      setDraftHomeLngText('');
       setEditingHomeBase(false);
     } catch {
       setGpsDetectError('გასუფთავება ვერ მოხერხდა.');
@@ -744,7 +855,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         </button>
 
         {/* Panel 0: Starting / Home Address (ათვლის წერტილი — Collapsible on Mobile < 768px, Expanded on md+, Read-Only by default) */}
-        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+        <section
+          ref={homeBaseSectionRef}
+          className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+        >
           {renderMobileAccordionHeader(
             'homeBase',
             <Home className="w-5 h-5" />,
@@ -810,6 +924,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                         onClick={() => {
                           setDraftHomeLat(null);
                           setDraftHomeLng(null);
+                          setDraftHomeLatText('');
+                          setDraftHomeLngText('');
                           setGpsDetectMessage(null);
                         }}
                         title="კოორდინატების წაშლა"
@@ -844,6 +960,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                         setDraftHomeCity(val);
                         setDraftHomeLat(null);
                         setDraftHomeLng(null);
+                        setDraftHomeLatText('');
+                        setDraftHomeLngText('');
                       }}
                       options={homeCityOptions}
                       placeholder="მაგ.: თბილისი"
@@ -862,6 +980,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                         setDraftHomeDistrict(val);
                         setDraftHomeLat(null);
                         setDraftHomeLng(null);
+                        setDraftHomeLatText('');
+                        setDraftHomeLngText('');
                       }}
                       options={homeDistrictOptions}
                       onSelectOption={(opt) => {
@@ -871,6 +991,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                         }
                         setDraftHomeLat(null);
                         setDraftHomeLng(null);
+                        setDraftHomeLatText('');
+                        setDraftHomeLngText('');
                       }}
                       placeholder="მაგ.: საბურთალო"
                       allowCustom
@@ -891,6 +1013,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                       setDraftHomeAddress(val);
                       setDraftHomeLat(null);
                       setDraftHomeLng(null);
+                      setDraftHomeLatText('');
+                      setDraftHomeLngText('');
                     }}
                     options={homeStreetOptions}
                     onSelectOption={(opt) => {
@@ -906,6 +1030,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                       ) {
                         setDraftHomeLat(streetData.lat);
                         setDraftHomeLng(streetData.lng);
+                        setDraftHomeLatText(String(streetData.lat));
+                        setDraftHomeLngText(String(streetData.lng));
                       }
                     }}
                     placeholder="მაგ.: პეკინის გამზირი 24"
@@ -913,6 +1039,46 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                     variant="admin"
                     ariaLabel="საწყისი მისამართი"
                   />
+                </div>
+
+                {/* Optional Saved Coordinates (lat, lng) */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                      განედი / Lat (არასავალდებულო)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={draftHomeLatText}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setDraftHomeLatText(v);
+                        const num = Number(v.trim().replace(',', '.'));
+                        setDraftHomeLat(v.trim() && Number.isFinite(num) ? num : null);
+                      }}
+                      placeholder="41.71510"
+                      className="w-full h-10 px-3 rounded-xl bg-surface border border-outline text-xs text-on-surface tabular-nums outline-none focus:border-primary-deep transition-colors"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                      გრძედი / Lng (არასავალდებულო)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={draftHomeLngText}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setDraftHomeLngText(v);
+                        const num = Number(v.trim().replace(',', '.'));
+                        setDraftHomeLng(v.trim() && Number.isFinite(num) ? num : null);
+                      }}
+                      placeholder="44.78300"
+                      className="w-full h-10 px-3 rounded-xl bg-surface border border-outline text-xs text-on-surface tabular-nums outline-none focus:border-primary-deep transition-colors"
+                    />
+                  </div>
                 </div>
 
                 {/* Return Trip Toggle */}

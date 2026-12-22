@@ -3,6 +3,7 @@ import {
   LayoutGrid,
   List,
   MapPin,
+  MessageCircle,
   Phone,
   Plus,
   Search,
@@ -37,6 +38,8 @@ interface ClientsDirectoryViewProps {
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
   onOpenWhatsapp: (phone: string, text: string) => void;
+  onOpenDirectChat?: (client: Client) => void;
+  unreadByCustomerUid?: Record<string, number>;
   onAutoFetchClientAvatar?: (client: Client) => void;
   onForceRefreshClientAvatar?: (
     client: Client
@@ -47,6 +50,7 @@ interface ClientsDirectoryViewProps {
 
 const STATUS_FILTER_OPTIONS: Array<{ id: ClientStatusFilter; label: string }> = [
   { id: 'all', label: 'ყველა' },
+  { id: 'online', label: 'Online' },
   { id: 'due', label: 'დრო მოუწია' },
   { id: 'active', label: 'აქტიური' },
   { id: 'new', label: 'ახალი' },
@@ -87,6 +91,8 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   onDeleteClient,
   onBookClient,
   onOpenWhatsapp,
+  onOpenDirectChat,
+  unreadByCustomerUid,
   onAutoFetchClientAvatar,
   onForceRefreshClientAvatar,
   closeInspectorRef,
@@ -99,9 +105,16 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<ClientStatusFilter>('all');
   const [sortBy, setSortBy] = useState<ClientSortKey>('name');
   const [viewMode, setViewMode] = useState<ClientViewMode>('cards');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+
+  // Refresh Online threshold evaluation every 30s so stale presence dots expire cleanly
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Sync AI Assistant external search query when dispatched
   useEffect(() => {
@@ -112,8 +125,8 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   }, [externalFilter?.nonce, externalFilter?.query]);
 
   const enrichedAll = useMemo(
-    () => enrichDirectoryClients(clients, appointments, settings, todayIso),
-    [clients, appointments, settings, todayIso]
+    () => enrichDirectoryClients(clients, appointments, settings, todayIso, nowMs),
+    [clients, appointments, settings, todayIso, nowMs]
   );
 
   const districtOptions = useMemo(() => getAvailableDistrictOptions(clients), [clients]);
@@ -294,6 +307,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
               {STATUS_FILTER_OPTIONS.map((opt) => {
                 const active = statusFilter === opt.id;
                 const count = statusCounts[opt.id];
+                const isOnlinePill = opt.id === 'online';
                 return (
                   <button
                     key={opt.id}
@@ -303,10 +317,20 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                     onClick={() => setStatusFilter(opt.id)}
                     className={`h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
+                        ? isOnlinePill
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70'
+                          : 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
                         : 'bg-surface-variant/65 text-on-surface-variant hover:text-on-surface hover:bg-surface-variant'
                     }`}
                   >
+                    {isOnlinePill && (
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          count > 0 ? 'bg-emerald-500' : 'bg-emerald-500/45'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
                     <span>{opt.label}</span>
                     <span className="text-[11px] opacity-80 tabular-nums">{count}</span>
                   </button>
@@ -390,51 +414,97 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
             {visibleClients.map((entry) => {
               const { client } = entry;
               const isSelected = !isCreatingNew && selectedClientId === client.id;
+              const canDirectChat = Boolean(client.customerUid && onOpenDirectChat);
+              const unreadCount = client.customerUid ? unreadByCustomerUid?.[client.customerUid] || 0 : 0;
               return (
-                <button
+                <div
                   key={client.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => handleSelectClient(client.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectClient(client.id);
+                    }
+                  }}
                   data-testid={`client-card-${client.id}`}
-                  className={`w-full min-w-0 overflow-hidden text-left rounded-2xl border p-3.5 transition-all cursor-pointer space-y-2.5 ${
+                  className={`w-full min-w-0 max-w-full overflow-hidden text-left rounded-2xl border p-3.5 transition-all cursor-pointer space-y-2.5 ${
                     isSelected
                       ? 'bg-[#F9EDE9]/55 dark:bg-[#2B1F1B]/70 border-primary-deep'
                       : 'bg-surface-card border-outline hover:border-primary/45'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="relative shrink-0 mt-0.5">
                       <ClientAvatar client={client} name={client.name} size="sm" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <h3 className="text-[13.5px] font-bold text-on-surface truncate leading-snug">
-                            {client.name}
-                          </h3>
-                          {(client.source === 'website' || client.customerUid) && (
-                            <span
-                              title="დარეგისტრირებულია საიტიდან"
-                              className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap"
-                            >
-                              🌐 საიტიდან
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11.5px] text-on-surface-variant tabular-nums truncate mt-0.5 inline-flex items-center gap-1">
+                      {entry.isOnline && (
+                        <span
+                          title="მომხმარებელი ახლა საიტზეა (Online)"
+                          className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-surface-card"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-[13.5px] font-bold text-on-surface leading-snug break-words line-clamp-2">
+                        {client.name}
+                      </h3>
+
+                      {/* Badges sub-row: never crowds the client's full name */}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold shrink-0 ${getStatusBadgeClass(
+                            entry.directoryStatus
+                          )}`}
+                        >
+                          {entry.statusLabelKa}
+                        </span>
+                        {(client.source === 'website' || client.customerUid) && (
+                          <span
+                            title="დარეგისტრირებულია საიტიდან"
+                            className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap"
+                          >
+                            🌐 საიტიდან
+                          </span>
+                        )}
+                        {entry.isOnline && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            Online
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1.5 flex items-center justify-between gap-2 min-w-0">
+                        <p className="text-[11.5px] text-on-surface-variant tabular-nums truncate inline-flex items-center gap-1 min-w-0">
                           <Phone className="w-3 h-3 shrink-0 opacity-75" />
-                          <span>{client.phone || 'ნომერი არ არის'}</span>
+                          <span className="truncate">{client.phone || 'ნომერი არ არის'}</span>
                         </p>
+                        {canDirectChat && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenDirectChat?.(client);
+                            }}
+                            title="პირადი ჩატი მომხმარებელთან"
+                            data-testid={`client-direct-chat-${client.id}`}
+                            className="relative inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] hover:bg-[#F3DFD8] dark:hover:bg-[#3A2823] text-[#9E5242] dark:text-[#F2B5A7] border border-[#E7C9C0] dark:border-[#4A322C] text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+                          >
+                            <MessageCircle className="w-3 h-3 shrink-0" />
+                            <span>ჩატი</span>
+                            {unreadCount > 0 && (
+                              <span className="ml-0.5 px-1.5 min-w-[16px] h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                                {unreadCount > 9 ? '9+' : unreadCount}
+                              </span>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold shrink-0 ${getStatusBadgeClass(
-                        entry.directoryStatus
-                      )}`}
-                    >
-                      {entry.statusLabelKa}
-                    </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-on-surface-variant pt-2 border-t border-outline/70">
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-on-surface-variant pt-2 border-t border-outline/70 min-w-0">
                     <span className="inline-flex items-center gap-1 min-w-0 truncate">
                       <MapPin className="w-3 h-3 shrink-0 text-primary-deep/80" />
                       <span className="truncate">{formatClientShortLocation(client)}</span>
@@ -445,7 +515,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                         : `${entry.visitCount} ვიზიტი`}
                     </span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -458,46 +528,93 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
             {visibleClients.map((entry) => {
               const { client } = entry;
               const isSelected = !isCreatingNew && selectedClientId === client.id;
+              const canDirectChat = Boolean(client.customerUid && onOpenDirectChat);
+              const unreadCount = client.customerUid ? unreadByCustomerUid?.[client.customerUid] || 0 : 0;
               return (
-                <button
+                <div
                   key={client.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => handleSelectClient(client.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectClient(client.id);
+                    }
+                  }}
                   data-testid={`client-list-row-${client.id}`}
-                  className={`w-full text-left px-3.5 py-2.5 flex items-center gap-3 transition-colors cursor-pointer ${
+                  className={`w-full text-left px-3.5 py-2.5 flex items-center gap-3 transition-colors cursor-pointer min-w-0 ${
                     isSelected
                       ? 'bg-[#F9EDE9]/65 dark:bg-[#2B1F1B]/75'
                       : 'hover:bg-surface-variant/45'
                   }`}
                 >
-                  <ClientAvatar client={client} name={client.name} size="sm" />
+                  <div className="relative shrink-0">
+                    <ClientAvatar client={client} name={client.name} size="sm" />
+                    {entry.isOnline && (
+                      <span
+                        title="Online"
+                        className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card"
+                      />
+                    )}
+                  </div>
                   <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 items-center gap-1 sm:gap-3">
-                    <span className="sm:col-span-3 text-sm font-semibold text-on-surface flex items-center gap-1.5 min-w-0">
-                      <span className="truncate">{client.name}</span>
-                      {(client.source === 'website' || client.customerUid) && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
-                          🌐 საიტიდან
-                        </span>
-                      )}
-                    </span>
+                    <div className="sm:col-span-4 min-w-0">
+                      <span className="block text-sm font-semibold text-on-surface truncate">
+                        {client.name}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                        {(client.source === 'website' || client.customerUid) && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                            🌐 საიტიდან
+                          </span>
+                        )}
+                        {entry.isOnline && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                            Online
+                          </span>
+                        )}
+                      </div>
+                    </div>
                     <span className="sm:col-span-3 text-xs text-on-surface-variant tabular-nums truncate">
                       {client.phone || '—'}
                     </span>
-                    <span className="hidden sm:block sm:col-span-4 text-xs text-on-surface-variant truncate">
+                    <span className="hidden sm:block sm:col-span-3 text-xs text-on-surface-variant truncate">
                       {formatClientShortLocation(client)}
                     </span>
                     <span className="hidden sm:block sm:col-span-2 text-xs text-on-surface-variant tabular-nums text-right">
                       {entry.visitCount} ვიზიტი
                     </span>
                   </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${getStatusBadgeClass(
-                      entry.directoryStatus
-                    )}`}
-                  >
-                    {entry.statusLabelKa}
-                  </span>
-                </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canDirectChat && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenDirectChat?.(client);
+                        }}
+                        title="პირადი ჩატი"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] border border-[#E7C9C0] dark:border-[#4A322C] text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span className="hidden sm:inline">ჩატი</span>
+                        {unreadCount > 0 && (
+                          <span className="px-1 min-w-[15px] h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center">
+                            {unreadCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${getStatusBadgeClass(
+                        entry.directoryStatus
+                      )}`}
+                    >
+                      {entry.statusLabelKa}
+                    </span>
+                  </div>
+                </div>
               );
             })}
           </div>
@@ -523,6 +640,8 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                   {visibleClients.map((entry) => {
                     const { client } = entry;
                     const isSelected = !isCreatingNew && selectedClientId === client.id;
+                    const canDirectChat = Boolean(client.customerUid && onOpenDirectChat);
+                    const unreadCount = client.customerUid ? unreadByCustomerUid?.[client.customerUid] || 0 : 0;
                     return (
                       <tr
                         key={client.id}
@@ -536,7 +655,15 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                       >
                         <td className="py-2.5 px-3 font-semibold text-on-surface whitespace-nowrap">
                           <div className="flex items-center gap-2">
-                            <ClientAvatar client={client} name={client.name} size="sm" />
+                            <div className="relative shrink-0">
+                              <ClientAvatar client={client} name={client.name} size="sm" />
+                              {entry.isOnline && (
+                                <span
+                                  title="Online"
+                                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card"
+                                />
+                              )}
+                            </div>
                             <span className="truncate max-w-[180px]">{client.name}</span>
                             {(client.source === 'website' || client.customerUid) && (
                               <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
@@ -560,13 +687,34 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                             : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold ${getStatusBadgeClass(
-                              entry.directoryStatus
-                            )}`}
-                          >
-                            {entry.statusLabelKa}
-                          </span>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {canDirectChat && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenDirectChat?.(client);
+                                }}
+                                title="პირადი ჩატი"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] border border-[#E7C9C0] dark:border-[#4A322C] text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>ჩატი</span>
+                                {unreadCount > 0 && (
+                                  <span className="px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold">
+                                    {unreadCount}
+                                  </span>
+                                )}
+                              </button>
+                            )}
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold ${getStatusBadgeClass(
+                                entry.directoryStatus
+                              )}`}
+                            >
+                              {entry.statusLabelKa}
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     );

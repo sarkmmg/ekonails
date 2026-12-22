@@ -101,6 +101,8 @@ export interface Client {
   registeredVia?: 'email' | 'google';
   customAvatar?: string; // Customer-uploaded profile photo (highest priority)
   photoURL?: string; // Google account photo URL (fallback after WhatsApp)
+  isOnline?: boolean;
+  lastSeenAt?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -324,6 +326,7 @@ export interface AssistantMessage {
 }
 
 export type DirectChatSenderRole = 'admin' | 'customer';
+export type DirectChatMode = 'ai' | 'admin';
 
 export interface DirectChatThread {
   id: string; // customerUid
@@ -336,6 +339,7 @@ export interface DirectChatThread {
   lastMessageAt: string;
   unreadByAdmin: number;
   unreadByCustomer: number;
+  mode: DirectChatMode;
   createdAt: string;
   updatedAt: string;
 }
@@ -567,6 +571,8 @@ export interface CustomerProfile {
   registeredVia?: 'email' | 'google';
   hiddenOrderIdsOnMain?: string[];
   hiddenOrderIdsByCustomer?: string[];
+  isOnline?: boolean;
+  lastSeenAt?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -606,6 +612,8 @@ export interface TelegramDeliveryStatus {
 export interface PublicSiteSettings {
   showPricesOnPublicSite: boolean;
   allowGuestBooking: boolean;
+  workStart?: string;
+  workEnd?: string;
   updatedAt?: string;
 }
 

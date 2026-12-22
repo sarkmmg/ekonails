@@ -141,6 +141,36 @@ export function convertLatinCharToGeorgian(char: string): string {
   return GEORGIAN_QWERTY_MAP[char] ?? char;
 }
 
+/**
+ * Resolves the exact case-sensitive Latin character from a KeyboardEvent without
+ * calling `.toLowerCase()` before lookup.
+ * - Preserves Shift-distinct uppercase letters (`T→ტ`, `W→ჭ`, `S→შ`, `C→ჩ`, `Z→ძ`, `J→ჟ`, `R→ღ`).
+ * - Handles keyboards/WebViews where `shiftKey` is true while `key` is lowercase or `Unidentified` with `KeyX` code.
+ */
+export function resolveLatinCharFromKeyboardEvent(event: {
+  key?: string;
+  code?: string;
+  shiftKey?: boolean;
+}): string | null {
+  const rawKey = typeof event.key === 'string' ? event.key : '';
+  const shift = Boolean(event.shiftKey);
+
+  if (rawKey.length === 1 && /^[a-zA-Z]$/.test(rawKey)) {
+    if (shift && rawKey >= 'a' && rawKey <= 'z') {
+      return rawKey.toUpperCase();
+    }
+    return rawKey;
+  }
+
+  const rawCode = typeof event.code === 'string' ? event.code : '';
+  if ((rawKey === 'Unidentified' || rawKey === 'Process' || !rawKey) && /^Key[A-Z]$/.test(rawCode)) {
+    const letter = rawCode.slice(3);
+    return shift ? letter : letter.toLowerCase();
+  }
+
+  return null;
+}
+
 export function convertLatinTextToGeorgian(text: string): string {
   if (!text) return '';
   let out = '';

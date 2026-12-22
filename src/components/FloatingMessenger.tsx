@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   BarChart3,
+  Bot,
   Calendar,
   CalendarPlus,
   Check,
@@ -25,6 +26,7 @@ import {
   Smile,
   Sparkles,
   Trash2,
+  UserCheck,
   Users,
   X,
   XCircle,
@@ -57,11 +59,20 @@ import {
 import {
   markDirectChatReadCloud,
   sendDirectChatMessageCloud,
+  setDirectChatModeCloud,
   subscribeAdminDirectChats,
   subscribeDirectChatMessages,
 } from '../services/directChats';
 
 type MessengerTab = 'ai' | 'customers';
+
+export interface DirectChatOpenTarget {
+  customerUid: string;
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  nonce: number;
+}
 
 export interface FloatingMessengerProps {
   open: boolean;
@@ -72,6 +83,9 @@ export interface FloatingMessengerProps {
   isLoading: boolean;
   error: string | null;
   prefillPrompt?: { text: string; nonce: number } | null;
+  openDirectChatTarget?: DirectChatOpenTarget | null;
+  onlineCustomerUids?: Set<string>;
+  onUnreadCustomersCountChange?: (totalUnread: number, byUid: Record<string, number>) => void;
   onSendMessage: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
   onClearChat: () => void;
   onExecuteAction: (action: AssistantAction) => void;
@@ -128,6 +142,9 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   isLoading,
   error,
   prefillPrompt,
+  openDirectChatTarget = null,
+  onlineCustomerUids,
+  onUnreadCustomersCountChange,
   onSendMessage,
   onClearChat,
   onExecuteAction,
@@ -158,8 +175,10 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   // Customer direct chats state (Firestore `direct_chats`)
   const [directThreads, setDirectThreads] = useState<DirectChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [draftThreadMeta, setDraftThreadMeta] = useState<DirectChatThread | null>(null);
   const [directMessages, setDirectMessages] = useState<DirectChatMessage[]>([]);
   const [sendingDirect, setSendingDirect] = useState(false);
+  const [togglingMode, setTogglingMode] = useState(false);
 
   const recognitionHandleRef = useRef<{ stop: () => void } | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -171,15 +190,30 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   const voiceSupported = isVoiceRecognitionSupported();
   const isPopupVisible = open && !isMinimized;
 
-  const activeThread = useMemo(
-    () => directThreads.find((t) => t.id === activeThreadId) || null,
-    [directThreads, activeThreadId]
-  );
+  const activeThread = useMemo(() => {
+    if (!activeThreadId) return null;
+    const found = directThreads.find((t) => t.id === activeThreadId);
+    if (found) return found;
+    if (draftThreadMeta && draftThreadMeta.id === activeThreadId) return draftThreadMeta;
+    return null;
+  }, [directThreads, activeThreadId, draftThreadMeta]);
 
   const totalUnreadCustomers = useMemo(
     () => directThreads.reduce((sum, t) => sum + (t.unreadByAdmin || 0), 0),
     [directThreads]
   );
+
+  // Report unread customer counts up to App/ClientsDirectoryView/TopBar
+  useEffect(() => {
+    if (!onUnreadCustomersCountChange) return;
+    const byUid: Record<string, number> = {};
+    for (const t of directThreads) {
+      if (t.unreadByAdmin > 0) {
+        byUid[t.customerUid] = t.unreadByAdmin;
+      }
+    }
+    onUnreadCustomersCountChange(totalUnreadCustomers, byUid);
+  }, [directThreads, totalUnreadCustomers, onUnreadCustomersCountChange]);
 
   // Un-minimize whenever open transitions true or prefill prompt arrives
   useEffect(() => {
@@ -196,6 +230,31 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       window.setTimeout(() => inputRef.current?.focus(), 60);
     }
   }, [prefillPrompt]);
+
+  // Jump directly into a specific customer's thread when triggered from ClientsDirectoryView
+  useEffect(() => {
+    if (!openDirectChatTarget?.customerUid) return;
+    setActiveTab('customers');
+    setIsMinimized(false);
+    setActiveThreadId(openDirectChatTarget.customerUid);
+    const nowIso = new Date().toISOString();
+    setDraftThreadMeta({
+      id: openDirectChatTarget.customerUid,
+      customerUid: openDirectChatTarget.customerUid,
+      customerName: openDirectChatTarget.customerName || 'მომხმარებელი',
+      customerEmail: openDirectChatTarget.customerEmail || '',
+      customerPhone: openDirectChatTarget.customerPhone || '',
+      mode: 'admin',
+      lastMessageText: '',
+      lastMessageSenderRole: 'admin',
+      lastMessageAt: '',
+      unreadByAdmin: 0,
+      unreadByCustomer: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    window.setTimeout(() => inputRef.current?.focus(), 80);
+  }, [openDirectChatTarget?.nonce, openDirectChatTarget?.customerUid]);
 
   // Subscribe to Firestore direct_chats threads for authorized admins
   useEffect(() => {
@@ -516,6 +575,32 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       setEditingDraftMsgId(null);
     } finally {
       setApprovingMsgId(null);
+    }
+  };
+
+  const handleToggleDirectChatMode = async () => {
+    if (!activeThread || togglingMode) return;
+    const nextMode = activeThread.mode === 'admin' ? 'ai' : 'admin';
+    setTogglingMode(true);
+    setLocalError(null);
+    try {
+      await setDirectChatModeCloud({
+        chatId: activeThread.id,
+        mode: nextMode,
+        customerName: activeThread.customerName,
+        customerEmail: activeThread.customerEmail,
+        customerPhone: activeThread.customerPhone,
+        actorRole: 'admin',
+      });
+      setDraftThreadMeta((prev) =>
+        prev && prev.id === activeThread.id ? { ...prev, mode: nextMode } : prev
+      );
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : 'ჩატის რეჟიმის შეცვლა ვერ მოხერხდა.'
+      );
+    } finally {
+      setTogglingMode(false);
     }
   };
 
@@ -959,25 +1044,73 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
             <div className="flex-1 overflow-y-auto bg-surface/50 flex flex-col">
               {activeThread ? (
                 <>
-                  <div className="shrink-0 px-3 py-2 border-b border-outline/70 bg-surface-card/90 flex items-center gap-2">
+                  <div className="shrink-0 px-3 py-2 border-b border-outline/70 bg-surface-card/90 flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => setActiveThreadId(null)}
+                        aria-label="დიალოგების სიაში დაბრუნება"
+                        className="w-7 h-7 rounded-lg bg-surface-variant hover:bg-outline/50 flex items-center justify-center text-on-surface cursor-pointer shrink-0"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-bold text-on-surface truncate">
+                            {activeThread.customerName}
+                          </span>
+                          {onlineCustomerUids?.has(activeThread.customerUid) && (
+                            <span
+                              title="Online"
+                              className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                            />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-on-surface-variant truncate">
+                          {activeThread.mode === 'admin' ? (
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                              👤 ჩემზეა (AI დაპაუზებულია)
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-primary-deep">
+                              🤖 AI კონსულტანტი აქტიურია
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Single Admin ⇄ AI Handoff Toggle */}
                     <button
                       type="button"
-                      onClick={() => setActiveThreadId(null)}
-                      aria-label="დიალოგების სიაში დაბრუნება"
-                      className="w-7 h-7 rounded-lg bg-surface-variant hover:bg-outline/50 flex items-center justify-center text-on-surface cursor-pointer shrink-0"
+                      disabled={togglingMode}
+                      onClick={() => void handleToggleDirectChatMode()}
+                      data-testid="admin-chat-mode-toggle"
+                      title={
+                        activeThread.mode === 'admin'
+                          ? 'გადართვა AI კონსულტანტზე'
+                          : 'ჩატის გადმობარება ადმინზე (AI გაჩუმდება)'
+                      }
+                      className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10.5px] font-bold border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                        activeThread.mode === 'admin'
+                          ? 'bg-surface-variant/80 hover:bg-surface-variant text-on-surface border-outline'
+                          : 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+                      }`}
                     >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-on-surface truncate">
-                        {activeThread.customerName}
-                      </div>
-                      {activeThread.customerPhone && (
-                        <div className="text-[10.5px] text-on-surface-variant tabular-nums truncate">
-                          {activeThread.customerPhone}
-                        </div>
+                      {togglingMode ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      ) : activeThread.mode === 'admin' ? (
+                        <>
+                          <Bot className="w-3 h-3 shrink-0" />
+                          <span>დაუბრუნე AI-ს</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserCheck className="w-3 h-3 shrink-0" />
+                          <span>ჩემზეა</span>
+                        </>
                       )}
-                    </div>
+                    </button>
                   </div>
 
                   <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
@@ -1059,38 +1192,60 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                 </div>
               ) : (
                 <div className="p-2.5 space-y-1.5">
-                  {directThreads.map((thread) => (
-                    <button
-                      key={thread.id}
-                      type="button"
-                      onClick={() => setActiveThreadId(thread.id)}
-                      className="w-full p-2.5 rounded-xl bg-surface-card border border-outline hover:border-primary/50 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
-                    >
-                      <div className="w-9 h-9 rounded-full bg-primary-container text-primary-deep text-xs font-bold flex items-center justify-center shrink-0">
-                        {(thread.customerName || 'მ').slice(0, 1).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-on-surface truncate">
-                            {thread.customerName}
-                          </span>
-                          <span className="text-[10px] text-on-surface-variant tabular-nums shrink-0">
-                            {formatShortTime(thread.lastMessageAt)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 mt-0.5">
-                          <p className="text-[11px] text-on-surface-variant truncate">
-                            {thread.lastMessageText || 'ახალი დიალოგი'}
-                          </p>
-                          {thread.unreadByAdmin > 0 && (
-                            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0 tabular-nums">
-                              {thread.unreadByAdmin}
-                            </span>
+                  {directThreads.map((thread) => {
+                    const isOnline = Boolean(onlineCustomerUids?.has(thread.customerUid));
+                    return (
+                      <button
+                        key={thread.id}
+                        type="button"
+                        onClick={() => setActiveThreadId(thread.id)}
+                        className="w-full p-2.5 rounded-xl bg-surface-card border border-outline hover:border-primary/50 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <div className="relative shrink-0">
+                          <div className="w-9 h-9 rounded-full bg-primary-container text-primary-deep text-xs font-bold flex items-center justify-center">
+                            {(thread.customerName || 'მ').slice(0, 1).toUpperCase()}
+                          </div>
+                          {isOnline && (
+                            <span
+                              title="Online"
+                              className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card"
+                            />
                           )}
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-on-surface truncate">
+                              {thread.customerName}
+                            </span>
+                            <span className="text-[10px] text-on-surface-variant tabular-nums shrink-0">
+                              {formatShortTime(thread.lastMessageAt)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-0.5">
+                            <p className="text-[11px] text-on-surface-variant truncate">
+                              {thread.lastMessageText || 'ახალი დიალოგი'}
+                            </p>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                  thread.mode === 'admin'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-surface-variant text-on-surface-variant'
+                                }`}
+                              >
+                                {thread.mode === 'admin' ? '👤 ჩემზეა' : '🤖 AI'}
+                              </span>
+                              {thread.unreadByAdmin > 0 && (
+                                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                                  {thread.unreadByAdmin}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -1,18 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
+  Bot,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Loader2,
+  LogIn,
+  MessageCircle,
   Minus,
   Pencil,
   RotateCcw,
   Send,
   Smile,
+  Sparkles,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
   CustomerProfile,
+  DirectChatMessage,
+  DirectChatThread,
   PublicAiBookingDraft,
   PublicAiConfig,
   PublicAiMessage,
@@ -23,6 +31,13 @@ import { getLocalIsoDate } from '../data/sampleData';
 import { MESSENGER_EMOJI_CATEGORIES, insertEmojiAtCursor } from '../utils/chatAttachments';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
+import {
+  markDirectChatReadCloud,
+  sendDirectChatMessageCloud,
+  setDirectChatModeCloud,
+  subscribeCustomerDirectChatThread,
+  subscribeDirectChatMessages,
+} from '../services/directChats';
 import {
   PublicAiConsultantError,
   PublicAiDiagnosticInfo,
@@ -35,13 +50,16 @@ import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 export interface PublicAiConsultantWidgetProps {
   publicAiConfig: PublicAiConfig;
   siteSettings: PublicSiteSettings;
+  workingHoursLabel?: string;
   services: PublicServiceCatalogItem[];
   posts: PublicPost[];
   customerProfile: CustomerProfile | null;
   customerDisplayName?: string;
+  firebaseUser?: User | null;
   geminiModel?: string;
   isAdmin?: boolean;
   onConfirmAiBooking: (draft: PublicAiBookingDraft) => Promise<void>;
+  onOpenAuthModal?: () => void;
 }
 
 const CONFIRMATION_SUCCESS_MESSAGE =
@@ -60,17 +78,23 @@ function formatShortTime(iso: string): string {
 export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> = ({
   publicAiConfig,
   siteSettings,
+  workingHoursLabel,
   services,
   posts,
   customerProfile,
   customerDisplayName,
+  firebaseUser = null,
   geminiModel,
   isAdmin = false,
   onConfirmAiBooking,
+  onOpenAuthModal,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [isLauncherExpanded, setIsLauncherExpanded] = useState(false);
+  const [activeTab, setActiveTab] = useState<'ai' | 'direct'>(
+    publicAiConfig.enabled ? 'ai' : 'direct'
+  );
   const [messages, setMessages] = useState<PublicAiMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -78,6 +102,12 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   const [errorDiagnostic, setErrorDiagnostic] = useState<PublicAiDiagnosticInfo | null>(null);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [emojiCategoryIdx, setEmojiCategoryIdx] = useState(0);
+
+  // Direct 1-on-1 chat with Eko (`direct_chats/{uid}`)
+  const [directThread, setDirectThread] = useState<DirectChatThread | null>(null);
+  const [directMessages, setDirectMessages] = useState<DirectChatMessage[]>([]);
+  const [directSending, setDirectSending] = useState(false);
+  const [directError, setDirectError] = useState<string | null>(null);
 
   const normalizedWelcomeMessage = useMemo(
     () =>
@@ -96,8 +126,41 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   const [submittingMsgId, setSubmittingMsgId] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const directScrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const emojiPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const resolvedCustomerName =
+    customerProfile?.name || customerDisplayName || firebaseUser?.displayName || 'მომხმარებელი';
+  const resolvedCustomerEmail = customerProfile?.email || firebaseUser?.email || '';
+  const resolvedCustomerPhone = customerProfile?.phone || '';
+
+  // Subscribe to customer's own direct chat thread & messages when signed in
+  useEffect(() => {
+    if (!firebaseUser?.uid) {
+      setDirectThread(null);
+      setDirectMessages([]);
+      return;
+    }
+    const unsubThread = subscribeCustomerDirectChatThread(
+      firebaseUser.uid,
+      (thread) => setDirectThread(thread),
+      () => {
+        // Ignore transient offline errors
+      }
+    );
+    const unsubMsgs = subscribeDirectChatMessages(
+      firebaseUser.uid,
+      (msgs) => setDirectMessages(msgs),
+      () => {
+        // Ignore transient offline errors
+      }
+    );
+    return () => {
+      unsubThread();
+      unsubMsgs();
+    };
+  }, [firebaseUser?.uid]);
 
   // Sync welcome greeting when chat starts or admin updates welcomeMessage before user types
   useEffect(() => {
@@ -126,22 +189,46 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     });
   }, [normalizedWelcomeMessage]);
 
-  // Immediately collapse popup & popovers if admin disables Public AI in real time
+  // If AI is disabled in real time, switch to direct tab for signed-in users or close for guests
   useEffect(() => {
     if (!publicAiConfig.enabled) {
-      setIsOpen(false);
-      setIsMinimized(false);
-      setIsEmojiOpen(false);
+      if (firebaseUser) {
+        setActiveTab('direct');
+      } else {
+        setIsOpen(false);
+        setIsMinimized(false);
+        setIsEmojiOpen(false);
+      }
     }
-  }, [publicAiConfig.enabled]);
+  }, [publicAiConfig.enabled, firebaseUser]);
 
   const isPopupVisible = isOpen && !isMinimized;
+  const unreadByCustomer = directThread?.unreadByCustomer || 0;
+  const isAdminTakeover = Boolean(firebaseUser && directThread?.mode === 'admin');
+
+  // Auto-mark direct messages as read when customer views the direct chat tab
+  useEffect(() => {
+    if (
+      isPopupVisible &&
+      activeTab === 'direct' &&
+      firebaseUser?.uid &&
+      unreadByCustomer > 0
+    ) {
+      void markDirectChatReadCloud(firebaseUser.uid, 'customer').catch(() => {});
+    }
+  }, [isPopupVisible, activeTab, firebaseUser?.uid, unreadByCustomer]);
 
   useEffect(() => {
-    if (isPopupVisible) {
+    if (isPopupVisible && activeTab === 'ai') {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [isPopupVisible, messages, isLoading]);
+  }, [isPopupVisible, activeTab, messages, isLoading]);
+
+  useEffect(() => {
+    if (isPopupVisible && activeTab === 'direct') {
+      directScrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [isPopupVisible, activeTab, directMessages, directSending]);
 
   // Close emoji popover on outside click or Escape
   useEffect(() => {
@@ -182,7 +269,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     return chips;
   }, [publicAiConfig.allowChatBooking]);
 
-  if (!publicAiConfig.enabled) {
+  if (!publicAiConfig.enabled && !firebaseUser) {
     return null;
   }
 
@@ -190,7 +277,31 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setIsLauncherExpanded(false);
     setIsOpen(true);
     setIsMinimized(false);
+    if (!publicAiConfig.enabled) {
+      setActiveTab('direct');
+    } else if (unreadByCustomer > 0 || isAdminTakeover) {
+      setActiveTab('direct');
+    }
     window.setTimeout(() => inputRef.current?.focus(), 80);
+  };
+
+  const handleSelectDirectTab = () => {
+    setActiveTab('direct');
+    setDirectError(null);
+    setIsEmojiOpen(false);
+    if (firebaseUser?.uid && (!directThread || directThread.mode !== 'admin')) {
+      void setDirectChatModeCloud({
+        chatId: firebaseUser.uid,
+        mode: 'admin',
+        customerName: resolvedCustomerName,
+        customerEmail: resolvedCustomerEmail,
+        customerPhone: resolvedCustomerPhone,
+        actorRole: 'customer',
+      }).catch(() => {
+        // Non-blocking: sending a message will also persist mode: 'admin'
+      });
+    }
+    window.setTimeout(() => inputRef.current?.focus(), 60);
   };
 
   const handleResetChat = () => {
@@ -210,9 +321,55 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setInputValue('');
   };
 
+  const handleSendDirectMessage = async (cleanText: string) => {
+    if (!firebaseUser?.uid || !cleanText || directSending) return;
+    setDirectError(null);
+    setIsEmojiOpen(false);
+    setInputValue('');
+    setDirectSending(true);
+    try {
+      await sendDirectChatMessageCloud({
+        chatId: firebaseUser.uid,
+        customerName: resolvedCustomerName,
+        customerEmail: resolvedCustomerEmail,
+        customerPhone: resolvedCustomerPhone,
+        senderUid: firebaseUser.uid,
+        senderName: resolvedCustomerName,
+        senderRole: 'customer',
+        text: cleanText,
+        attachments: [],
+      });
+    } catch (err) {
+      console.error('[PublicAiConsultantWidget] Direct chat send failed:', err);
+      setDirectError(
+        err instanceof Error
+          ? err.message
+          : 'შეტყობინების გაგზავნა ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.'
+      );
+      setInputValue(cleanText);
+    } finally {
+      setDirectSending(false);
+    }
+  };
+
   const handleSend = async (overrideText?: string) => {
     const clean = (overrideText ?? inputValue).trim();
-    if (!clean || isLoading) return;
+    if (!clean) return;
+
+    // Direct chat tab OR Admin human-takeover active: route directly to Eko, AI stays 100% silent!
+    if (activeTab === 'direct' || isAdminTakeover) {
+      if (!firebaseUser?.uid) {
+        onOpenAuthModal?.();
+        return;
+      }
+      if (activeTab !== 'direct') {
+        setActiveTab('direct');
+      }
+      await handleSendDirectMessage(clean);
+      return;
+    }
+
+    if (isLoading) return;
 
     setErrorText(null);
     setErrorDiagnostic(null);
@@ -240,6 +397,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
         posts,
         siteSettings,
         publicAiConfig,
+        workingHours: workingHoursLabel,
         visitorPrefill,
         preferredModel: geminiModel,
       });
@@ -413,6 +571,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
               aria-hidden="true"
               className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[#7C1D38] bg-emerald-400 shadow-xs"
             />
+            {unreadByCustomer > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white shadow-md ring-2 ring-white tabular-nums">
+                {unreadByCustomer > 9 ? '9+' : unreadByCustomer}
+              </span>
+            )}
           </span>
         </button>
       )}
@@ -420,64 +583,137 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       {/* Floating Messenger-Style Popup */}
       {isPopupVisible && (
         <section
-          aria-label="ეკოს კონსულტანტი"
-          className="fixed bottom-3 right-3 z-[70] flex h-[min(570px,calc(100vh-84px))] w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-[20px] border border-[#E5DDD8] bg-[#FAF8F6] text-[#1E1B1E] shadow-[0_20px_54px_-14px_rgba(30,27,30,0.42)] sm:bottom-5 sm:right-5"
+          aria-label="ეკოს კონსულტანტი და ჩატი"
+          className="fixed bottom-3 right-3 z-[70] flex h-[min(580px,calc(100vh-84px))] w-[min(395px,calc(100vw-24px))] flex-col overflow-hidden rounded-[20px] border border-[#E5DDD8] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-[0_20px_54px_-14px_rgba(30,27,30,0.42)] dark:shadow-[0_20px_54px_-14px_rgba(0,0,0,0.75)] sm:bottom-5 sm:right-5"
         >
           {/* Header */}
-          <div className="flex shrink-0 items-center justify-between gap-2 bg-gradient-to-r from-[#9E2A4A] to-[#741A33] px-4 py-3 text-white">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <EkoLogo variant="public" className="h-9 w-9 shrink-0" />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="truncate text-sm font-bold leading-tight">
-                    ✨ ეკოს კონსულტანტი
-                  </h3>
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+          <div className="shrink-0 bg-gradient-to-r from-[#9E2A4A] to-[#741A33] px-4 pt-3 pb-2.5 text-white">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <EkoLogo variant="public" className="h-9 w-9 shrink-0" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="truncate text-sm font-bold leading-tight">
+                      {activeTab === 'direct' ? '💬 ეკოსთან ჩატი' : '✨ ეკოს კონსულტანტი'}
+                    </h3>
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                  </div>
+                  <p className="truncate text-[11px] text-rose-100/90">
+                    {activeTab === 'direct'
+                      ? 'პირდაპირი კავშირი ოსტატთან'
+                      : isAdminTakeover
+                        ? 'ეკო ჩართულია · AI დაპაუზებულია'
+                        : 'ონლაინ კონსულტაცია და ჩაწერა'}
+                  </p>
                 </div>
-                <p className="truncate text-[11px] text-rose-100/90">
-                  ონლაინ კონსულტაცია და ჩაწერა
-                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {activeTab === 'ai' && messages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleResetChat}
+                    title="ახალი დიალოგი"
+                    className="rounded-lg p-1.5 text-rose-100 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsMinimized(true)}
+                  title="ჩაკეცვა"
+                  aria-label="ჩაკეცვა"
+                  className="rounded-lg p-1.5 text-rose-100 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    setIsMinimized(false);
+                    setIsEmojiOpen(false);
+                  }}
+                  title="დახურვა"
+                  aria-label="დახურვა"
+                  className="rounded-lg p-1.5 text-rose-100 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
-              {messages.length > 1 && (
+            {/* Two Crisp Mode Tabs: AI Consultant vs Direct Chat with Eko */}
+            <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-xl bg-black/20 p-1">
+              {publicAiConfig.enabled && (
                 <button
                   type="button"
-                  onClick={handleResetChat}
-                  title="ახალი დიალოგი"
-                  className="rounded-lg p-1.5 text-rose-100 transition-colors hover:bg-white/15 hover:text-white"
+                  onClick={() => {
+                    setActiveTab('ai');
+                    setIsEmojiOpen(false);
+                  }}
+                  data-testid="public-widget-tab-ai"
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                    activeTab === 'ai'
+                      ? 'bg-white text-[#741A33] shadow-xs'
+                      : 'text-rose-100 hover:bg-white/10 hover:text-white'
+                  }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">AI კონსულტანტი</span>
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setIsMinimized(true)}
-                title="ჩაკეცვა"
-                aria-label="ჩაკეცვა"
-                className="rounded-lg p-1.5 text-rose-100 transition-colors hover:bg-white/15 hover:text-white"
+                onClick={handleSelectDirectTab}
+                data-testid="public-widget-tab-direct"
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  !publicAiConfig.enabled ? 'col-span-2' : ''
+                } ${
+                  activeTab === 'direct'
+                    ? 'bg-white text-[#741A33] shadow-xs'
+                    : 'text-rose-100 hover:bg-white/10 hover:text-white'
+                }`}
               >
-                <Minus className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsOpen(false);
-                  setIsMinimized(false);
-                  setIsEmojiOpen(false);
-                }}
-                title="დახურვა"
-                aria-label="დახურვა"
-                className="rounded-lg p-1.5 text-rose-100 transition-colors hover:bg-white/15 hover:text-white"
-              >
-                <X className="h-4 w-4" />
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">ეკოსთან ჩატი</span>
+                {unreadByCustomer > 0 ? (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums">
+                    {unreadByCustomer > 9 ? '9+' : unreadByCustomer}
+                  </span>
+                ) : isAdminTakeover ? (
+                  <span
+                    className="h-2 w-2 rounded-full bg-emerald-400 shrink-0"
+                    title="ეკო ჩართულია"
+                  />
+                ) : null}
               </button>
             </div>
           </div>
 
           {/* Messages Body */}
+          {activeTab === 'ai' ? (
           <div className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5">
+            {isAdminTakeover && (
+              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/45 px-3 py-2.5 text-xs text-emerald-900 dark:text-emerald-100 space-y-2">
+                <div className="flex items-start gap-2">
+                  <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+                  <p className="leading-snug">
+                    <span className="font-bold">ეკო პირადად არის ჩართული დიალოგში</span> — AI
+                    დროებით დაპაუზებულია, რომ ორმაგი პასუხი არ მიიღოთ.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSelectDirectTab}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>გადასვლა ეკოსთან ჩატში</span>
+                </button>
+              </div>
+            )}
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
               const draft = msg.bookingDraft;
@@ -493,13 +729,13 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                     className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed shadow-xs ${
                       isUser
                         ? 'rounded-br-md bg-[#9E2A4A] text-white'
-                        : 'rounded-bl-md border border-[#EAE3DF] bg-white text-[#1E1B1E]'
+                        : 'rounded-bl-md border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA]'
                     }`}
                   >
                     <p className="whitespace-pre-line break-words">{msg.text}</p>
                     <p
                       className={`mt-1 text-right text-[10px] ${
-                        isUser ? 'text-rose-100/80' : 'text-[#8C8086]'
+                        isUser ? 'text-rose-100/80' : 'text-[#8C8086] dark:text-[#A89990]'
                       }`}
                     >
                       {formatShortTime(msg.createdAt)}
@@ -508,16 +744,16 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
                   {/* Inline Booking Confirmation Card */}
                   {!isUser && draft && (
-                    <div className="mt-2 w-full max-w-[95%] overflow-hidden rounded-2xl border border-[#DFC7BF] bg-white shadow-sm">
-                      <div className="flex items-center justify-between gap-2 border-b border-[#EFE9E5] bg-[#FBF4F0] px-3.5 py-2.5">
+                    <div className="mt-2 w-full max-w-[95%] overflow-hidden rounded-2xl border border-[#DFC7BF] dark:border-[#3D302B] bg-white dark:bg-[#1B1614] shadow-sm">
+                      <div className="flex items-center justify-between gap-2 border-b border-[#EFE9E5] dark:border-[#322A26] bg-[#FBF4F0] dark:bg-[#251F1C] px-3.5 py-2.5">
                         <div className="flex items-center gap-1.5">
-                          <ClipboardCheck className="h-4 w-4 text-[#9E2A4A]" />
-                          <span className="text-xs font-bold text-[#1E1B1E]">
+                          <ClipboardCheck className="h-4 w-4 text-[#9E2A4A] dark:text-[#F4B6C9]" />
+                          <span className="text-xs font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
                             📋 შეკვეთის დადასტურება
                           </span>
                         </div>
                         {draft.status === 'submitted' && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200">
                             <CheckCircle2 className="h-3 w-3" />
                             გაგზავნილია
                           </span>
@@ -527,7 +763,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                       {isEditingThis && editDraft ? (
                         <div className="space-y-2.5 p-3 text-xs">
                           <div>
-                            <label className="mb-1 block font-semibold text-[#574E52]">
+                            <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                               სახელი *
                             </label>
                             <input
@@ -536,11 +772,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                               onChange={(e) =>
                                 setEditDraft({ ...editDraft, customerName: e.target.value })
                               }
-                              className="w-full rounded-lg border border-[#DED5D0] px-2.5 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                             />
                           </div>
                           <div>
-                            <label className="mb-1 block font-semibold text-[#574E52]">
+                            <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                               ტელეფონი (5XX XX XX XX) *
                             </label>
                             <input
@@ -550,11 +786,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 setEditDraft({ ...editDraft, customerPhone: e.target.value })
                               }
                               placeholder="599 12 34 56"
-                              className="w-full rounded-lg border border-[#DED5D0] px-2.5 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                             />
                           </div>
                           <div>
-                            <label className="mb-1 block font-semibold text-[#574E52]">
+                            <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                               პროცედურა
                             </label>
                             <select
@@ -569,7 +805,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                   servicePrice: found ? found.price : 0,
                                 });
                               }}
-                              className="w-full rounded-lg border border-[#DED5D0] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                             >
                               <option value="unknown">ჯერ არ ვიცი</option>
                               {services.map((svc) => (
@@ -583,7 +819,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="mb-1 block font-semibold text-[#574E52]">
+                              <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                                 უბანი
                               </label>
                               <input
@@ -593,11 +829,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                   setEditDraft({ ...editDraft, district: e.target.value })
                                 }
                                 placeholder="მაგ: საბურთალო"
-                                className="w-full rounded-lg border border-[#DED5D0] px-2.5 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                                className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block font-semibold text-[#574E52]">
+                              <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                                 თარიღი
                               </label>
                               <TouchDatePicker
@@ -613,7 +849,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                             </div>
                           </div>
                           <div>
-                            <label className="mb-1 block font-semibold text-[#574E52]">
+                            <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                               მისამართი
                             </label>
                             <input
@@ -623,12 +859,12 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 setEditDraft({ ...editDraft, address: e.target.value })
                               }
                               placeholder="ქუჩა, კორპუსი / ბინა"
-                              className="w-full rounded-lg border border-[#DED5D0] px-2.5 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                             />
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="mb-1 block font-semibold text-[#574E52]">
+                              <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                                 დრო
                               </label>
                               <TouchTimePicker
@@ -658,10 +894,10 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                     time: !editDraft.timeUnknown ? '' : editDraft.time,
                                   })
                                 }
-                                className={`w-full rounded-lg px-2 py-1.5 text-[11px] font-semibold ${
+                                className={`w-full rounded-lg px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${
                                   editDraft.timeUnknown
                                     ? 'bg-[#9E2A4A] text-white'
-                                    : 'bg-[#F3ECE8] text-[#574E52]'
+                                    : 'bg-[#F3ECE8] dark:bg-[#251F1C] text-[#574E52] dark:text-[#C2B3AA]'
                                 }`}
                               >
                                 დასაზუსტებელია
@@ -669,7 +905,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                             </div>
                           </div>
                           <div>
-                            <label className="mb-1 block font-semibold text-[#574E52]">
+                            <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                               შენიშვნა
                             </label>
                             <input
@@ -679,12 +915,12 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 setEditDraft({ ...editDraft, note: e.target.value })
                               }
                               placeholder="დამატებითი სურვილი..."
-                              className="w-full rounded-lg border border-[#DED5D0] px-2.5 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                             />
                           </div>
 
                           {editError && (
-                            <p className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700">
+                            <p className="rounded-lg bg-rose-50 dark:bg-rose-950/50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 dark:text-rose-200">
                               {editError}
                             </p>
                           )}
@@ -693,7 +929,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                             <button
                               type="button"
                               onClick={() => handleSaveEditDraft(msg.id)}
-                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#1E1B1E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#342E34]"
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#1E1B1E] dark:bg-[#9E2A4A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#342E34] dark:hover:bg-[#84203C] cursor-pointer"
                             >
                               <Check className="h-3.5 w-3.5" />
                               <span>შენახვა</span>
@@ -705,56 +941,56 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 setEditDraft(null);
                                 setEditError(null);
                               }}
-                              className="rounded-xl border border-[#DED5D0] px-3 py-2 text-xs font-semibold text-[#574E52] hover:bg-[#F5F0ED]"
+                              className="rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3 py-2 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] hover:bg-[#F5F0ED] dark:hover:bg-[#322A26] cursor-pointer"
                             >
                               გაუქმება
                             </button>
                           </div>
                         </div>
                       ) : (
-                        <div className="space-y-1.5 p-3.5 text-xs text-[#4A4146]">
+                        <div className="space-y-1.5 p-3.5 text-xs text-[#4A4146] dark:text-[#C2B3AA]">
                           <p>
-                            <span className="font-semibold text-[#1E1B1E]">სახელი:</span>{' '}
+                            <span className="font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">სახელი:</span>{' '}
                             {draft.customerName}
                           </p>
                           <p>
-                            <span className="font-semibold text-[#1E1B1E]">ტელეფონი:</span>{' '}
-                            <span className="font-semibold text-[#9E2A4A]">
+                            <span className="font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">ტელეფონი:</span>{' '}
+                            <span className="font-semibold text-[#9E2A4A] dark:text-[#F4B6C9]">
                               {draft.customerPhone}
                             </span>
                           </p>
                           <p>
-                            <span className="font-semibold text-[#1E1B1E]">პროცედურა:</span>{' '}
+                            <span className="font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">პროცედურა:</span>{' '}
                             {draft.serviceName || 'ჯერ არ ვიცი'}
                             {siteSettings.showPricesOnPublicSite && draft.servicePrice > 0
                               ? ` (${draft.servicePrice} ₾)`
                               : ''}
                           </p>
                           <p>
-                            <span className="font-semibold text-[#1E1B1E]">მისამართი:</span>{' '}
+                            <span className="font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">მისამართი:</span>{' '}
                             {[draft.city, draft.district, draft.address]
                               .filter(Boolean)
                               .join(', ') || 'დასაზუსტებელია'}
                           </p>
                           <p>
-                            <span className="font-semibold text-[#1E1B1E]">თარიღი / დრო:</span>{' '}
+                            <span className="font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">თარიღი / დრო:</span>{' '}
                             {draft.date || 'დასაზუსტებელია'} ·{' '}
                             {draft.timeUnknown || !draft.time ? 'დრო დასაზუსტებელია' : draft.time}
                           </p>
                           {draft.note && (
                             <p>
-                              <span className="font-semibold text-[#1E1B1E]">შენიშვნა:</span>{' '}
+                              <span className="font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">შენიშვნა:</span>{' '}
                               {draft.note}
                             </p>
                           )}
 
                           {draft.status === 'pending' && (
-                            <div className="mt-3 flex flex-wrap gap-2 border-t border-[#EFE9E5] pt-2.5">
+                            <div className="mt-3 flex flex-wrap gap-2 border-t border-[#EFE9E5] dark:border-[#322A26] pt-2.5">
                               <button
                                 type="button"
                                 disabled={isSubmittingThis}
                                 onClick={() => void handleConfirmDraft(msg.id, draft)}
-                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
+                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60 cursor-pointer"
                               >
                                 {isSubmittingThis ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -771,7 +1007,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 type="button"
                                 disabled={isSubmittingThis}
                                 onClick={() => handleStartEditDraft(msg.id, draft)}
-                                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#D9CFC9] bg-[#FAF8F6] px-3 py-2 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A] disabled:opacity-60"
+                                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#D9CFC9] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] disabled:opacity-60 cursor-pointer"
                               >
                                 <Pencil className="h-3 w-3" />
                                 <span>✏️ ჩასწორება</span>
@@ -794,7 +1030,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                     key={chip}
                     type="button"
                     onClick={() => void handleSend(chip)}
-                    className="rounded-xl border border-[#DFC7BF] bg-white px-3 py-1.5 text-xs font-medium text-[#7C1D38] transition-colors hover:bg-[#FBF1EE]"
+                    className="rounded-xl border border-[#DFC7BF] dark:border-[#4A3631] bg-white dark:bg-[#1B1614] px-3 py-1.5 text-xs font-medium text-[#7C1D38] dark:text-[#F4B6C9] transition-colors hover:bg-[#FBF1EE] dark:hover:bg-[#251F1C] cursor-pointer"
                   >
                     {chip}
                   </button>
@@ -804,18 +1040,18 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
             {isLoading && (
               <div className="flex items-start">
-                <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border border-[#EAE3DF] bg-white px-3.5 py-2.5 text-xs text-[#6B6166] shadow-xs">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9E2A4A]" />
+                <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3.5 py-2.5 text-xs text-[#6B6166] dark:text-[#C2B3AA] shadow-xs">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9E2A4A] dark:text-[#F4B6C9]" />
                   <span>კონსულტანტი წერს...</span>
                 </div>
               </div>
             )}
 
             {errorText && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 space-y-1">
+              <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-200 space-y-1">
                 <div>{errorText}</div>
                 {isAdmin && errorDiagnostic && (
-                  <div className="rounded-lg bg-rose-100/80 px-2 py-1 font-mono text-[10px] leading-snug text-rose-900 break-words">
+                  <div className="rounded-lg bg-rose-100/80 dark:bg-rose-900/50 px-2 py-1 font-mono text-[10px] leading-snug text-rose-900 dark:text-rose-100 break-words">
                     დიაგნოსტიკა: {formatAdminDiagnosticLine(errorDiagnostic)}
                   </div>
                 )}
@@ -824,24 +1060,128 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
             <div ref={scrollEndRef} />
           </div>
+          ) : (
+            /* Direct 1-on-1 Chat Tab with Eko */
+            <div className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5">
+              {!firebaseUser ? (
+                <div className="flex h-full flex-col items-center justify-center text-center px-4 py-6 space-y-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F9EDE9] dark:bg-[#3A202B] text-[#9E2A4A] dark:text-[#F4B6C9]">
+                    <MessageCircle className="h-6 w-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
+                      პირადი ჩატი ეკოსთან
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#6B6166] dark:text-[#C2B3AA]">
+                      ეკოსთან პირდაპირ მისაწერად და მიმოწერის ისტორიის შესანახად, შედით თქვენს
+                      ანგარიშში.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuthModal?.()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#84203C] transition-colors cursor-pointer"
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    <span>შესვლა / რეგისტრაცია</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {directThread && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3 py-2 text-[11px] text-[#574E52] dark:text-[#C2B3AA]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold">
+                        {directThread.mode === 'admin' ? (
+                          <>
+                            <UserCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>ეკო პირადად გპასუხობთ (AI დაპაუზებულია)</span>
+                          </>
+                        ) : (
+                          <>
+                            <Bot className="h-3.5 w-3.5 text-[#9E2A4A] dark:text-[#F4B6C9] shrink-0" />
+                            <span>AI კონსულტანტიც აქტიურია</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  {directMessages.length === 0 ? (
+                    <div className="rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-4 text-center space-y-1.5">
+                      <p className="text-xs font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
+                        მიწერეთ ეკოს პირდაპირ 💬
+                      </p>
+                      <p className="text-[11.5px] leading-relaxed text-[#6B6166] dark:text-[#C2B3AA]">
+                        თქვენი შეტყობინება მაშინვე გამოჩნდება ეკოს ადმინ-პანელში და პასუხს აქვე
+                        მიიღებთ.
+                      </p>
+                    </div>
+                  ) : (
+                    directMessages.map((msg) => {
+                      const isMine = msg.senderRole === 'customer';
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                        >
+                          {!isMine && (
+                            <span className="mb-0.5 px-1 text-[10px] font-semibold text-[#7C1D38] dark:text-[#F4B6C9]">
+                              {msg.senderName || 'ეკოNail'}
+                            </span>
+                          )}
+                          <div
+                            className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed shadow-xs ${
+                              isMine
+                                ? 'rounded-br-md bg-[#9E2A4A] text-white'
+                                : 'rounded-bl-md border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA]'
+                            }`}
+                          >
+                            {msg.text && (
+                              <p className="whitespace-pre-line break-words">{msg.text}</p>
+                            )}
+                            <p
+                              className={`mt-1 text-right text-[10px] ${
+                                isMine ? 'text-rose-100/80' : 'text-[#8C8086] dark:text-[#A89990]'
+                              }`}
+                            >
+                              {formatShortTime(msg.createdAt)}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {directError && (
+                    <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-200">
+                      {directError}
+                    </div>
+                  )}
+
+                  <div ref={directScrollEndRef} />
+                </>
+              )}
+            </div>
+          )}
 
           {/* Composer Footer with Emoji Picker */}
-          <div className="relative shrink-0 border-t border-[#EAE3DF] bg-white px-3 py-2.5">
+          {(activeTab === 'ai' || Boolean(firebaseUser)) && (
+          <div className="relative shrink-0 border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3 py-2.5">
             {isEmojiOpen && (
               <div
                 ref={emojiPopoverRef}
-                className="absolute bottom-full left-3 right-3 mb-2 rounded-2xl border border-[#E5DDD8] bg-white p-2.5 shadow-xl"
+                className="absolute bottom-full left-3 right-3 mb-2 rounded-2xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-2.5 shadow-xl"
               >
-                <div className="mb-2 flex items-center gap-1 border-b border-[#EFE9E5] pb-1.5">
+                <div className="mb-2 flex items-center gap-1 border-b border-[#EFE9E5] dark:border-[#2C2420] pb-1.5">
                   {MESSENGER_EMOJI_CATEGORIES.map((cat, idx) => (
                     <button
                       key={cat.id}
                       type="button"
                       onClick={() => setEmojiCategoryIdx(idx)}
-                      className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                         emojiCategoryIdx === idx
                           ? 'bg-[#9E2A4A] text-white'
-                          : 'text-[#574E52] hover:bg-[#F5F0ED]'
+                          : 'text-[#574E52] dark:text-[#C2B3AA] hover:bg-[#F5F0ED] dark:hover:bg-[#251F1C]'
                       }`}
                     >
                       {cat.label}
@@ -854,7 +1194,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                       key={emoji}
                       type="button"
                       onClick={() => handleInsertEmoji(emoji)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-base transition-colors hover:bg-[#F5F0ED]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-base transition-colors hover:bg-[#F5F0ED] dark:hover:bg-[#251F1C] cursor-pointer"
                     >
                       {emoji}
                     </button>
@@ -875,10 +1215,10 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                 onClick={() => setIsEmojiOpen((v) => !v)}
                 aria-label="ემოჯების არჩევა"
                 title="ემოჯები"
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
                   isEmojiOpen
-                    ? 'border-[#9E2A4A] bg-[#FBF1EE] text-[#9E2A4A]'
-                    : 'border-[#E5DDD8] bg-[#FAF8F6] text-[#6B6166] hover:border-[#9E2A4A]/40 hover:text-[#9E2A4A]'
+                    ? 'border-[#9E2A4A] bg-[#FBF1EE] dark:bg-[#3A202B] text-[#9E2A4A] dark:text-[#F4B6C9]'
+                    : 'border-[#E5DDD8] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#251F1C] text-[#6B6166] dark:text-[#C2B3AA] hover:border-[#9E2A4A]/40 dark:hover:border-[#E598AC]/50 hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9]'
                 }`}
               >
                 <Smile className="h-4 w-4" />
@@ -889,21 +1229,30 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                 type="text"
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                placeholder="დაწერეთ შეკითხვა..."
-                disabled={isLoading}
-                className="min-w-0 flex-1 rounded-xl border border-[#E5DDD8] bg-[#FAF8F6] px-3 py-2 text-xs text-[#1E1B1E] outline-none placeholder:text-[#94888E] focus:border-[#9E2A4A] focus:bg-white sm:text-sm"
+                placeholder={
+                  activeTab === 'direct' || isAdminTakeover
+                    ? 'მიწერეთ ეკოს...'
+                    : 'დაწერეთ შეკითხვა...'
+                }
+                disabled={activeTab === 'direct' ? directSending : isLoading}
+                className="min-w-0 flex-1 rounded-xl border border-[#E5DDD8] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none placeholder:text-[#94888E] dark:placeholder:text-[#8E7F78] focus:border-[#9E2A4A] dark:focus:border-[#E598AC] focus:bg-white dark:focus:bg-[#1B1614] sm:text-sm"
               />
 
               <button
                 type="submit"
-                disabled={isLoading || !inputValue.trim()}
+                disabled={(activeTab === 'direct' ? directSending : isLoading) || !inputValue.trim()}
                 aria-label="გაგზავნა"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#9E2A4A] text-white transition-colors hover:bg-[#84203C] disabled:opacity-45"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#9E2A4A] text-white transition-colors hover:bg-[#84203C] disabled:opacity-45 cursor-pointer"
               >
-                <Send className="h-4 w-4" />
+                {activeTab === 'direct' && directSending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
               </button>
             </form>
           </div>
+          )}
         </section>
       )}
     </>

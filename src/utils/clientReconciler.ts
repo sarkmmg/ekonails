@@ -243,16 +243,69 @@ export interface ReconcileClientsResult {
 }
 
 /**
+ * Builds canonical tombstone keys for a deleted client so neither appointments
+ * auto-reconciliation nor live customer_profiles listeners resurrect them.
+ */
+export function buildClientDeletionKeys(client: {
+  id?: string;
+  customerUid?: string;
+  phone?: string;
+  name?: string;
+  email?: string;
+}): string[] {
+  const keys = new Set<string>();
+  const cleanId = (client.id || '').trim();
+  if (cleanId) keys.add(cleanId);
+
+  const cleanUid = (client.customerUid || '').trim();
+  if (cleanUid) {
+    keys.add(`uid:${cleanUid}`);
+    keys.add(`web-user-${cleanUid.replace(/[^a-zA-Z0-9_-]/g, '')}`);
+  } else if (cleanId.startsWith('web-user-')) {
+    const derivedUid = cleanId.slice('web-user-'.length).trim();
+    if (derivedUid) keys.add(`uid:${derivedUid}`);
+  }
+
+  const phoneKey = normalizePhoneKey(client.phone);
+  if (phoneKey) keys.add(`phone:${phoneKey}`);
+
+  const nameKey = normalizeClientNameKey(client.name);
+  if (nameKey) keys.add(`name:${nameKey}`);
+
+  const cleanEmail = (client.email || '').trim().toLowerCase();
+  if (cleanEmail) keys.add(`email:${cleanEmail}`);
+
+  return Array.from(keys);
+}
+
+export function isClientDeletedByKeys(
+  candidate: {
+    id?: string;
+    customerUid?: string;
+    phone?: string;
+    name?: string;
+    email?: string;
+  },
+  deletedKeys?: ReadonlySet<string> | null
+): boolean {
+  if (!deletedKeys || deletedKeys.size === 0) return false;
+  const keys = buildClientDeletionKeys(candidate);
+  return keys.some((k) => deletedKeys.has(k));
+}
+
+/**
  * Automatic Booking-to-Client Reconciler.
  * Ensures every unique clientName referenced by appointments exists as a Client
  * in the directory (with accurate lastVisitDate, district, street, phone, status)
- * while preserving 100% of existing & manually added clients (never deletes any).
+ * while preserving 100% of existing & manually added clients and never resurrecting
+ * clients explicitly deleted by an admin.
  */
 export function reconcileClientsFromAppointments(
   clients: Client[],
   appointments: Appointment[],
   ownerId = 'local-user',
-  todayIso = getLocalIsoDate(0)
+  todayIso = getLocalIsoDate(0),
+  deletedKeys?: ReadonlySet<string> | null
 ): ReconcileClientsResult {
   const nextClients: Client[] = clients.map((c) => ({ ...c }));
   const byId = new Map<string, Client>();
@@ -293,7 +346,18 @@ export function reconcileClientsFromAppointments(
       (phoneKey ? byPhone.get(phoneKey) : undefined) ||
       (nameKey ? byName.get(nameKey) : undefined);
 
-    if (!matched && trimmedName) {
+    const explicitlyDeleted =
+      !matched &&
+      isClientDeletedByKeys(
+        {
+          id: apt.clientId,
+          phone: apt.clientPhone,
+          name: trimmedName,
+        },
+        deletedKeys
+      );
+
+    if (!matched && trimmedName && !explicitlyDeleted) {
       const preferredId =
         apt.clientId && apt.clientId.trim() && !byId.has(apt.clientId.trim())
           ? apt.clientId.trim()

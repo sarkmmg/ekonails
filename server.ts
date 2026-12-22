@@ -243,6 +243,86 @@ app.post('/api/maps/route', async (req, res) => {
 });
 
 /**
+ * Server-side proxy for Google Maps Reverse Geocoding (lat, lng -> Georgian address, district, city).
+ */
+app.post('/api/maps/reverse-geocode', async (req, res) => {
+  const apiKey = getMapsApiKey();
+  if (!apiKey) {
+    return res.json({ configured: false, result: null });
+  }
+
+  const { lat, lng } = req.body as { lat?: number; lng?: number };
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return res.status(400).json({ configured: true, error: 'Invalid coordinates', result: null });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(
+      `${lat},${lng}`
+    )}&language=ka&key=${encodeURIComponent(apiKey)}`;
+    const upstream = await fetch(url, { signal: controller.signal });
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        configured: true,
+        error: `Geocoding API error: ${upstream.status}`,
+        result: null,
+      });
+    }
+    const data = (await upstream.json()) as {
+      status?: string;
+      results?: Array<{
+        formatted_address?: string;
+        address_components?: Array<{ long_name: string; types: string[] }>;
+      }>;
+    };
+    const top = data.results?.[0];
+    if (data.status !== 'OK' || !top) {
+      return res.json({ configured: true, result: null });
+    }
+    const comps = top.address_components || [];
+    const findComp = (type: string) =>
+      comps.find((c) => c.types.includes(type))?.long_name || '';
+    const city = findComp('locality') || findComp('administrative_area_level_1') || '';
+    const district =
+      findComp('sublocality_level_1') ||
+      findComp('sublocality') ||
+      findComp('neighborhood') ||
+      '';
+    const route = findComp('route');
+    const streetNum = findComp('street_number');
+    const streetAddr = [route, streetNum].filter(Boolean).join(' ');
+    return res.json({
+      configured: true,
+      result: {
+        address: (streetAddr || top.formatted_address || '').slice(0, 240),
+        city: city.slice(0, 80),
+        district: district.slice(0, 80),
+      },
+    });
+  } catch (err) {
+    console.error('Reverse geocode proxy error:', err);
+    return res.status(502).json({
+      configured: true,
+      error: 'Reverse geocode request failed',
+      result: null,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+/**
  * Server-side Gemini AI Smart Notes Parser using @google/genai Interactions API.
  * Parses unstructured Georgian messages/notes into structured clients & appointments.
  */
@@ -556,7 +636,7 @@ app.post('/api/public-ai/chat', async (req, res) => {
     typeof publicContext?.todayIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(publicContext.todayIso)
       ? publicContext.todayIso
       : new Date().toISOString().slice(0, 10);
-  const workingHours = String(publicContext?.workingHours || '09:00–21:00').slice(0, 60);
+  const workingHours = String(publicContext?.workingHours || '09:00–23:00').slice(0, 60);
   const adminRules = String(publicContext?.bookingRules || '').trim().slice(0, 4000);
 
   // Strip prices completely if showPricesOnPublicSite is false so prices can NEVER leak

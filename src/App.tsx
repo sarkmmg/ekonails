@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { App as CapApp } from '@capacitor/app';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Globe } from 'lucide-react';
 import {
   AiBookingPrefill,
   AiCmsDraft,
@@ -70,8 +70,10 @@ import {
   AdminEditPublicBookingInput,
   checkAndLoadAdminAccess,
   createPublicBookingCloud,
+  deleteCustomerProfileCloud,
   deletePublicPortfolioItemCloud,
   deletePublicPostCloud,
+  loadStoredDeletedClientIds,
   loadStoredHomeBase,
   PublicServiceCatalogItem,
   saveAdminEmailsCloud,
@@ -80,6 +82,8 @@ import {
   savePublicPortfolioItemCloud,
   savePublicPostCloud,
   savePublicSiteSettingsCloud,
+  savePublicWorkingHoursCloud,
+  saveSharedDeletedClientIdsCloud,
   saveSharedGeminiModelCloud,
   saveSharedHomeBaseCloud,
   saveTelegramConfigCloud,
@@ -94,6 +98,7 @@ import {
   subscribePublicPosts,
   subscribePublicServices,
   subscribePublicSiteSettings,
+  subscribeSharedDeletedClientIds,
   subscribeSharedGeminiModel,
   subscribeSharedHomeBase,
   subscribeTelegramConfigCloud,
@@ -102,9 +107,11 @@ import {
   syncPublicAvailabilityCloud,
   syncPublicServicesCloud,
   updateCustomerHiddenOrdersCloud,
+  updateCustomerPresenceCloud,
   updatePublicBookingByAdminCloud,
   updatePublicBookingStatusCloud,
 } from './services/publicSiteFirebase';
+import { CUSTOMER_PRESENCE_HEARTBEAT_MS, isCustomerOnline } from './utils/presence';
 import {
   buildPublicAvailabilityPayload,
   loadCachedPublicAvailability,
@@ -171,6 +178,8 @@ import {
 import { getClientEffectiveInterval } from './utils/smartScheduling';
 import {
   FIX_VIKA_MIGRATION_FLAG,
+  buildClientDeletionKeys,
+  isClientDeletedByKeys,
   migrateVitaToVika,
   reconcileClientsFromAppointments,
 } from './utils/clientReconciler';
@@ -244,7 +253,7 @@ import {
   DuplicateResolutionChoice,
   IncomingDuplicatePreview,
 } from './components/DuplicatePhoneModal';
-import { FloatingMessenger } from './components/FloatingMessenger';
+import { DirectChatOpenTarget, FloatingMessenger } from './components/FloatingMessenger';
 import { GpsOnboardingModal } from './components/GpsOnboardingModal';
 import { GpsSmartBanner } from './components/GpsSmartBanner';
 import { PublicWebsiteView } from './components/PublicWebsiteView';
@@ -382,12 +391,18 @@ function bootstrapWorkspaceData(): InitialWorkspaceSeed {
       localStorage.setItem(REAL_SEED_MIGRATION_FLAG, '1');
     }
 
-    // One-time ვიტა -> ვიკა migration + automatic Booking-to-Client reconciliation (preserves all existing & manual clients)
-    const vikaMigrated = migrateVitaToVika(resolvedClients, resolvedAppointments);
+    // One-time ვიტა -> ვიკა migration + automatic Booking-to-Client reconciliation (respecting deleted client tombstones)
+    const initialDeletedKeys = new Set(loadStoredDeletedClientIds());
+    const vikaMigrated = migrateVitaToVika(
+      resolvedClients.filter((c) => !isClientDeletedByKeys(c, initialDeletedKeys)),
+      resolvedAppointments
+    );
     const reconciled = reconcileClientsFromAppointments(
       vikaMigrated.clients,
       vikaMigrated.appointments,
-      ownerId
+      ownerId,
+      getLocalIsoDate(0),
+      initialDeletedKeys
     );
     resolvedClients = reconciled.clients;
     resolvedAppointments = reconciled.appointments;
@@ -476,7 +491,7 @@ function EkoNailsWorkspace() {
     nonce: number;
   } | null>(null);
   const [settingsExternalFocus, setSettingsExternalFocus] = useState<{
-    section: 'services' | 'backup';
+    section: 'services' | 'backup' | 'homeBase';
     nonce: number;
   } | null>(null);
 
@@ -506,7 +521,7 @@ function EkoNailsWorkspace() {
     return shouldShowPostUpdateModal(currentVer) ? getReleaseForVersion(currentVer) : null;
   });
 
-  // Built-in AI Assistant state
+  // Built-in AI Assistant & Direct Customer Chat state
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
   const [assistantLoading, setAssistantLoading] = useState(false);
@@ -514,6 +529,10 @@ function EkoNailsWorkspace() {
   const [assistantPrefill, setAssistantPrefill] = useState<{ text: string; nonce: number } | null>(
     null
   );
+  const [directChatTarget, setDirectChatTarget] = useState<DirectChatOpenTarget | null>(null);
+  const [unreadDirectTotal, setUnreadDirectTotal] = useState<number>(0);
+  const [unreadDirectByUid, setUnreadDirectByUid] = useState<Record<string, number>>({});
+  const [presenceTickMs, setPresenceTickMs] = useState<number>(() => Date.now());
 
   // Public Website vs Private Admin App routing & Multi-Admin state
   const [webViewMode, setWebViewMode] = useState<'public' | 'admin'>('public');
@@ -530,6 +549,12 @@ function EkoNailsWorkspace() {
   const [customerProfiles, setCustomerProfiles] = useState<CustomerProfile[]>([]);
   const customerProfilesRef = useRef<CustomerProfile[]>(customerProfiles);
   customerProfilesRef.current = customerProfiles;
+  const [deletedClientIds, setDeletedClientIds] = useState<string[]>(() =>
+    loadStoredDeletedClientIds()
+  );
+  const deletedClientKeysSet = useMemo(() => new Set(deletedClientIds), [deletedClientIds]);
+  const deletedClientKeysRef = useRef<Set<string>>(deletedClientKeysSet);
+  deletedClientKeysRef.current = deletedClientKeysSet;
   const syncedWaProfileUidsRef = useRef<Set<string>>(new Set());
   const [waAvatarsByPhone, setWaAvatarsByPhone] = useState<WaAvatarCacheMap>(() =>
     loadCachedWaAvatarsByPhone()
@@ -549,6 +574,10 @@ function EkoNailsWorkspace() {
   const [publicSiteSettings, setPublicSiteSettings] = useState(() =>
     loadCachedPublicSiteSettings()
   );
+  const publicSiteSettingsRef = useRef(publicSiteSettings);
+  publicSiteSettingsRef.current = publicSiteSettings;
+  const lastSyncedPublicWorkHoursSigRef = useRef<string>('');
+  const [adminCloudSettingsLoaded, setAdminCloudSettingsLoaded] = useState(false);
   const [publicAiConfig, setPublicAiConfig] = useState<PublicAiConfig>(() =>
     loadCachedPublicAiConfig()
   );
@@ -868,7 +897,7 @@ function EkoNailsWorkspace() {
 
   // Privacy-safe Public Availability Sync (debounced & deduplicated — publishes ONLY busy slots & rest days, ZERO PII)
   useEffect(() => {
-    if (!firebaseUser || !isAdminUser || !adminAccessResolved) return;
+    if (!firebaseUser || !isAdminUser || !adminAccessResolved || !adminCloudSettingsLoaded) return;
     if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
 
     const payload = buildPublicAvailabilityPayload(appointments, settings, getLocalIsoDate(0));
@@ -883,6 +912,7 @@ function EkoNailsWorkspace() {
     const timerId = window.setTimeout(() => {
       lastSyncedAvailabilitySigRef.current = sig;
       void syncPublicAvailabilityCloud(payload).catch((err) => {
+        lastSyncedAvailabilitySigRef.current = '';
         console.warn('[EkoNails] public_availability sync failed:', err);
       });
     }, 1500);
@@ -892,6 +922,7 @@ function EkoNailsWorkspace() {
     firebaseUser,
     isAdminUser,
     adminAccessResolved,
+    adminCloudSettingsLoaded,
     isNativeApp,
     nativeDataReady,
     nativeGateState,
@@ -899,6 +930,44 @@ function EkoNailsWorkspace() {
     settings.workStartTime,
     settings.workEndTime,
     settings.daysOff,
+  ]);
+
+  // Keep config/site_settings working hours converged with Admin's loaded/saved working hours
+  useEffect(() => {
+    if (!firebaseUser || !isAdminUser || !adminAccessResolved || !adminCloudSettingsLoaded) return;
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+
+    const workStart = settings.workStartTime;
+    const workEnd = settings.workEndTime;
+    if (
+      publicSiteSettings.workStart === workStart &&
+      publicSiteSettings.workEnd === workEnd
+    ) {
+      lastSyncedPublicWorkHoursSigRef.current = `${workStart}-${workEnd}`;
+      return;
+    }
+
+    const sig = `${workStart}-${workEnd}`;
+    if (lastSyncedPublicWorkHoursSigRef.current === sig && publicSiteSettings.workStart) return;
+    lastSyncedPublicWorkHoursSigRef.current = sig;
+    void savePublicWorkingHoursCloud(workStart, workEnd, publicSiteSettingsRef.current).catch(
+      (err) => {
+        lastSyncedPublicWorkHoursSigRef.current = '';
+        console.warn('[EkoNails] site_settings working hours auto-sync failed:', err);
+      }
+    );
+  }, [
+    firebaseUser,
+    isAdminUser,
+    adminAccessResolved,
+    adminCloudSettingsLoaded,
+    isNativeApp,
+    nativeDataReady,
+    nativeGateState,
+    settings.workStartTime,
+    settings.workEndTime,
+    publicSiteSettings.workStart,
+    publicSiteSettings.workEnd,
   ]);
 
   // Subscribe to Firebase Auth, Admin Authorization, Public Customer Profile/Bookings & Private Admin Collections
@@ -912,6 +981,7 @@ function EkoNailsWorkspace() {
     let unsubTelegramConfig: (() => void) | null = null;
     let unsubTelegramStatus: (() => void) | null = null;
     let unsubSharedHomeBase: (() => void) | null = null;
+    let unsubSharedDeletedClients: (() => void) | null = null;
     let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
@@ -966,7 +1036,9 @@ function EkoNailsWorkspace() {
         const reconciledClean = reconcileClientsFromAppointments(
           vikaClean.clients,
           vikaClean.appointments,
-          uid
+          uid,
+          getLocalIsoDate(0),
+          deletedClientKeysRef.current
         );
         const finalClients = reconciledClean.clients;
         const finalAppointments = reconciledClean.appointments;
@@ -1048,11 +1120,16 @@ function EkoNailsWorkspace() {
         };
       });
 
-      const vikaMig = migrateVitaToVika(hydratedClients, cleaned.appointments);
+      const vikaMig = migrateVitaToVika(
+        hydratedClients.filter((c) => !isClientDeletedByKeys(c, deletedClientKeysRef.current)),
+        cleaned.appointments
+      );
       const reconciled = reconcileClientsFromAppointments(
         vikaMig.clients,
         vikaMig.appointments,
-        uid
+        uid,
+        getLocalIsoDate(0),
+        deletedClientKeysRef.current
       );
 
       const vikaCloudFlag = `${FIX_VIKA_MIGRATION_FLAG}_cloud_${uid}`;
@@ -1174,6 +1251,10 @@ function EkoNailsWorkspace() {
         unsubSharedHomeBase();
         unsubSharedHomeBase = null;
       }
+      if (unsubSharedDeletedClients) {
+        unsubSharedDeletedClients();
+        unsubSharedDeletedClients = null;
+      }
 
       const nativeMode = isNativePlatformSafe();
 
@@ -1181,6 +1262,8 @@ function EkoNailsWorkspace() {
         setCustomerProfile(null);
         setCustomerProfileLoaded(true);
         setAdminAccessResolved(true);
+        setAdminCloudSettingsLoaded(false);
+        lastSyncedPublicWorkHoursSigRef.current = '';
         setMyPublicBookings([]);
         setAllPublicBookings([]);
         setCustomerProfiles([]);
@@ -1264,6 +1347,16 @@ function EkoNailsWorkspace() {
           setCustomerProfiles(profiles);
         });
 
+        unsubSharedDeletedClients = subscribeSharedDeletedClientIds((cloudDeletedIds) => {
+          if (currentEpoch !== authEpoch) return;
+          setDeletedClientIds(cloudDeletedIds);
+          const nextDeletedSet = new Set(cloudDeletedIds);
+          deletedClientKeysRef.current = nextDeletedSet;
+          if (nextDeletedSet.size > 0) {
+            setClients((prev) => prev.filter((c) => !isClientDeletedByKeys(c, nextDeletedSet)));
+          }
+        });
+
         unsubTelegramConfig = subscribeTelegramConfigCloud((cfg) => {
           if (currentEpoch === authEpoch) setTelegramConfig(cfg);
         });
@@ -1330,11 +1423,28 @@ function EkoNailsWorkspace() {
                     }),
               };
               setSettings(mergedSettings);
+              setAdminCloudSettingsLoaded(true);
               setTheme(mergedSettings.theme);
               localStorage.setItem(LS_KEYS.theme, mergedSettings.theme);
               localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedSettings));
               if (loaded.migratedFromLegacy) {
                 void saveUserSettingsCloud(user.uid, mergedSettings).catch(console.error);
+              }
+              const loadedHoursSig = `${mergedSettings.workStartTime}-${mergedSettings.workEndTime}`;
+              if (
+                lastSyncedPublicWorkHoursSigRef.current !== loadedHoursSig ||
+                publicSiteSettingsRef.current.workStart !== mergedSettings.workStartTime ||
+                publicSiteSettingsRef.current.workEnd !== mergedSettings.workEndTime
+              ) {
+                lastSyncedPublicWorkHoursSigRef.current = loadedHoursSig;
+                void savePublicWorkingHoursCloud(
+                  mergedSettings.workStartTime,
+                  mergedSettings.workEndTime,
+                  publicSiteSettingsRef.current
+                ).catch((err) => {
+                  lastSyncedPublicWorkHoursSigRef.current = '';
+                  console.warn('[EkoNails] site_settings working hours sync failed:', err);
+                });
               }
             } else {
               const initialCloud = normalizeUserSettings(
@@ -1343,11 +1453,29 @@ function EkoNailsWorkspace() {
                 settingsRef.current.theme
               );
               setSettings(initialCloud);
+              setAdminCloudSettingsLoaded(true);
               void saveUserSettingsCloud(user.uid, initialCloud).catch(console.error);
+              const initialHoursSig = `${initialCloud.workStartTime}-${initialCloud.workEndTime}`;
+              if (
+                lastSyncedPublicWorkHoursSigRef.current !== initialHoursSig ||
+                publicSiteSettingsRef.current.workStart !== initialCloud.workStartTime ||
+                publicSiteSettingsRef.current.workEnd !== initialCloud.workEndTime
+              ) {
+                lastSyncedPublicWorkHoursSigRef.current = initialHoursSig;
+                void savePublicWorkingHoursCloud(
+                  initialCloud.workStartTime,
+                  initialCloud.workEndTime,
+                  publicSiteSettingsRef.current
+                ).catch((err) => {
+                  lastSyncedPublicWorkHoursSigRef.current = '';
+                  console.warn('[EkoNails] site_settings working hours sync failed:', err);
+                });
+              }
             }
           })
           .catch(() => {
             // Keep local offline cache if offline
+            setAdminCloudSettingsLoaded(true);
           });
 
         unsubSettings = subscribeUserSettingsCloud(
@@ -1379,9 +1507,26 @@ function EkoNailsWorkspace() {
                 liveSettings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
             };
             setSettings(mergedLive);
+            setAdminCloudSettingsLoaded(true);
             setTheme(mergedLive.theme);
             localStorage.setItem(LS_KEYS.theme, mergedLive.theme);
             localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedLive));
+            const liveHoursSig = `${mergedLive.workStartTime}-${mergedLive.workEndTime}`;
+            if (
+              lastSyncedPublicWorkHoursSigRef.current !== liveHoursSig ||
+              publicSiteSettingsRef.current.workStart !== mergedLive.workStartTime ||
+              publicSiteSettingsRef.current.workEnd !== mergedLive.workEndTime
+            ) {
+              lastSyncedPublicWorkHoursSigRef.current = liveHoursSig;
+              void savePublicWorkingHoursCloud(
+                mergedLive.workStartTime,
+                mergedLive.workEndTime,
+                publicSiteSettingsRef.current
+              ).catch((err) => {
+                lastSyncedPublicWorkHoursSigRef.current = '';
+                console.warn('[EkoNails] site_settings working hours live sync failed:', err);
+              });
+            }
           },
           (err) => {
             console.error(err);
@@ -1431,15 +1576,18 @@ function EkoNailsWorkspace() {
             const aptsSource = sawAptsSnapshot
               ? latestCloudApts.filter((a) => !isLegacyDemoName(a.clientName))
               : appointmentsRef.current;
-            const vikaLocal = migrateVitaToVika(hydrated, aptsSource);
+            const nonDeletedHydrated = hydrated.filter(
+              (c) => !isClientDeletedByKeys(c, deletedClientKeysRef.current)
+            );
+            const vikaLocal = migrateVitaToVika(nonDeletedHydrated, aptsSource);
             const reconciledLocal = reconcileClientsFromAppointments(
               vikaLocal.clients,
               vikaLocal.appointments,
-              user.uid
+              user.uid,
+              getLocalIsoDate(0),
+              deletedClientKeysRef.current
             );
-            if (reconciledLocal.clients.length > 0) {
-              setClients(reconciledLocal.clients);
-            }
+            setClients(reconciledLocal.clients);
             if (sawClientsSnapshot && sawAptsSnapshot) {
               void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
                 () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
@@ -1451,13 +1599,19 @@ function EkoNailsWorkspace() {
             latestCloudApts = cloudApts;
             const cleanedApts = cloudApts.filter((a) => !isLegacyDemoName(a.clientName));
             const clientsSource = sawClientsSnapshot
-              ? latestCloudClients.filter((c) => !isLegacyDemoName(c.name))
+              ? latestCloudClients.filter(
+                  (c) =>
+                    !isLegacyDemoName(c.name) &&
+                    !isClientDeletedByKeys(c, deletedClientKeysRef.current)
+                )
               : clientsRef.current;
             const vikaLocal = migrateVitaToVika(clientsSource, cleanedApts);
             const reconciledLocal = reconcileClientsFromAppointments(
               vikaLocal.clients,
               vikaLocal.appointments,
-              user.uid
+              user.uid,
+              getLocalIsoDate(0),
+              deletedClientKeysRef.current
             );
             if (reconciledLocal.appointments.length > 0) {
               setAppointments(reconciledLocal.appointments);
@@ -1490,6 +1644,7 @@ function EkoNailsWorkspace() {
       if (unsubTelegramConfig) unsubTelegramConfig();
       if (unsubTelegramStatus) unsubTelegramStatus();
       if (unsubSharedHomeBase) unsubSharedHomeBase();
+      if (unsubSharedDeletedClients) unsubSharedDeletedClients();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -1525,7 +1680,7 @@ function EkoNailsWorkspace() {
   const handleSignInGoogle = async () => {
     setIsSigningIn(true);
     try {
-      const { user, redirected } = await signInWithGoogle(true);
+      const { user, redirected } = await signInWithGoogle(false, false);
       if (redirected) {
         showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
         return;
@@ -1568,7 +1723,13 @@ function EkoNailsWorkspace() {
 
   const handleToggleCalendarSync = async (nextVal: boolean) => {
     if (nextVal && (!firebaseUser || !getCalendarAccessToken())) {
-      await handleSignInGoogle();
+      const ok = await handleSignInGoogle({
+        requestCalendarScope: true,
+        requestDriveScope: false,
+      });
+      if (!ok) {
+        return;
+      }
     }
     persistSettingsChange({
       ...settingsRef.current,
@@ -1592,11 +1753,43 @@ function EkoNailsWorkspace() {
   };
 
   const handleUpdateWorkingHours = (workStartTime: string, workEndTime: string) => {
-    persistSettingsChange({
+    const nextSettings: UserSettings = {
       ...settingsRef.current,
       workStartTime,
       workEndTime,
-    });
+    };
+    persistSettingsChange(nextSettings);
+
+    if (firebaseUser && isAdminUser && adminAccessResolved) {
+      lastSyncedPublicWorkHoursSigRef.current = `${workStartTime}-${workEndTime}`;
+      setPublicSiteSettings((prev) => ({
+        ...prev,
+        workStart: workStartTime,
+        workEnd: workEndTime,
+      }));
+      void savePublicWorkingHoursCloud(
+        workStartTime,
+        workEndTime,
+        publicSiteSettingsRef.current
+      ).catch((err) => {
+        console.warn('[EkoNails] site_settings working hours save failed:', err);
+      });
+
+      const availPayload = buildPublicAvailabilityPayload(
+        appointmentsRef.current,
+        nextSettings,
+        getLocalIsoDate(0)
+      );
+      lastSyncedAvailabilitySigRef.current = JSON.stringify({
+        restDays: availPayload.restDays,
+        workStart: availPayload.workStart,
+        workEnd: availPayload.workEnd,
+        busyByDate: availPayload.busyByDate,
+      });
+      void syncPublicAvailabilityCloud(availPayload).catch((err) => {
+        console.warn('[EkoNails] public_availability immediate sync failed:', err);
+      });
+    }
   };
 
   const handleUpdateWaAvatarConfig = (waAvatarApiUrl: string, waAvatarApiKey: string) => {
@@ -1640,14 +1833,104 @@ function EkoNailsWorkspace() {
         clients,
         customerProfiles,
         firebaseUser?.uid || settings.ownerId,
-        waAvatarsByPhone
+        waAvatarsByPhone,
+        deletedClientKeysSet
       ),
-    [clients, customerProfiles, firebaseUser?.uid, settings.ownerId, waAvatarsByPhone]
+    [
+      clients,
+      customerProfiles,
+      firebaseUser?.uid,
+      settings.ownerId,
+      waAvatarsByPhone,
+      deletedClientKeysSet,
+    ]
   );
 
   const customerAvatarMaps = useMemo(
     () => buildCustomerAvatarLookupMaps(mergedClients, customerProfiles, waAvatarsByPhone),
     [mergedClients, customerProfiles, waAvatarsByPhone]
+  );
+
+  // Refresh online presence evaluation every 30s on Admin Panel
+  useEffect(() => {
+    if (!isAdminUser) return;
+    const id = window.setInterval(() => setPresenceTickMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [isAdminUser]);
+
+  const onlineCustomerUids = useMemo(() => {
+    const set = new Set<string>();
+    for (const profile of customerProfiles) {
+      if (isCustomerOnline(profile, presenceTickMs)) {
+        set.add(profile.uid);
+      }
+    }
+    return set;
+  }, [customerProfiles, presenceTickMs]);
+
+  // Real-time Customer Online Presence Heartbeat (every 60s while Public Website tab is visible)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    const hasProfile = Boolean(uid && customerProfile && customerProfile.uid === uid);
+    if (isNativeApp || webViewMode !== 'public' || !uid || !hasProfile) {
+      return;
+    }
+
+    const sendHeartbeat = (online: boolean) => {
+      void updateCustomerPresenceCloud(uid, online).catch(() => {
+        // Non-blocking presence update
+      });
+    };
+
+    if (document.visibilityState === 'visible') {
+      sendHeartbeat(true);
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat(true);
+      }
+    }, CUSTOMER_PRESENCE_HEARTBEAT_MS);
+
+    const handleVisibilityChange = () => {
+      sendHeartbeat(document.visibilityState === 'visible');
+    };
+
+    const handlePageExit = () => {
+      sendHeartbeat(false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageExit);
+    window.addEventListener('beforeunload', handlePageExit);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageExit);
+      window.removeEventListener('beforeunload', handlePageExit);
+      sendHeartbeat(false);
+    };
+  }, [firebaseUser?.uid, customerProfile?.uid, isNativeApp, webViewMode]);
+
+  const handleOpenClientDirectChat = useCallback((client: Client) => {
+    if (!client.customerUid) return;
+    setDirectChatTarget({
+      customerUid: client.customerUid,
+      customerName: client.name,
+      customerEmail: client.email,
+      customerPhone: client.phone,
+      nonce: Date.now(),
+    });
+    setIsAssistantOpen(true);
+  }, []);
+
+  const handleUnreadCustomersCountChange = useCallback(
+    (total: number, byUid: Record<string, number>) => {
+      setUnreadDirectTotal(total);
+      setUnreadDirectByUid(byUid);
+    },
+    []
   );
 
   const applyFetchedWhatsAppAvatar = useCallback(
@@ -1910,7 +2193,9 @@ function EkoNailsWorkspace() {
       const reconciledRestored = reconcileClientsFromAppointments(
         vikaRestored.clients,
         vikaRestored.appointments,
-        ownerId
+        ownerId,
+        getLocalIsoDate(0),
+        deletedClientKeysRef.current
       );
       const restoredClients = reconciledRestored.clients;
       const restoredAppointments = reconciledRestored.appointments;
@@ -2321,6 +2606,17 @@ function EkoNailsWorkspace() {
         ? [normalized, ...prev]
         : prev.map((c) => (c.id === normalized.id ? normalized : c))
     );
+    // If Admin intentionally re-adds/saves a previously deleted client, remove their tombstone keys
+    const savedKeys = new Set(buildClientDeletionKeys(normalized));
+    if (savedKeys.size > 0 && deletedClientKeysRef.current.size > 0) {
+      const hasOverlap = Array.from(savedKeys).some((k) => deletedClientKeysRef.current.has(k));
+      if (hasOverlap) {
+        const pruned = Array.from(deletedClientKeysRef.current).filter((k) => !savedKeys.has(k));
+        setDeletedClientIds(pruned);
+        deletedClientKeysRef.current = new Set(pruned);
+        void saveSharedDeletedClientIdsCloud(pruned).catch(console.error);
+      }
+    }
     if (firebaseUser) {
       void saveClientCloud(firebaseUser.uid, normalized, actuallyNew).catch(console.error);
     }
@@ -2355,11 +2651,92 @@ function EkoNailsWorkspace() {
       confirmLabel: ka.common.delete,
       danger: true,
       onConfirm: () => {
-        setClients((prev) => prev.filter((c) => c.id !== client.id));
-        if (firebaseUser) {
-          void deleteClientCloud(firebaseUser.uid, client.id).catch(console.error);
+        const targetKeys = new Set(buildClientDeletionKeys(client));
+        const targetPhoneKey = normalizePhoneKey(client.phone);
+        const targetEmailKey = (client.email || '').trim().toLowerCase();
+        const derivedProfileUid =
+          (client.customerUid || '').trim() ||
+          (client.id.startsWith('web-user-') ? client.id.slice('web-user-'.length).trim() : '');
+
+        // Match ALL linked client records (manual + synced) and customer_profiles docs
+        const matchingClients = clientsRef.current.filter(
+          (c) =>
+            c.id === client.id ||
+            (derivedProfileUid && c.customerUid === derivedProfileUid) ||
+            (targetPhoneKey && normalizePhoneKey(c.phone) === targetPhoneKey) ||
+            (targetEmailKey && (c.email || '').trim().toLowerCase() === targetEmailKey)
+        );
+        const matchingClientIds = new Set<string>([
+          client.id,
+          ...matchingClients.map((c) => c.id),
+        ]);
+
+        const matchingProfiles = customerProfilesRef.current.filter(
+          (p) =>
+            (derivedProfileUid && p.uid === derivedProfileUid) ||
+            (targetPhoneKey && normalizePhoneKey(p.phone) === targetPhoneKey) ||
+            (targetEmailKey && (p.email || '').trim().toLowerCase() === targetEmailKey)
+        );
+        const profileUidsToDelete = new Set<string>();
+        if (derivedProfileUid) profileUidsToDelete.add(derivedProfileUid);
+        matchingClients.forEach((c) => {
+          if (c.customerUid?.trim()) profileUidsToDelete.add(c.customerUid.trim());
+        });
+        matchingProfiles.forEach((p) => {
+          if (p.uid?.trim()) profileUidsToDelete.add(p.uid.trim());
+        });
+
+        // Collect all deletion tombstones so neither customer_profiles nor appointments resurrect them
+        matchingClients.forEach((c) => {
+          buildClientDeletionKeys(c).forEach((k) => targetKeys.add(k));
+        });
+        matchingProfiles.forEach((p) => {
+          buildClientDeletionKeys({
+            customerUid: p.uid,
+            phone: p.phone,
+            name: p.name,
+            email: p.email,
+          }).forEach((k) => targetKeys.add(k));
+        });
+
+        const nextDeletedList = Array.from(
+          new Set([...Array.from(deletedClientKeysRef.current), ...Array.from(targetKeys)])
+        );
+        deletedClientKeysRef.current = new Set(nextDeletedList);
+        setDeletedClientIds(nextDeletedList);
+
+        // Immediately remove from local state + localStorage
+        const nextClientsList = clientsRef.current.filter(
+          (c) => !matchingClientIds.has(c.id) && !isClientDeletedByKeys(c, deletedClientKeysRef.current)
+        );
+        setClients(nextClientsList);
+        try {
+          localStorage.setItem(LS_KEYS.clients, JSON.stringify(nextClientsList));
+        } catch {
+          // ignore
         }
-        showToast('მომხმარებელი წაიშალა', 'info');
+
+        if (profileUidsToDelete.size > 0) {
+          setCustomerProfiles((prev) => prev.filter((p) => !profileUidsToDelete.has(p.uid)));
+        }
+
+        // Persist tombstones to ekonails_shared/state + delete Firestore docs (clients & customer_profiles)
+        void saveSharedDeletedClientIdsCloud(nextDeletedList).catch((err) => {
+          console.error('[EkoNails] deletedClientIds cloud sync failed:', err);
+        });
+
+        if (firebaseUser) {
+          matchingClientIds.forEach((cid) => {
+            if (!cid.startsWith('web-user-')) {
+              void deleteClientCloud(firebaseUser.uid, cid).catch(console.error);
+            }
+          });
+          profileUidsToDelete.forEach((puid) => {
+            void deleteCustomerProfileCloud(puid).catch(console.error);
+          });
+        }
+
+        showToast('მომხმარებელი წაიშალა', 'success');
       },
     });
   };
@@ -2414,7 +2791,9 @@ function EkoNailsWorkspace() {
         const reconciledSave = reconcileClientsFromAppointments(
           clientsRef.current,
           [savedApt],
-          uid || settings.ownerId
+          uid || settings.ownerId,
+          getLocalIsoDate(0),
+          deletedClientKeysRef.current
         );
         if (reconciledSave.updatedAppointments[0]) {
           savedApt = reconciledSave.updatedAppointments[0];
@@ -3939,6 +4318,12 @@ function EkoNailsWorkspace() {
     setSettingsExternalFocus({ section: 'backup', nonce: Date.now() });
   };
 
+  const openHomeBaseDirect = () => {
+    setIsSettingsOpen(true);
+    setSettingsSubPage('hub');
+    setSettingsExternalFocus({ section: 'homeBase', nonce: Date.now() });
+  };
+
   const handleNavigateSettingsSubPage = (page: SettingsSubPage) => {
     setSettingsSubPage(page);
     if (page === 'changelog') {
@@ -4517,7 +4902,11 @@ function EkoNailsWorkspace() {
   };
 
   const handleSavePublicSiteSettings = async (next: typeof publicSiteSettings) => {
-    const saved = await savePublicSiteSettingsCloud(next);
+    const saved = await savePublicSiteSettingsCloud({
+      ...next,
+      workStart: next.workStart || settingsRef.current.workStartTime,
+      workEnd: next.workEnd || settingsRef.current.workEndTime,
+    });
     setPublicSiteSettings(saved);
     showToast('საიტის პარამეტრები შენახულია და განახლდა');
   };
@@ -4538,7 +4927,7 @@ function EkoNailsWorkspace() {
     setNativeLockError(null);
     setIsSigningIn(true);
     try {
-      await signInWithGoogle(true);
+      await signInWithGoogle(false, false);
     } catch (err) {
       const msg = formatFirebaseAuthError(err);
       if (msg) {
@@ -4583,6 +4972,8 @@ function EkoNailsWorkspace() {
         isAdmin={isAdminUser}
         adminAccessResolved={adminAccessResolved}
         onOpenAdminPanel={() => setWebViewMode('admin')}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         siteSettings={publicSiteSettings}
         publicAiConfig={publicAiConfig}
         publicAvailability={publicAvailability}
@@ -4635,6 +5026,8 @@ function EkoNailsWorkspace() {
         onSyncClick={openBackupDirect}
         isAssistantOpen={isAssistantOpen}
         onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+        unreadDirectCount={unreadDirectTotal}
+        onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
       />
 
       <MobileNavigationDrawer
@@ -4709,6 +5102,19 @@ function EkoNailsWorkspace() {
 
         <main className="flex-1 min-w-0 px-4 py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-5 lg:px-6 md:py-5 md:pb-10">
           <div className="eko-workspace-container md:max-w-[1440px] md:mx-auto">
+          {!isNativeApp && (
+            <div className="hidden md:flex items-center justify-end gap-2 mb-3">
+              <button
+                type="button"
+                onClick={() => setWebViewMode('public')}
+                data-testid="desktop-topbar-public-site-btn"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface hover:border-primary/50 hover:text-primary-deep shadow-xs transition-colors cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                <span>მთავარი საიტი</span>
+              </button>
+            </div>
+          )}
           {isSettingsOpen && (
             <div className="hidden md:flex items-center gap-3 mb-5">
               {settingsSubPage !== 'hub' && (
@@ -4852,7 +5258,7 @@ function EkoNailsWorkspace() {
                 setGapStartMinutes(null);
                 setIsBookingOpen(true);
               }}
-              onOpenSettings={openSettings}
+              onOpenSettings={openHomeBaseDirect}
             />
           ) : activeTab === 'clients' ? (
             <ClientsDirectoryView
@@ -4870,6 +5276,8 @@ function EkoNailsWorkspace() {
                 setIsBookingOpen(true);
               }}
               onOpenWhatsapp={openWhatsappLink}
+              onOpenDirectChat={handleOpenClientDirectChat}
+              unreadByCustomerUid={unreadDirectByUid}
               onAutoFetchClientAvatar={triggerAutoFetchClientAvatar}
               onForceRefreshClientAvatar={handleForceRefreshClientAvatar}
               closeInspectorRef={closeClientsInspectorRef}
@@ -5023,6 +5431,9 @@ function EkoNailsWorkspace() {
         isLoading={assistantLoading}
         error={assistantError}
         prefillPrompt={assistantPrefill}
+        openDirectChatTarget={directChatTarget}
+        onlineCustomerUids={onlineCustomerUids}
+        onUnreadCustomersCountChange={handleUnreadCustomersCountChange}
         onSendMessage={handleSendAssistantMessage}
         onClearChat={() => {
           setAssistantMessages([]);

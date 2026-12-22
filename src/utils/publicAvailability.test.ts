@@ -6,6 +6,7 @@ import {
   checkCustomerProfileBookingReadiness,
   computeFreeSlotsForDuration,
   groupCartItemsIntoVisits,
+  resolvePublicWorkingHours,
 } from './publicAvailability';
 
 function makeApt(partial: Partial<Appointment>): Appointment {
@@ -157,4 +158,28 @@ test('checkCustomerProfileBookingReadiness validates Georgian phone, city, distr
     checkCustomerProfileBookingReadiness({ ...baseProfile, city: 'გუდაური', district: '' }).complete,
     true
   );
+});
+
+test('resolvePublicWorkingHours prioritizes config/site_settings, then public_availability/slots, then 09:00–23:00', () => {
+  assert.deepEqual(
+    resolvePublicWorkingHours(
+      { workStart: '10:00', workEnd: '22:30' },
+      { workStart: '09:00', workEnd: '21:00', updatedAt: '2026-12-22T00:00:00.000Z' }
+    ),
+    { workStart: '10:00', workEnd: '22:30', label: '10:00–22:30' }
+  );
+
+  assert.deepEqual(
+    resolvePublicWorkingHours(
+      {},
+      { workStart: '09:30', workEnd: '22:00', updatedAt: '2026-12-22T00:00:00.000Z' }
+    ),
+    { workStart: '09:30', workEnd: '22:00', label: '09:30–22:00' }
+  );
+
+  assert.deepEqual(resolvePublicWorkingHours(null, null), {
+    workStart: '09:00',
+    workEnd: '23:00',
+    label: '09:00–23:00',
+  });
 });

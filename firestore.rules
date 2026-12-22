@@ -298,9 +298,13 @@ service cloud.firestore {
 
     function isValidSiteSettingsConfig(data) {
       return data.keys().hasAll(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
-        && data.keys().hasOnly(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
+        && data.keys().hasOnly([
+          'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd', 'updatedAt'
+        ])
         && data.showPricesOnPublicSite is bool
         && data.allowGuestBooking is bool
+        && (!('workStart' in data) || isValidTimeString(data.workStart))
+        && (!('workEnd' in data) || isValidTimeString(data.workEnd))
         && data.updatedAt is timestamp;
     }
 
@@ -333,14 +337,27 @@ service cloud.firestore {
         && (!('includeReturnTripHome' in data) || data.includeReturnTripHome is bool);
     }
 
+    function isValidSharedDeletedClientsField(data) {
+      return !('deletedClientIds' in data) || (
+        data.deletedClientIds is list
+        && data.deletedClientIds.size() <= 500
+        && (data.deletedClientIds.size() == 0 || (
+          data.deletedClientIds[0] is string
+          && data.deletedClientIds[0].size() >= 1
+          && data.deletedClientIds[0].size() <= 128
+        ))
+      );
+    }
+
     function isValidSharedAppState(data) {
       return data.keys().hasAll(['updatedAt'])
         && data.keys().hasOnly([
           'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
-          'homeLat', 'homeLng', 'includeReturnTripHome', 'updatedAt'
+          'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds', 'updatedAt'
         ])
         && isValidSharedGeminiModelField(data)
-        && isValidSharedHomeBaseFields(data);
+        && isValidSharedHomeBaseFields(data)
+        && isValidSharedDeletedClientsField(data);
     }
 
     function isValidPublicAvailability(data) {
@@ -432,7 +449,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'email', 'name', 'phone', 'city', 'district', 'address',
           'note', 'customAvatar', 'whatsappAvatar', 'photoURL', 'registeredVia',
-          'hiddenOrderIdsOnMain', 'hiddenOrderIdsByCustomer', 'createdAt', 'updatedAt'
+          'hiddenOrderIdsOnMain', 'hiddenOrderIdsByCustomer',
+          'isOnline', 'lastSeenAt', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -449,6 +467,8 @@ service cloud.firestore {
         && (!('registeredVia' in data) || data.registeredVia in ['email', 'google'])
         && (!('hiddenOrderIdsOnMain' in data) || (data.hiddenOrderIdsOnMain is list && data.hiddenOrderIdsOnMain.size() <= 200 && (data.hiddenOrderIdsOnMain.size() == 0 || (data.hiddenOrderIdsOnMain[0] is string && data.hiddenOrderIdsOnMain[0].size() <= 128))))
         && (!('hiddenOrderIdsByCustomer' in data) || (data.hiddenOrderIdsByCustomer is list && data.hiddenOrderIdsByCustomer.size() <= 200 && (data.hiddenOrderIdsByCustomer.size() == 0 || (data.hiddenOrderIdsByCustomer[0] is string && data.hiddenOrderIdsByCustomer[0].size() <= 128))))
+        && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lastSeenAt' in data) || (data.lastSeenAt is number && data.lastSeenAt >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -708,7 +728,7 @@ service cloud.firestore {
                 configId == 'site_settings'
                 && isValidSiteSettingsConfig(incoming())
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'
+                  'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd', 'updatedAt'
                 ])
               )
               ||
@@ -749,7 +769,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
-          'homeLat', 'homeLng', 'includeReturnTripHome', 'updatedAt'
+          'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds', 'updatedAt'
         ]);
     }
 
@@ -851,7 +871,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'email', 'name', 'phone', 'city', 'district', 'address', 'note',
           'customAvatar', 'whatsappAvatar', 'photoURL', 'registeredVia',
-          'hiddenOrderIdsOnMain', 'hiddenOrderIdsByCustomer', 'updatedAt'
+          'hiddenOrderIdsOnMain', 'hiddenOrderIdsByCustomer',
+          'isOnline', 'lastSeenAt', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -865,7 +886,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'customerUid', 'customerName', 'customerEmail', 'customerPhone',
           'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
-          'unreadByAdmin', 'unreadByCustomer', 'createdAt', 'updatedAt'
+          'unreadByAdmin', 'unreadByCustomer', 'mode', 'createdAt', 'updatedAt'
         ])
         && data.id == chatId
         && isValidId(data.id)
@@ -879,6 +900,7 @@ service cloud.firestore {
         && data.lastMessageAt is timestamp
         && data.unreadByAdmin is number && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 10000
         && data.unreadByCustomer is number && data.unreadByCustomer >= 0 && data.unreadByCustomer <= 10000
+        && (!('mode' in data) || data.mode in ['ai', 'admin'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -981,7 +1003,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'customerName', 'customerEmail', 'customerPhone',
               'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
-              'unreadByAdmin', 'unreadByCustomer', 'updatedAt'
+              'unreadByAdmin', 'unreadByCustomer', 'mode', 'updatedAt'
             ])
           )
         );

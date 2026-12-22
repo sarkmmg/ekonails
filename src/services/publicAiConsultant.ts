@@ -214,6 +214,7 @@ function buildPublicPayload(params: {
   posts: PublicPost[];
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
+  workingHours?: string;
   visitorPrefill?: PublicAiVisitorPrefill | null;
   preferredModel?: string;
 }) {
@@ -224,12 +225,18 @@ function buildPublicPayload(params: {
     posts,
     siteSettings,
     publicAiConfig,
+    workingHours,
     visitorPrefill,
     preferredModel,
   } = params;
   const showPrices = siteSettings.showPricesOnPublicSite === true;
   const todayIso = getLocalIsoDate(0);
   const resolvedPreferredModel = preferredModel ?? loadStoredGeminiModel();
+  const resolvedWorkingHours =
+    (typeof workingHours === 'string' && workingHours.trim()) ||
+    (siteSettings.workStart && siteSettings.workEnd
+      ? `${siteSettings.workStart}–${siteSettings.workEnd}`
+      : '09:00–23:00');
 
   // STRICT PRIVACY ISOLATION: only public catalog, published posts, and admin's public AI rules.
   // Prices are completely stripped when showPricesOnPublicSite is false.
@@ -251,7 +258,7 @@ function buildPublicPayload(params: {
     preferredModel: resolvedPreferredModel,
     publicContext: {
       todayIso,
-      workingHours: '09:00–21:00',
+      workingHours: resolvedWorkingHours,
       showPricesOnPublicSite: showPrices,
       allowChatBooking: publicAiConfig.allowChatBooking !== false,
       bookingRules: publicAiConfig.bookingRules,
@@ -432,6 +439,7 @@ export async function sendPublicAiConsultantMessage(params: {
   posts: PublicPost[];
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
+  workingHours?: string;
   visitorPrefill?: PublicAiVisitorPrefill | null;
   preferredModel?: string;
 }): Promise<PublicAiConsultantResponse> {

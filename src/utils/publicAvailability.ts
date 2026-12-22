@@ -60,15 +60,63 @@ export interface PublicCartVisitGroup {
 
 export const PUBLIC_AVAILABILITY_STORAGE_KEY = 'ekonails_public_availability_v1';
 
+export const DEFAULT_PUBLIC_WORK_START = '09:00';
+export const DEFAULT_PUBLIC_WORK_END = '23:00';
+
 export const DEFAULT_PUBLIC_AVAILABILITY: PublicAvailabilityState = {
   restDays: [],
   busyByDate: {},
-  workStart: '09:00',
-  workEnd: '21:00',
+  workStart: DEFAULT_PUBLIC_WORK_START,
+  workEnd: DEFAULT_PUBLIC_WORK_END,
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Resolves live public working hours with priority:
+ * 1) `config/site_settings` (`workStart`, `workEnd`)
+ * 2) `public_availability/slots` (`workStart`, `workEnd`)
+ * 3) Default fallback `09:00–23:00`
+ */
+export function resolvePublicWorkingHours(
+  siteSettings?: { workStart?: string; workEnd?: string } | null,
+  publicAvailability?: { workStart?: string; workEnd?: string; updatedAt?: string } | null
+): { workStart: string; workEnd: string; label: string } {
+  const siteStartValid =
+    typeof siteSettings?.workStart === 'string' && HHMM_RE.test(siteSettings.workStart.trim());
+  const siteEndValid =
+    typeof siteSettings?.workEnd === 'string' && HHMM_RE.test(siteSettings.workEnd.trim());
+  if (siteStartValid && siteEndValid) {
+    const workStart = siteSettings!.workStart!.trim();
+    const workEnd = siteSettings!.workEnd!.trim();
+    return { workStart, workEnd, label: `${workStart}–${workEnd}` };
+  }
+
+  const availStartValid =
+    typeof publicAvailability?.workStart === 'string' &&
+    HHMM_RE.test(publicAvailability.workStart.trim());
+  const availEndValid =
+    typeof publicAvailability?.workEnd === 'string' &&
+    HHMM_RE.test(publicAvailability.workEnd.trim());
+  if (availStartValid && availEndValid && publicAvailability?.updatedAt) {
+    const workStart = publicAvailability!.workStart!.trim();
+    const workEnd = publicAvailability!.workEnd!.trim();
+    return { workStart, workEnd, label: `${workStart}–${workEnd}` };
+  }
+
+  const workStart = siteStartValid
+    ? siteSettings!.workStart!.trim()
+    : availStartValid
+      ? publicAvailability!.workStart!.trim()
+      : DEFAULT_PUBLIC_WORK_START;
+  const workEnd = siteEndValid
+    ? siteSettings!.workEnd!.trim()
+    : availEndValid
+      ? publicAvailability!.workEnd!.trim()
+      : DEFAULT_PUBLIC_WORK_END;
+  return { workStart, workEnd, label: `${workStart}–${workEnd}` };
+}
 
 function clampInt(val: unknown, min: number, max: number): number {
   const num = Number(val);

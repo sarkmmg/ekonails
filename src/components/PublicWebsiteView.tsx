@@ -5,10 +5,12 @@ import {
   Calendar,
   LogIn,
   LogOut,
+  Moon,
   Newspaper,
   Settings,
   ShoppingBag,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
 import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
@@ -29,6 +31,7 @@ import {
   PublicPortfolioItem,
   PublicPost,
   PublicSiteSettings,
+  ThemeMode,
 } from '../types';
 import {
   PORTFOLIO_CATEGORIES,
@@ -43,10 +46,10 @@ import {
   DEFAULT_PUBLIC_AVAILABILITY,
   PublicAvailabilityState,
   PublicCartItem,
+  resolvePublicWorkingHours,
 } from '../utils/publicAvailability';
 import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfileModal';
 import { EkoLogo } from './EkoLogo';
-import { GeorgianKeyboardTogglePill } from './GeorgianKeyboardController';
 import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 import { PublicSmartOrdersSection } from './PublicSmartOrdersSection';
 
@@ -55,6 +58,8 @@ interface PublicWebsiteViewProps {
   isAdmin: boolean;
   adminAccessResolved?: boolean;
   onOpenAdminPanel: () => void;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
   publicAvailability?: PublicAvailabilityState;
@@ -141,6 +146,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   isAdmin,
   adminAccessResolved = true,
   onOpenAdminPanel,
+  theme = 'light',
+  onToggleTheme,
   siteSettings,
   publicAiConfig,
   publicAvailability = DEFAULT_PUBLIC_AVAILABILITY,
@@ -178,6 +185,20 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
   const visiblePortfolio = portfolioItems.length > 0 ? portfolioItems : starterPortfolio;
   const visiblePosts = posts.length > 0 ? posts : starterPosts;
+
+  const resolvedWorkingHours = useMemo(
+    () => resolvePublicWorkingHours(siteSettings, publicAvailability),
+    [siteSettings, publicAvailability]
+  );
+
+  const effectivePublicAvailability = useMemo<PublicAvailabilityState>(
+    () => ({
+      ...publicAvailability,
+      workStart: resolvedWorkingHours.workStart,
+      workEnd: resolvedWorkingHours.workEnd,
+    }),
+    [publicAvailability, resolvedWorkingHours.workStart, resolvedWorkingHours.workEnd]
+  );
   const visibleServices = publicServices.length > 0 ? publicServices : defaultServices;
 
   const [selectedCategory, setSelectedCategory] = useState<'all' | PublicPortfolioCategory>('all');
@@ -562,85 +583,101 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF8F6] text-[#1E1B1E] selection:bg-rose-200 selection:text-rose-950">
-      {/* Sticky Top Navigation Bar (Clean 3-Zone Header, Zero Overflow on <420px Mobile) */}
-      <header className="sticky top-0 z-40 border-b border-[#EAE3DF] bg-[#FAF8F6]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-6 overflow-x-clip">
+    <div className="min-h-screen bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors duration-200 selection:bg-rose-200 selection:text-rose-950 dark:selection:bg-[#9E2A4A]/50 dark:selection:text-white">
+      {/* Sticky Top Navigation Bar (Centered Symmetric 3-Zone Header, Zero Overflow at 100% Zoom) */}
+      <header className="sticky top-0 z-40 w-full border-b border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6]/92 dark:bg-[#110E0D]/92 backdrop-blur-md">
+        <div className="mx-auto box-border flex h-14 sm:h-16 w-full max-w-7xl items-center justify-between gap-2 lg:gap-3 xl:gap-5 px-4 sm:px-6">
           {/* Left: Brand Emblem & Single-Line Wordmark */}
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5 text-left transition-opacity hover:opacity-85"
+            className="flex min-w-0 shrink-0 items-center gap-2 text-left transition-opacity hover:opacity-85 cursor-pointer"
           >
-            <EkoLogo variant="public" className="h-8 w-8 sm:h-10 sm:w-10 shrink-0" />
+            <EkoLogo variant="public" className="h-8 w-8 sm:h-9 sm:w-9 shrink-0" />
             <span className="flex flex-col leading-tight">
-              <span className="whitespace-nowrap text-[14px] sm:text-base font-bold tracking-tight text-[#1E1B1E]">
+              <span className="whitespace-nowrap text-[14px] sm:text-[15px] lg:text-base font-bold tracking-tight text-[#1E1B1E] dark:text-[#F5EFEA]">
                 ეკოNail
               </span>
-              <span className="hidden text-[11px] font-medium text-[#756A6F] sm:inline">
+              <span className="hidden whitespace-nowrap text-[11px] font-medium text-[#756A6F] dark:text-[#C2B3AA] xl:inline">
                 გამოძახებით სერვისი
               </span>
             </span>
           </button>
 
           {/* Center: Desktop Anchor Navigation */}
-          <nav className="hidden items-center gap-7 text-sm font-medium text-[#574E52] md:flex">
+          <nav className="hidden min-w-0 items-center justify-center gap-2 lg:gap-3.5 xl:gap-6 text-[13px] lg:text-[13.5px] xl:text-sm font-medium text-[#574E52] dark:text-[#C2B3AA] md:flex">
             <button
               type="button"
               onClick={() => scrollToSection('portfolio')}
-              className="transition-colors hover:text-[#9E2A4A]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
             >
               ნამუშევრები
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('news')}
-              className="transition-colors hover:text-[#9E2A4A]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
             >
               სიახლეები
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('services')}
-              className="transition-colors hover:text-[#9E2A4A]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
             >
               მომსახურებები
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('my-orders')}
-              className="inline-flex items-center gap-1.5 transition-colors hover:text-[#9E2A4A]"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 transition-colors hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
             >
               <span>🛍️ ჩემი შეკვეთები</span>
               {totalCartCount > 0 && (
-                <span className="rounded-full bg-[#9E2A4A] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                <span className="rounded-full bg-[#9E2A4A] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
                   {totalCartCount}
                 </span>
               )}
             </button>
           </nav>
 
-          {/* Right: Georgian Keyboard Toggle + Admin Toggle + Customer Auth */}
-          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
-            <GeorgianKeyboardTogglePill variant="public" />
+          {/* Right: Dark/Light Theme Toggle + Admin Toggle + Customer Auth */}
+          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                title={theme === 'dark' ? 'ნათელი თემა' : 'მუქი თემა'}
+                aria-label={theme === 'dark' ? 'ნათელი თემა' : 'მუქი თემა'}
+                data-testid="public-theme-toggle"
+                className="inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#574E52] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A]/40 dark:hover:border-[#D68A77]/50 hover:bg-[#F3ECE8] dark:hover:bg-[#251F1C] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-4 w-4 shrink-0 text-amber-300" />
+                ) : (
+                  <Moon className="h-4 w-4 shrink-0" />
+                )}
+              </button>
+            )}
             {effectiveIsAdmin && (
               <button
                 type="button"
                 onClick={onOpenAdminPanel}
-                className="inline-flex shrink-0 items-center gap-1 sm:gap-1.5 rounded-xl border border-[#1E1B1E]/15 bg-[#1E1B1E] px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#352F35]"
+                title="ადმინ-პანელი"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#1E1B1E]/15 dark:border-[#4A3631] bg-[#1E1B1E] dark:bg-[#9E2A4A] px-2.5 xl:px-3 py-1.5 sm:py-2 text-[11.5px] sm:text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#352F35] dark:hover:bg-[#84203C] cursor-pointer"
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden min-[380px]:inline">ადმინ-პანელი</span>
-                <span className="min-[380px]:hidden">ადმინი</span>
+                <span className="hidden xl:inline">ადმინ-პანელი</span>
+                <span className="xl:hidden">ადმინი</span>
               </button>
             )}
 
             {firebaseUser ? (
-              <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => openCustomerProfile('profile')}
-                  className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 rounded-full border border-[#E5DDD8] bg-white p-0.5 min-[420px]:py-1 min-[420px]:pl-1 min-[420px]:pr-2.5 sm:pr-3 text-left transition-all hover:border-[#9E2A4A]/50 hover:bg-[#FAF6F4]"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-0.5 min-[420px]:py-1 min-[420px]:pl-1 min-[420px]:pr-2.5 text-left transition-all hover:border-[#9E2A4A]/50 dark:hover:border-[#D68A77]/60 hover:bg-[#FAF6F4] dark:hover:bg-[#251F1C] cursor-pointer"
                   title="ჩემი პროფილი"
                 >
                   {customerAvatarSrc ? (
@@ -656,18 +693,18 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                           setNavPhotoBroken(true);
                         }
                       }}
-                      className="h-7 w-7 shrink-0 rounded-full border border-[#9E2A4A]/20 object-cover"
+                      className="h-7 w-7 shrink-0 rounded-full border border-[#9E2A4A]/20 dark:border-[#D68A77]/30 object-cover"
                     />
                   ) : (
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F7E8EC] text-[11px] font-bold text-[#9E2A4A]">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F7E8EC] dark:bg-[#3A202B] text-[11px] font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">
                       {customerInitials}
                     </span>
                   )}
                   <span className="hidden min-[420px]:flex min-w-0 flex-col leading-tight">
-                    <span className="max-w-[76px] truncate text-xs font-semibold text-[#1E1B1E] sm:max-w-[130px]">
+                    <span className="max-w-[78px] lg:max-w-[96px] xl:max-w-[130px] truncate text-xs font-semibold text-[#1E1B1E] dark:text-[#F5EFEA]">
                       {customerDisplayName}
                     </span>
-                    <span className="hidden text-[10px] font-medium text-[#9E2A4A] sm:block">
+                    <span className="hidden whitespace-nowrap text-[10px] font-medium text-[#9E2A4A] dark:text-[#F4B6C9] xl:block">
                       ჩემი პროფილი
                     </span>
                   </span>
@@ -675,19 +712,18 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
-                  className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-[#E5DDD8] bg-white p-1.5 sm:px-2.5 sm:py-2 text-xs font-medium text-[#574E52] transition-colors hover:bg-[#F3ECE8]"
+                  className="inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#574E52] dark:text-[#C2B3AA] transition-colors hover:border-[#9E2A4A]/40 dark:hover:border-[#D68A77]/50 hover:bg-[#F3ECE8] dark:hover:bg-[#251F1C] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
                   title="გასვლა"
                   aria-label="გასვლა"
                 >
-                  <LogOut className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">გასვლა</span>
+                  <LogOut className="h-4 w-4 shrink-0" />
                 </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => openAuthModal('login')}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5DDD8] bg-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-[#1E1B1E] whitespace-nowrap transition-colors hover:border-[#9E2A4A]/40 hover:text-[#9E2A4A]"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] whitespace-nowrap transition-colors hover:border-[#9E2A4A]/40 dark:hover:border-[#D68A77]/60 hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
               >
                 <LogIn className="h-3.5 w-3.5 shrink-0" />
                 <span>შესვლა</span>
@@ -701,16 +737,13 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       <section className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-6 lg:pb-24 lg:pt-14">
         <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
           <div className="lg:col-span-6">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9E2A4A]">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9E2A4A] dark:text-[#E598AC]">
               მობილური სტუდია · თბილისი და რეგიონები
             </p>
-            <h1 className="mt-4 text-4xl font-bold leading-[1.12] tracking-tight text-[#1E1B1E] sm:text-5xl">
-              ეკოNail
-            </h1>
-            <p className="mt-4 text-lg leading-relaxed text-[#574E52] sm:text-xl">
+            <h1 className="mt-3.5 text-3xl font-bold leading-[1.18] tracking-tight text-[#1E1B1E] dark:text-[#F5EFEA] sm:text-4xl lg:text-[42px] lg:leading-[1.15]">
               მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები
-            </p>
-            <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#756A6F]">
+            </h1>
+            <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#756A6F] dark:text-[#C2B3AA] sm:text-[15px]">
               სრულად სტერილური ინსტრუმენტები · პრემიუმ გელ-ლაქის პალიტრა · კომფორტული ვიზიტი
               თქვენს სახლში ან ოფისში.
             </p>
@@ -719,7 +752,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               <button
                 type="button"
                 onClick={() => scrollToSection('services')}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#9E2A4A] px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#84203C]"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#9E2A4A] px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#84203C] cursor-pointer"
               >
                 <ShoppingBag className="h-4 w-4" />
                 <span>პროცედურების არჩევა</span>
@@ -727,31 +760,31 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               <button
                 type="button"
                 onClick={() => scrollToSection('my-orders')}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] bg-white px-6 py-3.5 text-sm font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] dark:border-[#3A302B] bg-white dark:bg-[#1B1614] px-6 py-3.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
               >
                 <Calendar className="h-4 w-4" />
                 <span>ჩემი შეკვეთები</span>
               </button>
             </div>
 
-            <div className="mt-10 grid max-w-md grid-cols-3 gap-6 border-t border-[#EAE3DF] pt-6">
+            <div className="mt-10 grid max-w-md grid-cols-3 gap-6 border-t border-[#EAE3DF] dark:border-[#322A26] pt-6">
               <div>
-                <p className="text-lg font-bold text-[#1E1B1E]">100%</p>
-                <p className="mt-0.5 text-xs text-[#756A6F]">სტერილურობა</p>
+                <p className="text-lg font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">100%</p>
+                <p className="mt-0.5 text-xs text-[#756A6F] dark:text-[#C2B3AA]">სტერილურობა</p>
               </div>
               <div>
-                <p className="text-lg font-bold text-[#1E1B1E]">ადგილზე</p>
-                <p className="mt-0.5 text-xs text-[#756A6F]">სახლში ვიზიტი</p>
+                <p className="text-lg font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">ადგილზე</p>
+                <p className="mt-0.5 text-xs text-[#756A6F] dark:text-[#C2B3AA]">სახლში ვიზიტი</p>
               </div>
               <div>
-                <p className="text-lg font-bold text-[#1E1B1E]">09:00–21:00</p>
-                <p className="mt-0.5 text-xs text-[#756A6F]">მოქნილი გრაფიკი</p>
+                <p className="text-lg font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">{resolvedWorkingHours.label}</p>
+                <p className="mt-0.5 text-xs text-[#756A6F] dark:text-[#C2B3AA]">მოქნილი გრაფიკი</p>
               </div>
             </div>
           </div>
 
           <div className="lg:col-span-6">
-            <div className="overflow-hidden rounded-3xl border border-[#EAE3DF] bg-white shadow-[0_20px_50px_-24px_rgba(30,27,30,0.22)]">
+            <div className="overflow-hidden rounded-3xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] shadow-[0_20px_50px_-24px_rgba(30,27,30,0.22)] dark:shadow-[0_20px_50px_-20px_rgba(0,0,0,0.65)]">
               <img
                 src={HERO_STUDIO_IMAGE_URL}
                 alt="ეკოNail — სტუდიური მანიკურის ნამუშევარი"
@@ -763,14 +796,14 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       </section>
 
       {/* Section 1: Portfolio Gallery */}
-      <section id="portfolio" className="border-t border-[#EAE3DF] bg-white py-16 lg:py-20">
+      <section id="portfolio" className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#161211] py-16 lg:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A]">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A] dark:text-[#E598AC]">
                 გალერეა
               </p>
-              <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] sm:text-3xl">
+              <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] dark:text-[#F5EFEA] sm:text-3xl">
                 ნამუშევრების გალერეა
               </h2>
             </div>
@@ -780,10 +813,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedCategory('all')}
-                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                   selectedCategory === 'all'
-                    ? 'bg-[#1E1B1E] text-white'
-                    : 'bg-[#F5F0ED] text-[#574E52] hover:bg-[#EAE2DD]'
+                    ? 'bg-[#1E1B1E] dark:bg-[#9E2A4A] text-white'
+                    : 'bg-[#F5F0ED] dark:bg-[#251F1C] text-[#574E52] dark:text-[#C2B3AA] hover:bg-[#EAE2DD] dark:hover:bg-[#322A26]'
                 }`}
               >
                 ყველა
@@ -793,10 +826,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     selectedCategory === cat.id
-                      ? 'bg-[#1E1B1E] text-white'
-                      : 'bg-[#F5F0ED] text-[#574E52] hover:bg-[#EAE2DD]'
+                      ? 'bg-[#1E1B1E] dark:bg-[#9E2A4A] text-white'
+                      : 'bg-[#F5F0ED] dark:bg-[#251F1C] text-[#574E52] dark:text-[#C2B3AA] hover:bg-[#EAE2DD] dark:hover:bg-[#322A26]'
                   }`}
                 >
                   {cat.label}
@@ -811,9 +844,9 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setLightboxItem(item)}
-                className="group overflow-hidden rounded-2xl border border-[#EAE3DF] bg-[#FAF8F6] text-left transition-all hover:-translate-y-0.5 hover:border-[#D3C4BC] hover:shadow-md"
+                className="group overflow-hidden rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#1B1614] text-left transition-all hover:-translate-y-0.5 hover:border-[#D3C4BC] dark:hover:border-[#4E3E37] hover:shadow-md cursor-pointer"
               >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-[#F1EAE6]">
+                <div className="aspect-[4/3] w-full overflow-hidden bg-[#F1EAE6] dark:bg-[#251F1C]">
                   <img
                     src={item.imageUrl}
                     alt={item.title}
@@ -822,12 +855,12 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   />
                 </div>
                 <div className="p-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9E2A4A]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9E2A4A] dark:text-[#E598AC]">
                     {getPortfolioCategoryLabel(item.category)}
                   </p>
-                  <h3 className="mt-1 text-base font-bold text-[#1E1B1E]">{item.title}</h3>
+                  <h3 className="mt-1 text-base font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">{item.title}</h3>
                   {item.description && (
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#6B6166]">
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#6B6166] dark:text-[#C2B3AA]">
                       {item.description}
                     </p>
                   )}
@@ -837,7 +870,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           </div>
 
           {filteredPortfolio.length === 0 && (
-            <p className="mt-8 text-center text-sm text-[#756A6F]">
+            <p className="mt-8 text-center text-sm text-[#756A6F] dark:text-[#C2B3AA]">
               ამ კატეგორიაში ნამუშევრები ჯერ არ არის დამატებული.
             </p>
           )}
@@ -845,28 +878,28 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       </section>
 
       {/* Section 2: News & Offers */}
-      <section id="news" className="border-t border-[#EAE3DF] bg-[#FAF8F6] py-16 lg:py-20">
+      <section id="news" className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] py-16 lg:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="flex items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A]">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A] dark:text-[#E598AC]">
                 სიახლეები
               </p>
-              <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] sm:text-3xl">
+              <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] dark:text-[#F5EFEA] sm:text-3xl">
                 სიახლეები და აქციები
               </h2>
             </div>
-            <Newspaper className="hidden h-6 w-6 text-[#B7A9A2] sm:block" />
+            <Newspaper className="hidden h-6 w-6 text-[#B7A9A2] dark:text-[#6B5D56] sm:block" />
           </div>
 
           <div className="mt-9 grid grid-cols-1 gap-6 md:grid-cols-2">
             {visiblePosts.map((post) => (
               <article
                 key={post.id}
-                className="flex flex-col overflow-hidden rounded-2xl border border-[#EAE3DF] bg-white"
+                className="flex flex-col overflow-hidden rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614]"
               >
                 {post.imageUrl && (
-                  <div className="aspect-[16/9] w-full overflow-hidden bg-[#F1EAE6]">
+                  <div className="aspect-[16/9] w-full overflow-hidden bg-[#F1EAE6] dark:bg-[#251F1C]">
                     <img
                       src={post.imageUrl}
                       alt={post.title}
@@ -876,13 +909,13 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   </div>
                 )}
                 <div className="flex flex-1 flex-col p-6">
-                  <p className="text-xs font-medium text-[#8A7D82]">
+                  <p className="text-xs font-medium text-[#8A7D82] dark:text-[#A89990]">
                     {post.authorName} · {formatPostDate(post.createdAt)}
                   </p>
-                  <h3 className="mt-2 text-lg font-bold leading-snug text-[#1E1B1E]">
+                  <h3 className="mt-2 text-lg font-bold leading-snug text-[#1E1B1E] dark:text-[#F5EFEA]">
                     {post.title}
                   </h3>
-                  <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#574E52]">
+                  <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#574E52] dark:text-[#C2B3AA]">
                     {post.body}
                   </p>
                 </div>
@@ -893,19 +926,19 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       </section>
 
       {/* Section 3: Services (& Prices when enabled) */}
-      <section id="services" className="border-t border-[#EAE3DF] bg-white py-16 lg:py-20">
+      <section id="services" className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#161211] py-16 lg:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A]">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A] dark:text-[#E598AC]">
             {siteSettings.showPricesOnPublicSite ? 'ფასების კატალოგი' : 'ჩვენი სერვისები'}
           </p>
-          <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] sm:text-3xl">
+          <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] dark:text-[#F5EFEA] sm:text-3xl">
             {siteSettings.showPricesOnPublicSite ? 'მომსახურებები და ფასები' : 'მომსახურებები'}
           </h2>
-          <p className="mt-2 text-sm text-[#6B6166]">
+          <p className="mt-2 text-sm text-[#6B6166] dark:text-[#C2B3AA]">
             აირჩიეთ სასურველი პროცედურა — ან ჩაწერისას მიუთითეთ „ჯერ არ ვიცი“ და ერთად შევარჩიოთ.
           </p>
 
-          <div className="mt-8 divide-y divide-[#EFE9E5] overflow-hidden rounded-2xl border border-[#EAE3DF] bg-[#FAF8F6]">
+          <div className="mt-8 divide-y divide-[#EFE9E5] dark:divide-[#2C2420] overflow-hidden rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#1B1614]">
             {visibleServices.map((svc) => {
               const inCartQty = cartItems
                 .filter((it) => it.serviceId === svc.id)
@@ -913,7 +946,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               return (
                 <div
                   key={svc.id}
-                  className="flex flex-col justify-between gap-3.5 px-4 py-4 transition-colors hover:bg-white sm:flex-row sm:items-center sm:px-6"
+                  className="flex flex-col justify-between gap-3.5 px-4 py-4 transition-colors hover:bg-white dark:hover:bg-[#251F1C] sm:flex-row sm:items-center sm:px-6"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <img
@@ -927,18 +960,18 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                           e.currentTarget.src = fallback;
                         }
                       }}
-                      className="h-14 w-14 shrink-0 rounded-xl border border-[#E5D8D2] bg-[#F1EAE6] object-cover shadow-xs"
+                      className="h-14 w-14 shrink-0 rounded-xl border border-[#E5D8D2] dark:border-[#3A302B] bg-[#F1EAE6] dark:bg-[#251F1C] object-cover shadow-xs"
                     />
                     <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-[#1E1B1E] sm:text-base">{svc.name}</h3>
-                      <p className="mt-0.5 text-xs text-[#756A6F]">
+                      <h3 className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA] sm:text-base">{svc.name}</h3>
+                      <p className="mt-0.5 text-xs text-[#756A6F] dark:text-[#C2B3AA]">
                         ხანგრძლივობა: დაახლოებით {svc.durationMinutes} წთ
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-4 pl-[70px] sm:justify-end sm:pl-0">
                     {siteSettings.showPricesOnPublicSite && (
-                      <span className="text-base font-bold text-[#9E2A4A]">{svc.price} ₾</span>
+                      <span className="text-base font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">{svc.price} ₾</span>
                     )}
                     <button
                       type="button"
@@ -946,7 +979,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       className={`min-h-[40px] rounded-xl border px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
                         inCartQty > 0
                           ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white hover:bg-[#84203C]'
-                          : 'border-[#D9CFC9] bg-white text-[#1E1B1E] hover:border-[#9E2A4A] hover:text-[#9E2A4A]'
+                          : 'border-[#D9CFC9] dark:border-[#3E342F] bg-white dark:bg-[#251F1C] text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9]'
                       }`}
                     >
                       {inCartQty > 0 ? `✓ არჩეულია (×${inCartQty})` : 'არჩევა'}
@@ -964,7 +997,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         firebaseUser={firebaseUser}
         customerProfile={matchedCustomerProfile}
         siteSettings={siteSettings}
-        publicAvailability={publicAvailability}
+        publicAvailability={effectivePublicAvailability}
         cartItems={cartItems}
         step={orderStep}
         onStepChange={setOrderStep}
@@ -986,14 +1019,14 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         }}
       />
 
-      {/* Footer */}
-      <footer className="border-t border-[#EAE3DF] bg-white py-10">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 text-xs text-[#756A6F] sm:flex-row sm:items-center sm:px-6">
-          <div>
-            <p className="text-sm font-bold text-[#1E1B1E]">ეკოNail</p>
+      {/* Footer (Generous bottom & right padding so the bottom-right floating chat bubble never covers copyright) */}
+      <footer className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#161211] pt-10 pb-24">
+        <div className="mx-auto box-border flex max-w-7xl flex-col items-start justify-between gap-4 pl-4 pr-20 text-xs text-[#756A6F] dark:text-[#C2B3AA] sm:flex-row sm:items-center sm:pl-6 sm:pr-24">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">ეკოNail</p>
             <p className="mt-1">მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები</p>
           </div>
-          <p>© {new Date().getFullYear()} ეკოNail. ყველა უფლება დაცულია.</p>
+          <p className="shrink-0">© {new Date().getFullYear()} ეკოNail. ყველა უფლება დაცულია.</p>
         </div>
       </footer>
 
@@ -1004,14 +1037,14 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           onClick={() => setLightboxItem(null)}
         >
           <div
-            className="relative w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl"
+            className="relative w-full max-w-2xl overflow-hidden rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               onClick={() => setLightboxItem(null)}
               aria-label="დახურვა"
-              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-black/80"
+              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-black/80 cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -1023,12 +1056,12 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               />
             </div>
             <div className="p-5 sm:p-6">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#9E2A4A]">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#9E2A4A] dark:text-[#E598AC]">
                 {getPortfolioCategoryLabel(lightboxItem.category)}
               </p>
-              <h3 className="mt-1 text-lg font-bold text-[#1E1B1E]">{lightboxItem.title}</h3>
+              <h3 className="mt-1 text-lg font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">{lightboxItem.title}</h3>
               {lightboxItem.description && (
-                <p className="mt-1.5 text-sm leading-relaxed text-[#574E52]">
+                <p className="mt-1.5 text-sm leading-relaxed text-[#574E52] dark:text-[#C2B3AA]">
                   {lightboxItem.description}
                 </p>
               )}
@@ -1039,7 +1072,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                     setLightboxItem(null);
                     scrollToSection('services');
                   }}
-                  className="rounded-xl bg-[#9E2A4A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#84203C]"
+                  className="rounded-xl bg-[#9E2A4A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#84203C] cursor-pointer"
                 >
                   პროცედურის არჩევა
                 </button>
@@ -1056,31 +1089,33 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           onClick={() => setAuthModalOpen(false)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-3xl bg-white p-6 shadow-2xl sm:p-7"
+            className="w-full max-w-md overflow-hidden rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA] p-6 shadow-2xl sm:p-7"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-[#1E1B1E]">
+              <h3 className="text-lg font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
                 {authTab === 'login' ? 'შესვლა ანგარიშში' : 'ახალი რეგისტრაცია'}
               </h3>
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(false)}
-                className="rounded-lg p-1.5 text-[#756A6F] hover:bg-[#F5F0ED]"
+                className="rounded-lg p-1.5 text-[#756A6F] dark:text-[#C2B3AA] hover:bg-[#F5F0ED] dark:hover:bg-[#251F1C] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[#F5F0ED] p-1">
+            <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[#F5F0ED] dark:bg-[#251F1C] p-1">
               <button
                 type="button"
                 onClick={() => {
                   setAuthTab('login');
                   setAuthError(null);
                 }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
-                  authTab === 'login' ? 'bg-white text-[#1E1B1E] shadow-sm' : 'text-[#6B6166]'
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  authTab === 'login'
+                    ? 'bg-white dark:bg-[#322A26] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-sm'
+                    : 'text-[#6B6166] dark:text-[#C2B3AA]'
                 }`}
               >
                 შესვლა
@@ -1095,8 +1130,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   setAuthPassword('');
                   setAuthError(null);
                 }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
-                  authTab === 'signup' ? 'bg-white text-[#1E1B1E] shadow-sm' : 'text-[#6B6166]'
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  authTab === 'signup'
+                    ? 'bg-white dark:bg-[#322A26] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-sm'
+                    : 'text-[#6B6166] dark:text-[#C2B3AA]'
                 }`}
               >
                 რეგისტრაცია
@@ -1107,23 +1144,23 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               type="button"
               onClick={() => void handleGoogleAuth()}
               disabled={authBusy}
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#DED5D0] bg-white px-4 py-2.5 text-sm font-semibold text-[#1E1B1E] transition-colors hover:bg-[#FAF8F6] disabled:opacity-60"
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-4 py-2.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:bg-[#FAF8F6] dark:hover:bg-[#322A26] disabled:opacity-60 cursor-pointer"
             >
-              <LogIn className="h-4 w-4 text-[#9E2A4A]" />
+              <LogIn className="h-4 w-4 text-[#9E2A4A] dark:text-[#F4B6C9]" />
               <span>Google-ით გაგრძელება</span>
             </button>
 
-            <div className="my-5 flex items-center gap-3 text-xs text-[#9A8E93]">
-              <span className="h-px flex-1 bg-[#EAE3DF]" />
+            <div className="my-5 flex items-center gap-3 text-xs text-[#9A8E93] dark:text-[#8E7F78]">
+              <span className="h-px flex-1 bg-[#EAE3DF] dark:bg-[#322A26]" />
               <span>ან ელ.ფოსტით</span>
-              <span className="h-px flex-1 bg-[#EAE3DF]" />
+              <span className="h-px flex-1 bg-[#EAE3DF] dark:bg-[#322A26]" />
             </div>
 
             <form onSubmit={handleEmailAuthSubmit} className="space-y-3.5">
               {authTab === 'signup' && (
                 <>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#574E52]">
+                    <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                       სახელი და გვარი *
                     </label>
                     <input
@@ -1133,11 +1170,11 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       value={signupName}
                       onChange={(e) => setSignupName(e.target.value)}
                       placeholder="მაგ: გიორგი გიორგაძე"
-                      className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
+                      className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#574E52]">
+                    <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                       მობილურის ნომერი (სავალდებულო) *
                     </label>
                     <input
@@ -1146,12 +1183,12 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       value={signupPhone}
                       onChange={(e) => setSignupPhone(e.target.value)}
                       placeholder="5XX XX XX XX"
-                      className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
+                      className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#574E52]">
+                      <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         ქალაქი
                       </label>
                       <select
@@ -1161,7 +1198,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                           const dist = GEORGIA_DISTRICTS.find((d) => d.city === e.target.value);
                           setSignupDistrict(dist?.name || '');
                         }}
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3 py-2 text-xs outline-none focus:border-[#9E2A4A]"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3 py-2 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                       >
                         {GEORGIA_CITIES.map((c) => (
                           <option key={c.name} value={c.name}>
@@ -1171,7 +1208,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#574E52]">
+                      <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         უბანი
                       </label>
                       <input
@@ -1179,7 +1216,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                         value={signupDistrict}
                         onChange={(e) => setSignupDistrict(e.target.value)}
                         placeholder="მაგ: საბურთალო"
-                        className="w-full rounded-xl border border-[#DED5D0] px-3 py-2 text-xs outline-none focus:border-[#9E2A4A]"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3 py-2 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                       />
                     </div>
                   </div>
@@ -1187,7 +1224,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               )}
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#574E52]">
+                <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                   ელ.ფოსტა *
                 </label>
                 <input
@@ -1197,12 +1234,12 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
                   placeholder="name@example.com"
-                  className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
+                  className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#574E52]">
+                <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                   პაროლი *
                 </label>
                 <input
@@ -1213,14 +1250,14 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
                   placeholder="მინიმუმ 6 სიმბოლო"
-                  className="w-full rounded-xl border border-[#DED5D0] px-3.5 py-2.5 text-sm outline-none focus:border-[#9E2A4A]"
+                  className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                 />
               </div>
 
               {authError && (
                 <p
                   role="alert"
-                  className="w-full max-w-full whitespace-normal rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium leading-relaxed text-rose-700 [overflow-wrap:anywhere] [word-break:break-word]"
+                  className="w-full max-w-full whitespace-normal rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-transparent dark:border-rose-800/70 px-3 py-2 text-xs font-medium leading-relaxed text-rose-700 dark:text-rose-200 [overflow-wrap:anywhere] [word-break:break-word]"
                 >
                   {authError}
                 </p>
@@ -1229,7 +1266,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               <button
                 type="submit"
                 disabled={authBusy}
-                className="w-full rounded-xl bg-[#9E2A4A] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
+                className="w-full rounded-xl bg-[#9E2A4A] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60 cursor-pointer"
               >
                 {authBusy
                   ? 'მიმდინარეობს...'
@@ -1278,18 +1315,18 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+            className="w-full max-w-sm rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-6 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[#F8EAEF] text-[#9E2A4A] flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl bg-[#F8EAEF] dark:bg-[#3A202B] text-[#9E2A4A] dark:text-[#F4B6C9] flex items-center justify-center shrink-0">
                 <ShoppingBag className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-[#1E1B1E]">
+                <h3 className="text-sm font-extrabold text-[#1E1B1E] dark:text-[#F5EFEA]">
                   პროცედურა უკვე კალათაშია
                 </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#574E52]">
+                <p className="mt-1.5 text-xs leading-relaxed text-[#574E52] dark:text-[#C2B3AA]">
                   „{duplicateConfirmService.name}“ უკვე არჩეული გაქვთ. დარწმუნებული ხართ, რომ კიდევ ერთის დამატება გსურთ (მაგ. მეორე ადამიანისთვის)?
                 </p>
               </div>
@@ -1308,7 +1345,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDuplicateConfirmService(null)}
-                className="min-h-[44px] rounded-xl border border-[#DED5D0] bg-white px-4 py-2.5 text-xs font-semibold text-[#574E52] hover:bg-[#FAF8F6] cursor-pointer"
+                className="min-h-[44px] rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-4 py-2.5 text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA] hover:bg-[#FAF8F6] dark:hover:bg-[#322A26] cursor-pointer"
               >
                 ✕ არა
               </button>
@@ -1343,17 +1380,20 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         />
       )}
 
-      {/* Public Floating AI Consultant Chat Widget (strictly public data only) */}
+      {/* Public Floating AI Consultant & Direct Chat Widget */}
       <PublicAiConsultantWidget
         publicAiConfig={publicAiConfig}
         siteSettings={siteSettings}
+        workingHoursLabel={resolvedWorkingHours.label}
         services={visibleServices}
         posts={visiblePosts}
         customerProfile={matchedCustomerProfile}
         customerDisplayName={firebaseUser?.displayName || ''}
+        firebaseUser={firebaseUser}
         geminiModel={geminiModel}
         isAdmin={effectiveIsAdmin}
         onConfirmAiBooking={onSubmitAiChatBooking}
+        onOpenAuthModal={() => openAuthModal('login')}
       />
     </div>
   );

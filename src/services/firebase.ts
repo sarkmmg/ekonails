@@ -350,8 +350,8 @@ async function signInWithGoogleNative(
 }
 
 export async function signInWithGoogle(
-  requestCalendarScope = true,
-  requestDriveScope = true
+  requestCalendarScope = false,
+  requestDriveScope = false
 ): Promise<{
   user: User | null;
   accessToken: string | null;

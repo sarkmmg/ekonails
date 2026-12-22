@@ -1063,7 +1063,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
               ამ ფილტრით საიტიდან შეკვეთები არ მოიძებნა.
             </div>
           ) : (
-            <div className="grid gap-3.5 md:grid-cols-2">
+            <div className="grid gap-3.5 md:grid-cols-2 min-w-0 max-w-full">
               {filteredBookings.map((booking) => {
                 const st = BOOKING_STATUS_LABEL[booking.status] || BOOKING_STATUS_LABEL.pending;
                 const bookingPhoneKey = normalizePhoneKey(booking.customerPhone);
@@ -1080,55 +1080,57 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                 return (
                   <div
                     key={booking.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                    className="flex flex-col justify-between min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <ClientAvatar
-                            client={bookingAvatarSource}
-                            name={booking.customerName}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1 basis-[180px]">
+                          <div className="shrink-0">
+                            <ClientAvatar
+                              client={bookingAvatarSource}
+                              name={booking.customerName}
+                              size="sm"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <h3 className="text-sm font-bold text-slate-900 dark:text-white break-words leading-snug">
                                 {booking.customerName}
                               </h3>
                               {booking.source === 'ai_chat' && (
-                                <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800">
+                                <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800 shrink-0 whitespace-nowrap">
                                   🤖 AI ჩატი
                                 </span>
                               )}
                               {booking.isGuest && (
-                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300 shrink-0 whitespace-nowrap">
                                   სტუმარი
                                 </span>
                               )}
                               {booking.editedByAdmin && booking.status !== 'modified' && (
-                                <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800">
+                                <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800 shrink-0 whitespace-nowrap">
                                   ✏️ კორექტირებული
                                 </span>
                               )}
                             </div>
                             <a
                               href={`tel:${booking.customerPhone.replace(/\s+/g, '')}`}
-                              className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
+                              className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline break-all"
                             >
-                              <Phone className="h-3 w-3" />
+                              <Phone className="h-3 w-3 shrink-0" />
                               <span>{booking.customerPhone}</span>
                             </a>
                           </div>
                         </div>
                         <span
-                          className={`shrink-0 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}
+                          className={`shrink-0 max-w-full rounded-lg border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${st.cls}`}
                         >
                           {st.label}
                         </span>
                       </div>
 
-                      <div className="mt-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-                        <p>
+                      <div className="mt-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+                        <p className="min-w-0 break-words [overflow-wrap:anywhere]">
                           <span className="font-semibold text-slate-800 dark:text-slate-100">
                             მომსახურება:
                           </span>{' '}
@@ -1136,7 +1138,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                           {booking.durationMinutes ? ` · ~${booking.durationMinutes} წთ` : ''}
                           {booking.servicePrice > 0 ? ` (${booking.servicePrice} ₾)` : ''}
                         </p>
-                        <p>
+                        <p className="min-w-0 break-words [overflow-wrap:anywhere]">
                           <span className="font-semibold text-slate-800 dark:text-slate-100">
                             თარიღი და დრო:
                           </span>{' '}
@@ -1145,7 +1147,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                             ? 'დრო დასაზუსტებელია'
                             : booking.time}
                         </p>
-                        <p>
+                        <p className="min-w-0 break-words [overflow-wrap:anywhere]">
                           <span className="font-semibold text-slate-800 dark:text-slate-100">
                             მისამართი:
                           </span>{' '}
@@ -1154,12 +1156,12 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                             .join(', ')}
                         </p>
                         {booking.note && (
-                          <p className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                          <p className="min-w-0 break-words [overflow-wrap:anywhere] rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                             შენიშვნა: {booking.note}
                           </p>
                         )}
                         {booking.adminComment && (
-                          <p className="rounded-lg border border-sky-200/80 bg-sky-50/70 px-2.5 py-1.5 text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-200">
+                          <p className="min-w-0 break-words [overflow-wrap:anywhere] rounded-lg border border-sky-200/80 bg-sky-50/70 px-2.5 py-1.5 text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-200">
                             <span className="font-semibold">ადმინის კომენტარი:</span>{' '}
                             {booking.adminComment}
                           </p>

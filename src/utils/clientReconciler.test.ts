@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildClientDeletionKeys,
   migrateVitaToVika,
   reconcileClientsFromAppointments,
 } from './clientReconciler';
+import { mergeCustomerProfilesIntoClients } from './customerProfilesMerge';
 import {
   createDefaultAppointments,
   createDefaultClients,
@@ -148,4 +150,54 @@ test('enrichDirectoryClients counts visits accurately via clientName fallback wh
   const enriched = enrichDirectoryClients([client], [aptWithStaleId], settings, '2026-12-21');
   assert.equal(enriched.length, 1);
   assert.equal(enriched[0].visitCount, 1);
+});
+
+test('deletedClientKeys prevents client resurrection by reconcileClientsFromAppointments and mergeCustomerProfilesIntoClients', () => {
+  const baseClients = createDefaultClients('uid-1');
+  const vika = baseClients.find((c) => c.id === 'cli-vika')!;
+  const deletedKeys = buildClientDeletionKeys({
+    id: vika.id,
+    name: vika.name,
+    phone: vika.phone,
+    customerUid: 'cust-uid-vika',
+  });
+
+  const remainingClients = baseClients.filter((c) => c.id !== vika.id);
+  const apts = createDefaultAppointments('uid-1');
+
+  const reconciled = reconcileClientsFromAppointments(
+    remainingClients,
+    apts,
+    'uid-1',
+    '2026-12-21',
+    deletedKeys
+  );
+  assert.equal(
+    reconciled.clients.some((c) => c.id === 'cli-vika' || c.name === 'ვიკა'),
+    false
+  );
+
+  const merged = mergeCustomerProfilesIntoClients(
+    reconciled.clients,
+    [
+      {
+        uid: 'cust-uid-vika',
+        name: 'ვიკა',
+        phone: vika.phone,
+        email: 'vika@example.com',
+        city: 'თბილისი',
+        district: 'ვაკე',
+        address: '',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+    'uid-1',
+    {},
+    deletedKeys
+  );
+  assert.equal(
+    merged.some((c) => c.customerUid === 'cust-uid-vika' || c.name === 'ვიკა'),
+    false
+  );
 });

@@ -10,6 +10,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
@@ -304,6 +305,8 @@ export function subscribePublicSiteSettings(
       const next = sanitizePublicSiteSettings({
         showPricesOnPublicSite: Boolean(data.showPricesOnPublicSite),
         allowGuestBooking: Boolean(data.allowGuestBooking),
+        workStart: typeof data.workStart === 'string' ? data.workStart : undefined,
+        workEnd: typeof data.workEnd === 'string' ? data.workEnd : undefined,
         updatedAt: timestampToIso(data.updatedAt),
       });
       saveCachedPublicSiteSettings(next);
@@ -330,6 +333,8 @@ export async function savePublicSiteSettingsCloud(
       {
         showPricesOnPublicSite: sanitized.showPricesOnPublicSite,
         allowGuestBooking: sanitized.allowGuestBooking,
+        ...(sanitized.workStart ? { workStart: sanitized.workStart } : {}),
+        ...(sanitized.workEnd ? { workEnd: sanitized.workEnd } : {}),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -339,6 +344,69 @@ export async function savePublicSiteSettingsCloud(
       updatedAt: new Date().toISOString(),
     };
   } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+const SITE_WORK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export async function savePublicWorkingHoursCloud(
+  workStart: string,
+  workEnd: string,
+  fallbackSiteSettings?: PublicSiteSettings
+): Promise<{ workStart: string; workEnd: string } | null> {
+  const cleanStart = String(workStart || '').trim();
+  const cleanEnd = String(workEnd || '').trim();
+  if (!SITE_WORK_TIME_RE.test(cleanStart) || !SITE_WORK_TIME_RE.test(cleanEnd)) {
+    return null;
+  }
+
+  const cached = loadCachedPublicSiteSettings();
+  saveCachedPublicSiteSettings({
+    ...cached,
+    workStart: cleanStart,
+    workEnd: cleanEnd,
+  });
+
+  const { db } = getFirebaseInstances();
+  if (!db) return { workStart: cleanStart, workEnd: cleanEnd };
+
+  const path = 'config/site_settings';
+  const ref = doc(db, 'config', 'site_settings');
+  try {
+    await updateDoc(ref, {
+      workStart: cleanStart,
+      workEnd: cleanEnd,
+      updatedAt: serverTimestamp(),
+    });
+    return { workStart: cleanStart, workEnd: cleanEnd };
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        const base = fallbackSiteSettings ?? cached;
+        await setDoc(
+          ref,
+          {
+            showPricesOnPublicSite: Boolean(base.showPricesOnPublicSite),
+            allowGuestBooking: Boolean(base.allowGuestBooking),
+            workStart: cleanStart,
+            workEnd: cleanEnd,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return { workStart: cleanStart, workEnd: cleanEnd };
+      } catch (createErr) {
+        if (isFirestoreOfflineError(createErr)) {
+          return { workStart: cleanStart, workEnd: cleanEnd };
+        }
+        handleFirestoreError(createErr, OperationType.WRITE, path);
+      }
+    }
+    if (isFirestoreOfflineError(error)) {
+      return { workStart: cleanStart, workEnd: cleanEnd };
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -551,6 +619,112 @@ export async function saveSharedHomeBaseCloud(
     return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+const DELETED_CLIENT_IDS_STORAGE_KEY = 'ekonails_deleted_client_ids_v1';
+
+export function sanitizeDeletedClientIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 128);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 500) break;
+  }
+  return out;
+}
+
+export function loadStoredDeletedClientIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_CLIENT_IDS_STORAGE_KEY);
+    if (!raw) return [];
+    return sanitizeDeletedClientIds(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredDeletedClientIds(ids: string[]): string[] {
+  const clean = sanitizeDeletedClientIds(ids);
+  try {
+    localStorage.setItem(DELETED_CLIENT_IDS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function subscribeSharedDeletedClientIds(
+  onIds: (ids: string[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onIds(loadStoredDeletedClientIds());
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'ekonails_shared', 'state'),
+    (snap) => {
+      if (!snap.exists()) {
+        onIds(loadStoredDeletedClientIds());
+        return;
+      }
+      const data = snap.data() as Record<string, unknown> | undefined;
+      if (!data || !Array.isArray(data.deletedClientIds)) {
+        onIds(loadStoredDeletedClientIds());
+        return;
+      }
+      const clean = saveStoredDeletedClientIds(data.deletedClientIds as string[]);
+      onIds(clean);
+    },
+    (err) => {
+      onIds(loadStoredDeletedClientIds());
+      if (isFirestoreOfflineError(err)) return;
+      if (onError) onError(err as Error);
+    }
+  );
+}
+
+export async function saveSharedDeletedClientIdsCloud(ids: string[]): Promise<string[]> {
+  const clean = saveStoredDeletedClientIds(ids);
+  const { db } = getFirebaseInstances();
+  if (!db) return clean;
+  const path = 'ekonails_shared/state';
+  try {
+    await setDoc(
+      doc(db, 'ekonails_shared', 'state'),
+      {
+        deletedClientIds: clean,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return clean;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return clean;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCustomerProfileCloud(uid: string): Promise<void> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) return;
+  const { db } = getFirebaseInstances();
+  if (!db) return;
+  const path = `customer_profiles/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'customer_profiles', cleanUid));
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return;
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -852,6 +1026,11 @@ function mapCustomerProfileDoc(uid: string, data: Record<string, unknown>): Cust
         : undefined,
     hiddenOrderIdsOnMain: sanitizeOrderIdList(data.hiddenOrderIdsOnMain),
     hiddenOrderIdsByCustomer: sanitizeOrderIdList(data.hiddenOrderIdsByCustomer),
+    isOnline: typeof data.isOnline === 'boolean' ? data.isOnline : undefined,
+    lastSeenAt:
+      typeof data.lastSeenAt === 'number' && Number.isFinite(data.lastSeenAt)
+        ? data.lastSeenAt
+        : null,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
   };
@@ -981,6 +1160,30 @@ export async function updateCustomerHiddenOrdersCloud(
     await setDoc(ref, payload, { merge: true });
   } catch (err) {
     console.warn(`[CustomerProfile] hidden orders update skipped for ${uid}:`, err);
+  }
+}
+
+export async function updateCustomerPresenceCloud(
+  uid: string,
+  isOnline: boolean
+): Promise<void> {
+  const { db } = getFirebaseInstances();
+  if (!db || !uid) return;
+  const ref = doc(db, 'customer_profiles', uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await setDoc(
+      ref,
+      {
+        isOnline,
+        lastSeenAt: Date.now(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // Ignore transient offline/unmount presence write failures
   }
 }
 

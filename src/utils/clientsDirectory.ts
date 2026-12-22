@@ -1,9 +1,10 @@
 import { Appointment, Client, UserSettings } from '../types';
 import { normalizePhoneKey } from './phoneMatch';
+import { isCustomerOnline } from './presence';
 import { getClientRenewalStatus } from './smartScheduling';
 
 export type ClientDirectoryStatus = 'due' | 'active' | 'new';
-export type ClientStatusFilter = 'all' | ClientDirectoryStatus;
+export type ClientStatusFilter = 'all' | 'online' | ClientDirectoryStatus;
 export type ClientSortKey = 'name' | 'lastVisit' | 'visitCount';
 export type ClientViewMode = 'cards' | 'list' | 'table';
 
@@ -16,6 +17,7 @@ export interface EnrichedDirectoryClient {
   directoryStatus: ClientDirectoryStatus;
   statusLabelKa: string;
   isOverdue: boolean;
+  isOnline: boolean;
   districtLabel: string;
   fullAddress: string;
   appointments: Appointment[];
@@ -69,7 +71,8 @@ export function enrichDirectoryClients(
   clients: Client[],
   appointments: Appointment[],
   settings: Pick<UserSettings, 'recurringMinDays' | 'recurringMaxDays'>,
-  todayIso: string
+  todayIso: string,
+  nowMs: number = Date.now()
 ): EnrichedDirectoryClient[] {
   const nonCancelled = appointments.filter((a) => a.status !== 'cancelled');
 
@@ -167,6 +170,7 @@ export function enrichDirectoryClients(
       directoryStatus,
       statusLabelKa: DIRECTORY_STATUS_LABELS[directoryStatus],
       isOverdue: renewal.isOverdue,
+      isOnline: isCustomerOnline(client, nowMs),
       districtLabel: getClientDistrictFilterKey(client),
       fullAddress: formatClientAddressLine(client),
       appointments: clientAppointments,
@@ -188,12 +192,14 @@ export function computeDirectoryStatusCounts(
 ): Record<ClientStatusFilter, number> {
   const counts: Record<ClientStatusFilter, number> = {
     all: items.length,
+    online: 0,
     due: 0,
     active: 0,
     new: 0,
   };
   for (const item of items) {
     counts[item.directoryStatus] += 1;
+    if (item.isOnline) counts.online += 1;
   }
   return counts;
 }
@@ -207,7 +213,9 @@ export function filterAndSortDirectoryClients(
   const districtFilter = options.district.trim().toLowerCase();
 
   const filtered = items.filter((item) => {
-    if (options.status !== 'all' && item.directoryStatus !== options.status) {
+    if (options.status === 'online') {
+      if (!item.isOnline) return false;
+    } else if (options.status !== 'all' && item.directoryStatus !== options.status) {
       return false;
     }
 

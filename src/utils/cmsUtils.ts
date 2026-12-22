@@ -73,12 +73,24 @@ export const DEFAULT_PUBLIC_SITE_SETTINGS: PublicSiteSettings = {
   allowGuestBooking: false,
 };
 
+const PUBLIC_WORK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export function sanitizePublicSiteSettings(
   raw: Partial<PublicSiteSettings> | null | undefined
 ): PublicSiteSettings {
+  const workStart =
+    typeof raw?.workStart === 'string' && PUBLIC_WORK_TIME_RE.test(raw.workStart.trim())
+      ? raw.workStart.trim()
+      : undefined;
+  const workEnd =
+    typeof raw?.workEnd === 'string' && PUBLIC_WORK_TIME_RE.test(raw.workEnd.trim())
+      ? raw.workEnd.trim()
+      : undefined;
   return {
     showPricesOnPublicSite: raw?.showPricesOnPublicSite === true,
     allowGuestBooking: raw?.allowGuestBooking === true,
+    ...(workStart ? { workStart } : {}),
+    ...(workEnd ? { workEnd } : {}),
     ...(typeof raw?.updatedAt === 'string' && raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
   };
 }

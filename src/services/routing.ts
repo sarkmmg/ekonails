@@ -128,6 +128,39 @@ export async function reverseGeocodeCoords(
   lat: number,
   lng: number
 ): Promise<ReverseGeocodeResult> {
+  // 1. Try server-side Maps proxy first (works whenever GOOGLE_MAPS_API_KEY is configured on server)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch('/api/maps/reverse-geocode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lat, lng }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          configured?: boolean;
+          result?: { address?: string; city?: string; district?: string } | null;
+        };
+        if (data.configured && data.result && (data.result.address || data.result.city || data.result.district)) {
+          return {
+            address: (data.result.address || '').slice(0, 240),
+            city: (data.result.city || '').slice(0, 80),
+            district: (data.result.district || '').slice(0, 80),
+            source: 'google',
+          };
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Static/APK or offline environment — continue to client key or offline fallback
+  }
+
+  // 2. Try direct client key if configured (e.g., Capacitor Android APK)
   const clientKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim();
 
   if (isClientMapsKeyConfigured(clientKey) && clientKey) {

@@ -1081,6 +1081,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   {summary.travelCost} {ka.units.gel}
                 </span>
               </div>
+              {summary.hasHomeBase && summary.returnLeg && summary.returnLeg.distanceKm > 0 && (
+                <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0 text-[11.5px] text-on-surface-variant/85 pt-0.5">
+                  <span>მათ შორის უკან გზა (🏠 სახლი)</span>
+                  <span className="tabular-nums whitespace-nowrap font-medium">
+                    {summary.returnLeg.distanceKm} {ka.units.km} · {summary.returnLeg.durationMinutes}{' '}
+                    {ka.units.min}
+                  </span>
+                </div>
+              )}
             </div>
 
             {!summary.hasHomeBase && (

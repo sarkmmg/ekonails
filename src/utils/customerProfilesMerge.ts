@@ -86,9 +86,31 @@ export function mergeCustomerProfilesIntoClients(
   baseClients: Client[],
   customerProfiles: CustomerProfile[],
   ownerId: string,
-  waAvatarsByPhone: WaAvatarCacheMap = {}
+  waAvatarsByPhone: WaAvatarCacheMap = {},
+  deletedKeys?: ReadonlySet<string> | null
 ): Client[] {
-  const result: Client[] = baseClients.map((c) => ({ ...c }));
+  const isDeleted = (candidate: {
+    id?: string;
+    customerUid?: string;
+    phone?: string;
+    email?: string;
+  }): boolean => {
+    if (!deletedKeys || deletedKeys.size === 0) return false;
+    if (candidate.id && deletedKeys.has(candidate.id)) return true;
+    if (candidate.customerUid) {
+      if (deletedKeys.has(`uid:${candidate.customerUid}`)) return true;
+      if (deletedKeys.has(makeWebsiteClientId(candidate.customerUid))) return true;
+    }
+    const pk = normalizePhoneKey(candidate.phone);
+    if (pk && deletedKeys.has(`phone:${pk}`)) return true;
+    const ek = normalizeEmailKey(candidate.email);
+    if (ek && deletedKeys.has(`email:${ek}`)) return true;
+    return false;
+  };
+
+  const result: Client[] = baseClients
+    .filter((c) => !isDeleted(c))
+    .map((c) => ({ ...c }));
 
   const byCustomerUid = new Map<string, number>();
   const byPhoneKey = new Map<string, number>();
@@ -113,6 +135,16 @@ export function mergeCustomerProfilesIntoClients(
   for (const profile of customerProfiles) {
     const uid = String(profile.uid || '').trim();
     if (!uid) continue;
+    if (
+      isDeleted({
+        id: makeWebsiteClientId(uid),
+        customerUid: uid,
+        phone: profile.phone,
+        email: profile.email,
+      })
+    ) {
+      continue;
+    }
 
     const phoneKey = normalizePhoneKey(profile.phone);
     const emailKey = normalizeEmailKey(profile.email);
@@ -184,6 +216,8 @@ export function mergeCustomerProfilesIntoClients(
           profileWhatsappAvatar ||
           '',
         photoURL: profilePhotoUrl || existing.photoURL || '',
+        isOnline: profile.isOnline,
+        lastSeenAt: profile.lastSeenAt ?? existing.lastSeenAt ?? null,
       };
 
       result[matchIdx] = merged;
@@ -211,6 +245,8 @@ export function mergeCustomerProfilesIntoClients(
         customAvatar: profileCustomAvatar,
         ...(profileWhatsappAvatar ? { avatarDataUrl: profileWhatsappAvatar } : {}),
         photoURL: profilePhotoUrl,
+        isOnline: profile.isOnline,
+        lastSeenAt: profile.lastSeenAt ?? null,
         createdAt: profile.createdAt || new Date().toISOString(),
         updatedAt: profile.updatedAt || profile.createdAt || new Date().toISOString(),
       };

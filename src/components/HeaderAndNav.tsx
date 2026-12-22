@@ -24,7 +24,6 @@ import { ka } from '../locales/ka';
 import { getCurrentAppVersion } from '../services/updater';
 import { isNativePlatformSafe } from '../utils/platform';
 import { EkoLogo } from './EkoLogo';
-import { GeorgianKeyboardTogglePill } from './GeorgianKeyboardController';
 
 interface TopBarProps {
   theme: ThemeMode;
@@ -40,12 +39,14 @@ interface TopBarProps {
   onSyncClick: () => void;
   isAssistantOpen: boolean;
   onToggleAssistant: () => void;
+  unreadDirectCount?: number;
+  onOpenPublicWebsite?: () => void;
 }
 
 /**
  * Mobile TopBar (< 768px ONLY).
  * Hidden on md+ (md:hidden) where the full-height Left Studio Sidebar owns brand, actions & account state.
- * Clean mobile layout: [☰] [logo]      [✨] [☀️/🌙] [⚙️]
+ * Clean mobile layout: [☰] [logo]      [🌐 მთავარი საიტი (Web only)] [✨] [☀️/🌙] [⚙️]
  */
 export const TopBar: React.FC<TopBarProps> = ({
   theme,
@@ -61,6 +62,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSyncClick,
   isAssistantOpen,
   onToggleAssistant,
+  unreadDirectCount = 0,
+  onOpenPublicWebsite,
 }) => {
   const syncLabel = !isOnline
     ? ka.app.syncOffline
@@ -87,7 +90,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-on-surface truncate">
+            <h1 className="text-[15px] min-[390px]:text-[17px] sm:text-lg font-bold tracking-tight text-on-surface truncate">
               {settingsTitle || ka.settings.title}
             </h1>
           </div>
@@ -116,13 +119,27 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!isNativePlatformSafe() && onOpenPublicWebsite && (
+            <button
+              type="button"
+              onClick={onOpenPublicWebsite}
+              title="მთავარი საიტი"
+              aria-label="მთავარი საიტი"
+              data-testid="mobile-topbar-public-site-btn"
+              className="h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-surface-card border border-outline flex items-center justify-center gap-1.5 text-xs font-semibold text-on-surface hover:border-primary/50 hover:text-primary-deep transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+            >
+              <Globe className="w-4 h-4 text-primary-deep shrink-0" />
+              <span className="hidden min-[380px]:inline">მთავარი საიტი</span>
+            </button>
+          )}
+
           {isSettingsOpen && (
             <button
               type="button"
               onClick={onOpenMobileDrawer}
               aria-label="მენიუს გახსნა"
               data-testid="mobile-drawer-open-settings-btn"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -134,20 +151,25 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label={ka.assistant.launcherAria}
             title={ka.assistant.title}
             data-testid="mobile-topbar-ai-btn"
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+            className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
               isAssistantOpen
                 ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-sm'
                 : 'bg-surface-card border-outline text-primary-deep hover:bg-surface-variant'
             }`}
           >
             <Sparkles className="w-[18px] h-[18px]" />
+            {unreadDirectCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center ring-2 ring-surface tabular-nums">
+                {unreadDirectCount > 9 ? '9+' : unreadDirectCount}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={ka.nav.toggleTheme}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
           >
             {theme === 'dark' ? (
               <Sun className="w-[18px] h-[18px]" />
@@ -162,7 +184,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={onSyncClick || onOpenSettings}
               aria-label={`${ka.nav.settings} (${syncLabel})`}
               title={`${ka.nav.settings} • ${syncLabel}`}
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors cursor-pointer"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
             >
               <Settings className="w-[18px] h-[18px]" />
               <span
@@ -189,7 +211,7 @@ export interface UnifiedNavProps {
   onOpenBackupDirect: () => void;
   isSettingsOpen: boolean;
   settingsSubPage: SettingsSubPage;
-  activeSettingsFocus?: 'services' | 'backup' | null;
+  activeSettingsFocus?: 'services' | 'backup' | 'homeBase' | null;
   isAssistantOpen: boolean;
   onToggleAssistant: () => void;
   theme: ThemeMode;
@@ -489,21 +511,17 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         </nav>
       </div>
 
-      {/* Bottom Footer: Georgian keyboard toggle (desktop/web/TV/Tesla wide screens ONLY), Public Website toggle (Web only), Google account status, theme toggle, app version */}
+      {/* Bottom Footer: Public Website switch (Web only), Google account status, theme toggle, app version */}
       <div className="pt-3 mt-3 border-t border-outline space-y-2 shrink-0">
-        {!isNativePlatformSafe() && (
-          <div className="hidden md:block">
-            <GeorgianKeyboardTogglePill variant="sidebar" />
-          </div>
-        )}
-        {onOpenPublicWebsite && (
+        {!isNativePlatformSafe() && onOpenPublicWebsite && (
           <button
             type="button"
             onClick={wrap(onOpenPublicWebsite)}
+            data-testid="drawer-public-site-btn"
             className="w-full h-9 px-2.5 rounded-xl border border-outline bg-surface-variant/70 hover:bg-primary-container/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Globe className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-            <span>საჯარო საიტი</span>
+            <span>მთავარი საიტი</span>
           </button>
         )}
         <div className="flex items-center justify-between gap-2">
@@ -635,8 +653,8 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
       aria-label="ქვედა ნავიგაცია"
       className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-surface-card/95 backdrop-blur-md border-t border-outline pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))]"
     >
-      <div className="max-w-md mx-auto h-12 px-0.5 flex items-center justify-between gap-0">
-        <div className="flex-1 min-w-0 flex items-center">
+      <div className="max-w-md mx-auto h-12 px-1.5 flex items-center justify-between gap-1">
+        <div className="flex-1 min-w-0 flex items-center gap-1.5 pr-1">
           {leftItems.map((item) => {
             const Icon = item.icon;
             const active = !isSettingsOpen && activeTab === item.id;
@@ -646,13 +664,13 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={`${
-                  item.id === 'clients' ? 'flex-[1.25]' : 'flex-[0.85]'
-                } min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
+                  item.id === 'clients' ? 'flex-[1.35]' : 'flex-[0.85]'
+                } min-w-0 px-1 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <Icon className="w-[19px] h-[19px] shrink-0" />
-                <span className="text-[9.5px] tracking-tighter leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span className="text-[9px] min-[375px]:text-[9.5px] tracking-tighter leading-tight font-semibold whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>
@@ -661,7 +679,7 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
         </div>
 
         {/* Elevated Center + FAB — neatly proportioned for the compact bar */}
-        <div className="w-[52px] shrink-0 flex items-center justify-center">
+        <div className="w-[50px] shrink-0 flex items-center justify-center">
           <button
             type="button"
             onClick={onOpenNewBooking}
@@ -673,7 +691,7 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
         </div>
 
         {/* Cleanly separated right slots ("ჩაწერები" and "სტატისტიკა") */}
-        <div className="flex-1 min-w-0 flex items-center">
+        <div className="flex-1 min-w-0 flex items-center gap-1.5 pl-1">
           {rightItems.map((item) => {
             const Icon = item.icon;
             const active = !isSettingsOpen && activeTab === item.id;
@@ -682,12 +700,12 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex-1 min-w-0 px-0 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
+                className={`flex-1 min-w-0 px-1 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <Icon className="w-[19px] h-[19px] shrink-0" />
-                <span className="text-[9.5px] tracking-tighter leading-tight font-semibold whitespace-nowrap truncate max-w-full">
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span className="text-[9px] min-[375px]:text-[9.5px] tracking-tighter leading-tight font-semibold whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>

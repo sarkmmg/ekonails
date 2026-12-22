@@ -94,11 +94,13 @@
 
 @layer base {
   html,
-  body {
+  body,
+  #root {
     font-family: var(--font-sans);
     background-color: var(--eko-surface);
     color: var(--eko-on-surface);
     overflow-x: clip;
+    max-width: 100%;
   }
 
   .tabular-nums {

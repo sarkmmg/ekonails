@@ -6,6 +6,7 @@ import {
   convertLatinTextToGeorgian,
   isEligibleGeorgianInput,
   loadGeorgianKeyboardEnabled,
+  resolveLatinCharFromKeyboardEvent,
   saveGeorgianKeyboardEnabled,
 } from '../utils/georgianKeyboard';
 
@@ -91,6 +92,12 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
   enabledRef.current = enabled;
 
   const activeInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const savedInputAttrsRef = useRef<
+    WeakMap<
+      HTMLInputElement | HTMLTextAreaElement,
+      { autocapitalize: string | null; autocorrect: string | null; spellcheck: string | null }
+    >
+  >(new WeakMap());
   const handledKeydownAtRef = useRef<number>(0);
   const lastKnownValuesRef = useRef<WeakMap<HTMLInputElement | HTMLTextAreaElement, string>>(
     new WeakMap()
@@ -98,15 +105,49 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
   const isDispatchingSyntheticRef = useRef<boolean>(false);
   const [badgeRect, setBadgeRect] = useState<FloatingBadgeRect | null>(null);
 
-  const setEnabled = useCallback((next: boolean) => {
-    setEnabledState(next);
-    enabledRef.current = next;
-    saveGeorgianKeyboardEnabled(next);
-    const active = activeInputRef.current;
-    if (active) {
-      lastKnownValuesRef.current.set(active, active.value);
-    }
-  }, []);
+  const syncInputCapitalizeAttrs = useCallback(
+    (el: HTMLInputElement | HTMLTextAreaElement | null, isGeorgianActive: boolean) => {
+      if (!el) return;
+      if (isGeorgianActive) {
+        if (!savedInputAttrsRef.current.has(el)) {
+          savedInputAttrsRef.current.set(el, {
+            autocapitalize: el.getAttribute('autocapitalize'),
+            autocorrect: el.getAttribute('autocorrect'),
+            spellcheck: el.getAttribute('spellcheck'),
+          });
+        }
+        el.setAttribute('autocapitalize', 'none');
+        el.setAttribute('autocorrect', 'off');
+        el.setAttribute('spellcheck', 'false');
+      } else {
+        const orig = savedInputAttrsRef.current.get(el);
+        if (orig) {
+          if (orig.autocapitalize === null) el.removeAttribute('autocapitalize');
+          else el.setAttribute('autocapitalize', orig.autocapitalize);
+          if (orig.autocorrect === null) el.removeAttribute('autocorrect');
+          else el.setAttribute('autocorrect', orig.autocorrect);
+          if (orig.spellcheck === null) el.removeAttribute('spellcheck');
+          else el.setAttribute('spellcheck', orig.spellcheck);
+          savedInputAttrsRef.current.delete(el);
+        }
+      }
+    },
+    []
+  );
+
+  const setEnabled = useCallback(
+    (next: boolean) => {
+      setEnabledState(next);
+      enabledRef.current = next;
+      saveGeorgianKeyboardEnabled(next);
+      const active = activeInputRef.current;
+      if (active) {
+        lastKnownValuesRef.current.set(active, active.value);
+        syncInputCapitalizeAttrs(active, next);
+      }
+    },
+    [syncInputCapitalizeAttrs]
+  );
 
   const toggle = useCallback(() => {
     setEnabled(!enabledRef.current);
@@ -182,10 +223,12 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
 
       if (!enabledRef.current) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-      if (!e.key || e.key.length !== 1) return;
 
-      const mapped = convertLatinCharToGeorgian(e.key);
-      if (mapped === e.key) return;
+      const latinChar = resolveLatinCharFromKeyboardEvent(e);
+      if (!latinChar) return;
+
+      const mapped = convertLatinCharToGeorgian(latinChar);
+      if (mapped === latinChar) return;
 
       e.preventDefault();
       handledKeydownAtRef.current = performance.now();
@@ -246,9 +289,13 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
     };
 
     const onFocusIn = (e: FocusEvent) => {
+      if (activeInputRef.current && activeInputRef.current !== e.target) {
+        syncInputCapitalizeAttrs(activeInputRef.current, false);
+      }
       if (isEligibleGeorgianInput(e.target)) {
         activeInputRef.current = e.target;
         lastKnownValuesRef.current.set(e.target, e.target.value);
+        syncInputCapitalizeAttrs(e.target, enabledRef.current);
         updateBadgePosition();
       } else {
         activeInputRef.current = null;
@@ -257,11 +304,16 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
     };
 
     const onFocusOut = () => {
+      const prevEl = activeInputRef.current;
       window.setTimeout(() => {
         const current = document.activeElement;
+        if (prevEl && prevEl !== current) {
+          syncInputCapitalizeAttrs(prevEl, false);
+        }
         if (isEligibleGeorgianInput(current)) {
           activeInputRef.current = current;
           lastKnownValuesRef.current.set(current, current.value);
+          syncInputCapitalizeAttrs(current, enabledRef.current);
           updateBadgePosition();
         } else {
           activeInputRef.current = null;
@@ -295,7 +347,7 @@ export const GeorgianKeyboardProvider: React.FC<{ children: React.ReactNode }> =
       window.removeEventListener('scroll', onReposition, true);
       window.removeEventListener('resize', onReposition);
     };
-  }, [updateBadgePosition]);
+  }, [updateBadgePosition, syncInputCapitalizeAttrs]);
 
   return (
     <GeorgianKeyboardContext.Provider value={{ enabled, setEnabled, toggle }}>
