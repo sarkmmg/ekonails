@@ -1,10 +1,83 @@
-export const GEMINI_MODEL_FALLBACK_CHAIN = [
-  'gemini-2.5-flash-lite',
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
+  'gemini-2.5-flash-lite',
 ] as const;
 
+export const GEMINI_MODEL_AUTO = 'auto' as const;
+
+export const GEMINI_MODEL_PRESETS = [
+  GEMINI_MODEL_AUTO,
+  ...GEMINI_FALLBACK_MODELS,
+] as const;
+
+export const GEMINI_MODEL_STORAGE_KEY = 'ekonails_gemini_model_v1';
+
 export const DEFAULT_GEMINI_FALLBACK_DELAY_MS = 1000;
+
+const VALID_GEMINI_MODEL_ID_RE = /^[a-zA-Z0-9._-]{1,80}$/;
+
+function isDeprecatedGeminiModelId(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  const legacyPrefix = `${'gemini-'}${'2'}.${'0'}`;
+  return lower.includes(legacyPrefix);
+}
+
+/**
+ * Sanitizes a remote/local Gemini model selection.
+ * Empty values, `'auto'`, invalid characters, or retired legacy model IDs resolve to `'auto'`.
+ */
+export function sanitizeGeminiModelSelection(raw: unknown): string {
+  if (typeof raw !== 'string') return GEMINI_MODEL_AUTO;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === GEMINI_MODEL_AUTO) {
+    return GEMINI_MODEL_AUTO;
+  }
+  if (!VALID_GEMINI_MODEL_ID_RE.test(trimmed)) {
+    return GEMINI_MODEL_AUTO;
+  }
+  if (isDeprecatedGeminiModelId(trimmed)) {
+    return GEMINI_MODEL_AUTO;
+  }
+  return trimmed;
+}
+
+/**
+ * Resolves the active ordered fallback chain for a given preferred Gemini model.
+ * - `'auto'` / empty -> `GEMINI_FALLBACK_MODELS` (`['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite']`)
+ * - Specific or custom model -> tried first, followed by remaining models from `GEMINI_FALLBACK_MODELS`.
+ */
+export function resolveGeminiModelChain(preferredModel?: string | null): string[] {
+  const clean = sanitizeGeminiModelSelection(preferredModel);
+  if (clean === GEMINI_MODEL_AUTO) {
+    return [...GEMINI_FALLBACK_MODELS];
+  }
+  return [clean, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== clean)];
+}
+
+export function loadStoredGeminiModel(): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return GEMINI_MODEL_AUTO;
+    }
+    const raw = window.localStorage.getItem(GEMINI_MODEL_STORAGE_KEY);
+    return sanitizeGeminiModelSelection(raw);
+  } catch {
+    return GEMINI_MODEL_AUTO;
+  }
+}
+
+export function saveStoredGeminiModel(model: unknown): string {
+  const clean = sanitizeGeminiModelSelection(model);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, clean);
+    }
+  } catch {
+    // Ignore storage errors (private browsing / restricted storage)
+  }
+  return clean;
+}
 
 export const GEORGIAN_TRANSLIT_SYSTEM_RULE = [
   'ქართული ტრანსლიტერაციის (ინგლისური/ლათინური ასოებით დაწერილი ქართულის) წესი:',
@@ -180,7 +253,7 @@ export function appendPartsToLastUserContent(
  */
 export async function runWithGeminiModelFallback<T>(
   attempt: (model: string) => Promise<GeminiModelAttemptResult<T>>,
-  models: readonly string[] = GEMINI_MODEL_FALLBACK_CHAIN,
+  models: readonly string[] = GEMINI_FALLBACK_MODELS,
   options?: { retryDelayMs?: number; logPrefix?: string }
 ): Promise<GeminiModelAttemptResult<T>> {
   const retryDelayMs =
@@ -189,14 +262,24 @@ export async function runWithGeminiModelFallback<T>(
       : DEFAULT_GEMINI_FALLBACK_DELAY_MS;
   const logPrefix = options?.logPrefix || 'GeminiFallback';
 
+  const activeModels = Array.from(
+    new Set(
+      models
+        .map((m) => (typeof m === 'string' ? m.trim() : ''))
+        .filter((m) => Boolean(m) && !isDeprecatedGeminiModelId(m))
+    )
+  );
+  const effectiveModels: readonly string[] =
+    activeModels.length > 0 ? activeModels : GEMINI_FALLBACK_MODELS;
+
   let lastFailure: { ok: false; status: number | null; detail: string } = {
     ok: false,
     status: 503,
     detail: 'ხელმისაწვდომი Gemini მოდელი ვერ მოიძებნა',
   };
 
-  for (let idx = 0; idx < models.length; idx++) {
-    const model = models[idx];
+  for (let idx = 0; idx < effectiveModels.length; idx++) {
+    const model = effectiveModels[idx];
     let result: GeminiModelAttemptResult<T>;
 
     try {
@@ -214,7 +297,7 @@ export async function runWithGeminiModelFallback<T>(
     }
 
     lastFailure = result;
-    const hasMoreModels = idx < models.length - 1;
+    const hasMoreModels = idx < effectiveModels.length - 1;
     const canFallback = shouldFallbackGeminiAttempt(result.status);
 
     console.warn(

@@ -62,6 +62,9 @@ interface ClientDetailInspectorProps {
   onBookClient: (client: Client) => void;
   onOpenWhatsapp: (phone: string, text: string) => void;
   onAutoFetchClientAvatar?: (client: Client) => void;
+  onForceRefreshClientAvatar?: (
+    client: Client
+  ) => Promise<'found' | 'not_found' | 'unavailable' | 'no_api' | 'no_phone'>;
   onClientCreated?: (clientId: string) => void;
 }
 
@@ -134,6 +137,7 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
   onBookClient,
   onOpenWhatsapp,
   onAutoFetchClientAvatar,
+  onForceRefreshClientAvatar,
   onClientCreated,
 }) => {
   const client = entry?.client || null;
@@ -366,9 +370,9 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
       return;
     }
     const phone = draft.phone.trim();
-    if (phone.replace(/\D/g, '').length < 6) {
+    if (phone.replace(/\D/g, '').length < 9) {
       setAvatarNotice({
-        text: 'ჯერ მიუთითეთ მომხმარებლის ტელეფონის ნომერი.',
+        text: 'ჯერ მიუთითეთ სრული ტელეფონის ნომერი (მინ. 9 ციფრი).',
         tone: 'error',
       });
       return;
@@ -405,6 +409,40 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
       } else {
         setAvatarNotice({
           text: 'WhatsApp API სერვერთან დაკავშირება ვერ მოხერხდა.',
+          tone: 'error',
+        });
+      }
+    } finally {
+      setAvatarBusy('idle');
+    }
+  };
+
+  const handleOneClickRefreshAvatar = async () => {
+    if (!client || !onForceRefreshClientAvatar) return;
+    setAvatarBusy('whatsapp');
+    setAvatarNotice(null);
+    try {
+      const status = await onForceRefreshClientAvatar(client);
+      if (status === 'found') {
+        setAvatarNotice({ text: 'ავატარი განახლდა WhatsApp-იდან ✓', tone: 'info' });
+      } else if (status === 'not_found') {
+        setAvatarNotice({
+          text: 'WhatsApp ფოტო დამალულია ან ვერ მოიძებნა.',
+          tone: 'info',
+        });
+      } else if (status === 'no_api') {
+        setAvatarNotice({
+          text: 'მიუთითეთ WhatsApp ავატარების API მისამართი პარამეტრებში.',
+          tone: 'error',
+        });
+      } else if (status === 'no_phone') {
+        setAvatarNotice({
+          text: 'ჯერ მიუთითეთ სრული ტელეფონის ნომერი (მინ. 9 ციფრი).',
+          tone: 'error',
+        });
+      } else {
+        setAvatarNotice({
+          text: 'სერვერთან დაკავშირება ვერ მოხერხდა — სცადეთ მოგვიანებით.',
           tone: 'error',
         });
       }
@@ -541,11 +579,30 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
           {!isCreating && client && entry && (
             <div className="space-y-3.5">
               <div className="flex items-center gap-3.5">
-                <ClientAvatar client={client} name={client.name} size="lg" />
+                <div className="relative shrink-0">
+                  <ClientAvatar client={client} name={client.name} size="lg" />
+                  {!isEditing && avatarBusy === 'whatsapp' && (
+                    <div className="absolute inset-0 rounded-full bg-black/45 flex items-center justify-center">
+                      <Loader2 className="w-5 h-5 text-white animate-spin" />
+                    </div>
+                  )}
+                </div>
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <h2 className="text-[17px] font-bold text-on-surface truncate leading-snug">
-                    {client.name}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h2 className="text-[17px] font-bold text-on-surface truncate leading-snug">
+                      {client.name}
+                    </h2>
+                    {(client.source === 'website' || client.customerUid) && (
+                      <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10.5px] font-semibold whitespace-nowrap">
+                        🌐 საიტიდან
+                      </span>
+                    )}
+                  </div>
+                  {client.email && (
+                    <p className="text-[11.5px] text-on-surface-variant truncate">
+                      {client.email}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
                       className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${statusToneClass}`}
@@ -613,6 +670,36 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                   </a>
                 </div>
               )}
+
+              {/* One-click WhatsApp Avatar Force Refresh (Read-Only Mode) */}
+              {!isEditing && onForceRefreshClientAvatar && phoneDigits.length >= 9 && (
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    data-testid="inspector-readonly-avatar-refresh-btn"
+                    disabled={avatarBusy !== 'idle'}
+                    onClick={() => void handleOneClickRefreshAvatar()}
+                    className="w-full h-9 px-3 rounded-xl border border-outline bg-surface-variant/45 hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-fits shrink-0 ${
+                        avatarBusy === 'whatsapp' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>🔄 ავატარის განახლება</span>
+                  </button>
+                  {avatarNotice && (
+                    <p
+                      role={avatarNotice.tone === 'error' ? 'alert' : 'status'}
+                      className={`text-[11px] font-semibold text-center leading-snug ${
+                        avatarNotice.tone === 'error' ? 'text-conflict' : 'text-on-surface-variant'
+                      }`}
+                    >
+                      {avatarNotice.text}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -623,9 +710,11 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                 <div className="relative">
                   <ClientAvatar
                     client={{
+                      customAvatar: client?.customAvatar,
                       avatarDataUrl: draft.avatarDataUrl,
                       avatar64: draft.avatar64,
                       avatar128: draft.avatar128,
+                      photoURL: client?.photoURL,
                     }}
                     name={draft.name || 'მომხმარებელი'}
                     size="lg"
@@ -683,7 +772,7 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                         avatarBusy === 'whatsapp' ? 'animate-spin' : ''
                       }`}
                     />
-                    <span>WhatsApp ფოტო</span>
+                    <span>🔄 ავატარის განახლება</span>
                   </button>
                 </div>
 

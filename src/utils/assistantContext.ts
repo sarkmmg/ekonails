@@ -503,7 +503,7 @@ export function buildAssistantSystemPrompt(context: AssistantContextSnapshot): s
       .join('; ') || 'არ არის';
   const daysOffLine = context.daysOff.length > 0 ? context.daysOff.join(', ') : 'არ არის';
 
-  return `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
+  return `შენ ხარ „ეკოს AI ასისტენტი“ — ეკოNail მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
 გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, მომხმარებლები ან ციფრები.
 
@@ -846,7 +846,7 @@ function sanitizeCmsDraft(raw: unknown): AiCmsDraft | null {
   return {
     kind: 'post',
     mode,
-    title: title || 'სიახლე EkoNails-ში',
+    title: title || 'სიახლე ეკოNail-ში',
     body: body || description,
     imageUrl,
     status: 'pending',

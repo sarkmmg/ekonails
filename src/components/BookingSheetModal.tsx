@@ -50,10 +50,14 @@ import {
 import { getLocalIsoDate } from '../data/sampleData';
 import { computeRouteWithFallback, fetchPlaceAutocomplete } from '../services/routing';
 import {
+  ClientAvatar,
   ClientAvatarUploader,
   LocationAutocompleteInput,
   NumericInput,
 } from './CommonUI';
+import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
+import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
+import { matchGeorgianOrTranslitRank } from '../utils/georgianKeyboard';
 
 export interface BookingResolutionPayload {
   appointment: Appointment;
@@ -96,7 +100,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   onConfirmSave,
 }) => {
   const sessionTokenRef = useRef(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  const timeInputRef = useRef<HTMLInputElement>(null);
+  const timeInputRef = useRef<HTMLDivElement>(null);
 
   const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
   const [selectedClientId, setSelectedClientId] = useState<string>('');
@@ -593,15 +597,65 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     [city, district]
   );
 
-  const streetSuggestions = useMemo(
-    () =>
-      filterStreets(city, district, street).map((s) => ({
+  const streetSuggestions = useMemo(() => {
+    const q = street.trim();
+    const seen = new Set<string>();
+    const results: Array<{ id: string; mainText: string; secondaryText: string; source: 'offline' }> = [];
+
+    // 1. Previously saved client & appointment addresses matching city/district/query
+    const savedCandidates: Array<{ street: string; city: string; district: string }> = [];
+    for (const c of clients) {
+      if (c.street?.trim()) {
+        savedCandidates.push({ street: c.street.trim(), city: c.city || '', district: c.district || '' });
+      }
+    }
+    for (const a of appointments) {
+      if (a.street?.trim()) {
+        savedCandidates.push({ street: a.street.trim(), city: a.city || '', district: a.district || '' });
+      }
+    }
+    for (const cand of savedCandidates) {
+      const key = cand.street.toLowerCase();
+      if (seen.has(key)) continue;
+      if (city.trim() && cand.city && cand.city.toLowerCase() !== city.trim().toLowerCase()) continue;
+      if (q && matchGeorgianOrTranslitRank(cand.street, q) === 0) continue;
+      seen.add(key);
+      results.push({
+        id: `saved-${key}`,
+        mainText: cand.street,
+        secondaryText: [cand.city, cand.district, 'შენახული'].filter(Boolean).join(', '),
+        source: 'offline',
+      });
+      if (results.length >= 6) break;
+    }
+
+    // 2. Built-in Georgia street catalog
+    for (const s of filterStreets(city, district, street)) {
+      const key = s.name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push({
         id: `${s.city}-${s.district}-${s.name}`,
         mainText: s.name,
         secondaryText: `${s.city}, ${s.district}`,
-        source: 'offline' as const,
+        source: 'offline',
+      });
+    }
+
+    return results.slice(0, 14);
+  }, [city, district, street, clients, appointments]);
+
+  const clientComboboxOptions = useMemo<ComboboxOption<Client>[]>(
+    () =>
+      clients.map((c) => ({
+        id: c.id,
+        label: c.name,
+        subtitle: [c.phone, [c.city, c.district].filter(Boolean).join(', ')].filter(Boolean).join(' · '),
+        keywords: `${c.phone} ${c.city} ${c.district} ${c.street}`,
+        leading: <ClientAvatar client={c} name={c.name} size="sm" />,
+        data: c,
       })),
-    [city, district, street]
+    [clients]
   );
 
   if (!isOpen) return null;
@@ -883,39 +937,46 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                   </div>
                 )}
 
-                {clientMode === 'existing' && !editingAppointment && (
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-                      {ka.booking.clientSection}
-                    </label>
-                    <select
-                      value={selectedClientId}
-                      onChange={(e) => handleSelectExistingClient(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
-                    >
-                      <option value="">{ka.booking.selectClientPlaceholder}</option>
-                      {clients.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} — {c.city}
-                          {c.district ? `, ${c.district}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
                       {ka.booking.clientNameLabel} *
                     </label>
-                    <input
-                      type="text"
-                      value={clientName}
-                      onChange={(e) => setClientName(e.target.value)}
-                      placeholder={ka.booking.clientNamePlaceholder}
-                      className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
-                    />
+                    {!editingAppointment ? (
+                      <SearchableCombobox<Client>
+                        value={clientName}
+                        onChange={(nextVal) => {
+                          setClientName(nextVal);
+                          if (selectedClientId) {
+                            const current = clients.find((c) => c.id === selectedClientId);
+                            if (current && current.name !== nextVal) {
+                              setSelectedClientId('');
+                            }
+                          }
+                        }}
+                        options={clientComboboxOptions}
+                        onSelectOption={(opt) => {
+                          if (opt.data) {
+                            setClientMode('existing');
+                            handleSelectExistingClient(opt.data.id);
+                          }
+                        }}
+                        placeholder="მოძებნეთ ან შეიყვანეთ მომხმარებელი..."
+                        emptyText="მომხმარებელი ვერ მოიძებნა — შეგიძლიათ შექმნათ ახალი"
+                        allowCustom
+                        customActionLabel={(q) => `ახალი მომხმარებელი: „${q}“`}
+                        minCharsToFilter={1}
+                        ariaLabel={ka.booking.clientNameLabel}
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={clientName}
+                        onChange={(e) => setClientName(e.target.value)}
+                        placeholder={ka.booking.clientNamePlaceholder}
+                        className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
@@ -1101,30 +1162,23 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                 </section>
               )}
 
-              {/* Date & Start Time */}
+              {/* Date & Start Time (Universal Touch-Friendly Georgian Pickers) */}
               <div className="space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                   <div className="min-w-0">
-                    <label
-                      htmlFor="booking-date"
-                      className="block text-xs leading-snug font-semibold text-on-surface-variant mb-1.5"
-                    >
+                    <label className="block text-xs leading-snug font-semibold text-on-surface-variant mb-1.5">
                       {ka.booking.dateLabel} *
                     </label>
-                    <input
-                      id="booking-date"
-                      type="date"
+                    <TouchDatePicker
                       value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      onChange={setDate}
+                      showQuickChips
+                      variant="admin"
                     />
                   </div>
-                  <div className="min-w-0">
+                  <div ref={timeInputRef} className="min-w-0">
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label
-                        htmlFor="booking-time"
-                        className="block text-xs leading-snug font-semibold text-on-surface-variant"
-                      >
+                      <label className="block text-xs leading-snug font-semibold text-on-surface-variant">
                         {ka.booking.startTimeLabel}
                       </label>
                       <button
@@ -1140,27 +1194,17 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                         ⏰ დრო ჯერ უცნობია
                       </button>
                     </div>
-                    <input
-                      ref={timeInputRef}
-                      id="booking-time"
-                      type="time"
+                    <TouchTimePicker
                       value={timeStr}
-                      onFocus={() => {
-                        if (timeUnknown) setTimeUnknown(false);
-                      }}
-                      onClick={() => {
-                        if (timeUnknown) setTimeUnknown(false);
-                      }}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      isUnknown={timeUnknown}
+                      onClearUnknown={() => setTimeUnknown(false)}
+                      onChange={(val) => {
                         setTimeStr(val);
                         if (val.trim()) {
                           setTimeUnknown(false);
                         }
                       }}
-                      className={`w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer ${
-                        timeUnknown ? 'ring-1 ring-tight/40' : ''
-                      }`}
+                      variant="admin"
                     />
                   </div>
                 </div>

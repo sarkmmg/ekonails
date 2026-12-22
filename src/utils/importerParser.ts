@@ -16,7 +16,7 @@ export function stripJsonFences(rawText: string): string {
  */
 export function buildImporterSystemPrompt(todayIso: string, serviceCatalog: string[]): string {
   const catalogList = serviceCatalog.filter(Boolean).join(', ');
-  return `შენ ხარ EkoNails-ის (მობილური მანიკურისა და პედიკურის სპეციალისტი საქართველოში) ჭკვიანი ასისტენტი.
+  return `შენ ხარ ეკოNail-ის (მობილური მანიკურისა და პედიკურის სპეციალისტი საქართველოში) ჭკვიანი ასისტენტი.
 ამოიღე მოწოდებული ქართული ტექსტიდან თითოეული მომხმარებლის ან ჩაწერის სტრუქტურირებული მონაცემები.
 დღევანდელი თარიღია: ${todayIso}. თუ ტექსტში წერია "დღეს", "ხვალ" ან "ზეგ", გამოთვალე ზუსტი YYYY-MM-DD თარიღი ${todayIso}-დან.
 თუ ქალაქი მითითებული არ არის, მაგრამ თბილისის უბანია (მაგ: საბურთალო, ვაკე, ვერა, გლდანი, დიღომი, ისანი, სამგორი), ჩაწერე ქალაქი "თბილისი".

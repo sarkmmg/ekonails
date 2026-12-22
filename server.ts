@@ -5,9 +5,9 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
-  GEMINI_MODEL_FALLBACK_CHAIN,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
   RawGeminiHistoryMessage,
+  resolveGeminiModelChain,
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
 } from './src/utils/geminiFallback';
@@ -247,10 +247,11 @@ app.post('/api/maps/route', async (req, res) => {
  * Parses unstructured Georgian messages/notes into structured clients & appointments.
  */
 app.post('/api/parse-notes', async (req, res) => {
-  const { text, todayIso, serviceCatalog } = req.body as {
+  const { text, todayIso, serviceCatalog, preferredModel } = req.body as {
     text?: string;
     todayIso?: string;
     serviceCatalog?: string[];
+    preferredModel?: string;
   };
 
   const trimmed = (text || '').trim();
@@ -270,69 +271,69 @@ app.post('/api/parse-notes', async (req, res) => {
   const refDate = todayIso || new Date().toISOString().slice(0, 10);
   const catalogList = Array.isArray(serviceCatalog) ? serviceCatalog.join(', ') : '';
 
-  const systemInstruction = `შენ ხარ EkoNails-ის (მობილური მანიკურისა და პედიკურის სპეციალისტი საქართველოში) ჭკვიანი ასისტენტი.
-ამოიღე მოწოდებული ქართული ტექსტიდან თითოეული კლიენტის ან ჩაწერის სტრუქტურირებული მონაცემები.
+  const systemInstruction = `შენ ხარ ეკოNail-ის (მობილური მანიკურისა და პედიკურის სპეციალისტი საქართველოში) ჭკვიანი ასისტენტი.
+ამოიღე მოწოდებული ქართული ტექსტიდან თითოეული მომხმარებლის ან ჩაწერის სტრუქტურირებული მონაცემები.
 დღევანდელი თარიღია: ${refDate}. თუ ტექსტში წერია "დღეს", "ხვალ" ან "ზეგ", გამოთვალე ზუსტი YYYY-MM-DD თარიღი ${refDate}-დან.
 თუ ქალაქი მითითებული არ არის მაგრამ თბილისის უბანია (მაგ: საბურთალო, ვაკე, ვერა, გლდანი), ჩაწერე ქალაქი "თბილისი".
 არსებული სერვისების კატალოგი: ${catalogList}. შეძლებისდაგვარად შეუსაბამე სერვისების დასახელებები კატალოგს.
-თუ კლიენტს აქვს კონკრეტული თარიღი და დრო, destination იყოს "schedule", წინააღმდეგ შემთხვევაში "districts".
-პასუხი დააბრუნე მხოლოდ ვალიდური JSON მასივის სახით, ქართულ ენაზე.`;
+თუ მომხმარებელს აქვს კონკრეტული თარიღი და დრო, destination იყოს "schedule", წინააღმდეგ შემთხვევაში "districts".
+პასუხი დააბრუნე მხოლოდ ვალიდური JSON მასივის სახით, ქართულ ენაზე:
+[{"clientName":"...","phone":"","city":"თბილისი","district":"","street":"","apartment":"","accessNotes":"","nailNotes":"","date":"YYYY-MM-DD ან ცარიელი","time":"HH:MM ან ცარიელი","services":["..."],"price":0,"destination":"schedule ან districts"}]`;
 
-  try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: trimmed,
-      system_instruction: systemInstruction,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              clientName: { type: 'string', description: 'კლიენტის სახელი და გვარი' },
-              phone: { type: 'string', description: 'ტელეფონის ნომერი ან ცარიელი სტრიქონი' },
-              city: { type: 'string', description: 'ქალაქი საქართველოში, ნაგულისხმევად თბილისი' },
-              district: { type: 'string', description: 'უბანი ან ცარიელი სტრიქონი' },
-              street: { type: 'string', description: 'ქუჩა და ნომერი' },
-              apartment: { type: 'string', description: 'ბინა / სართული' },
-              accessNotes: { type: 'string', description: 'სადარბაზო, კოდი, დამაფონი, პარკინგი' },
-              nailNotes: { type: 'string', description: 'შენიშვნები ფრჩხილებზე ან სურვილებზე' },
-              date: { type: 'string', description: 'YYYY-MM-DD ან ცარიელი სტრიქონი' },
-              time: { type: 'string', description: 'HH:MM (24-საათიანი) ან ცარიელი სტრიქონი' },
-              services: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'სერვისების სია ქართულად',
-              },
-              price: { type: 'number', description: 'ჯამური ფასი ლარში ან 0 თუ არ წერია' },
-              destination: {
-                type: 'string',
-                description: 'schedule თუ დრო მითითებულია, წინააღმდეგ შემთხვევაში districts',
-              },
-            },
-            required: ['clientName', 'city', 'services', 'destination'],
+  const modelChain = resolveGeminiModelChain(preferredModel);
+
+  const fallbackResult = await runWithGeminiModelFallback(
+    async (model) => {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ text: trimmed }] }],
+          config: {
+            systemInstruction,
+            temperature: 0.2,
+            responseMimeType: 'application/json',
           },
-        },
-      },
-    });
-
-    const raw = (interaction.output_text || '[]').trim();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return res.status(502).json({ error: 'AI-მ არასწორი ფორმატის პასუხი დააბრუნა.' });
+        });
+        const raw = (response.text || '[]')
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/```\s*$/i, '')
+          .trim();
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) {
+          return {
+            ok: false as const,
+            status: 502,
+            detail: 'AI-მ არასწორი ფორმატის პასუხი დააბრუნა.',
+          };
+        }
+        return { ok: true as const, data: parsed };
+      } catch (err: unknown) {
+        return {
+          ok: false as const,
+          status: extractGeminiSdkErrorStatus(err),
+          detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+        };
+      }
+    },
+    modelChain,
+    {
+      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+      logPrefix: 'ParseNotesServer',
     }
+  );
 
-    return res.json({ items: parsed });
-  } catch (err: unknown) {
-    console.error('Gemini parse-notes error:', err);
-    const msg = err instanceof Error ? err.message : 'უცნობი შეცდომა';
-    return res.status(502).json({
-      error: `Gemini API შეცდომა: ${msg}`,
-    });
+  if (fallbackResult.ok) {
+    return res.json({ items: fallbackResult.data });
   }
+
+  const httpStatus =
+    fallbackResult.status && fallbackResult.status >= 400 && fallbackResult.status <= 599
+      ? fallbackResult.status
+      : 502;
+  return res.status(httpStatus).json({
+    error: `Gemini API შეცდომა: ${fallbackResult.detail}`,
+  });
 });
 
 function parseJsonObjectLenient(rawText: string): Record<string, unknown> | null {
@@ -379,10 +380,11 @@ function extractGeminiSdkErrorStatus(err: unknown): number | null {
  * a concise Georgian answer plus structured actionable chips.
  */
 app.post('/api/assistant/chat', async (req, res) => {
-  const { message, history, context } = req.body as {
+  const { message, history, context, preferredModel } = req.body as {
     message?: string;
     history?: RawGeminiHistoryMessage[];
     context?: Record<string, unknown>;
+    preferredModel?: string;
   };
 
   const trimmed = (message || '').trim();
@@ -406,7 +408,7 @@ app.post('/api/assistant/chat', async (req, res) => {
 
   const contextJson = JSON.stringify(context ?? {}).slice(0, 22000);
 
-  const systemInstruction = `შენ ხარ „ეკოს AI ასისტენტი“ — EkoNails მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
+  const systemInstruction = `შენ ხარ „ეკოს AI ასისტენტი“ — ეკოNail მობილური მანიკურისა და პედიკურის სპეციალისტის პერსონალური ასისტენტი საქართველოში.
 ყოველთვის უპასუხე ბუნებრივი, თბილი და ლაკონური ქართულით (მაქსიმუმ 4–6 მოკლე წინადადება ან მოკლე პუნქტები).
 გამოიყენე მხოლოდ ქვემოთ მოცემული რეალური აპლიკაციის მონაცემები — არ გამოიგონო ვიზიტები, მომხმარებლები ან ციფრები.
 ყურადღება მიაქციე ზუსტ თბილისის თარიღსა და დროს (tbilisiDateTime), მიმდინარე თვეს (currentMonthYear), მომხმარებლების რაოდენობას (totalClientsCount), ამ თვისა და მომავალ ჩაწერებს (thisMonthAppointments, upcomingAppointments), უბნებს, სერვისების ფასებს, სამუშაო საათებს, ტრანსპორტისა და პარკინგის ხარჯებს და წმინდა მოგებას.
@@ -470,7 +472,7 @@ ${contextJson}`;
         };
       }
     },
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    resolveGeminiModelChain(preferredModel),
     {
       retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
       logPrefix: 'AdminAiServer',
@@ -494,12 +496,13 @@ ${contextJson}`;
  * Server-side Public Website AI Consultant ("✨ ეკოს კონსულტანტი").
  * Strictly isolated from all private admin data: only receives public services,
  * published posts, working hours, price visibility flag, and admin's public AI rules.
- * Uses sanitized contents and fallback chain: gemini-2.5-flash-lite -> gemini-2.5-flash -> gemini-2.0-flash.
+ * Uses sanitized contents and fallback chain: gemini-3.8-flash -> gemini-2.5-flash -> gemini-2.5-flash-lite.
  */
 app.post('/api/public-ai/chat', async (req, res) => {
-  const { message, history, publicContext } = req.body as {
+  const { message, history, publicContext, preferredModel } = req.body as {
     message?: string;
     history?: RawGeminiHistoryMessage[];
+    preferredModel?: string;
     publicContext?: {
       todayIso?: string;
       workingHours?: string;
@@ -588,7 +591,7 @@ app.post('/api/public-ai/chat', async (req, res) => {
   });
 
   const systemInstruction = [
-    'შენ ხარ „ეკოს კონსულტანტი“ — EkoNails-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
+    'შენ ხარ „ეკოს კონსულტანტი“ — ეკოNail-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
     'უპასუხე ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (მაქსიმუმ 3–5 მოკლე წინადადება).',
     'ყოველთვის გამოიყენე სიტყვა „მომხმარებელი“ და არასოდეს „კლიენტი“.',
     GEORGIAN_TRANSLIT_SYSTEM_RULE,
@@ -666,7 +669,7 @@ app.post('/api/public-ai/chat', async (req, res) => {
         };
       }
     },
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    resolveGeminiModelChain(preferredModel),
     {
       retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
       logPrefix: 'PublicAiServer',

@@ -14,9 +14,10 @@ import {
 import { extractDataUrlParts } from '../utils/chatAttachments';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
-  GEMINI_MODEL_FALLBACK_CHAIN,
   GeminiContentPart,
   appendPartsToLastUserContent,
+  loadStoredGeminiModel,
+  resolveGeminiModelChain,
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
 } from '../utils/geminiFallback';
@@ -151,9 +152,10 @@ export async function sendAssistantMessage(params: {
   history: AssistantMessage[];
   context: AssistantContextSnapshot;
   customGeminiApiKey?: string;
+  preferredModel?: string;
   attachments?: ChatAttachment[];
 }): Promise<AssistantChatResponse> {
-  const { message, history, context, customGeminiApiKey, attachments } = params;
+  const { message, history, context, customGeminiApiKey, preferredModel, attachments } = params;
 
   const clientApiKey = resolveGeminiClientApiKey(
     customGeminiApiKey,
@@ -163,6 +165,8 @@ export async function sendAssistantMessage(params: {
   if (!clientApiKey) {
     throw new Error(formatGeminiErrorKa(0));
   }
+
+  const modelChain = resolveGeminiModelChain(preferredModel ?? loadStoredGeminiModel());
 
   const result = await runWithGeminiModelFallback(
     (model) =>
@@ -174,7 +178,7 @@ export async function sendAssistantMessage(params: {
         context,
         attachments,
       }),
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    modelChain,
     {
       retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
       logPrefix: 'AdminAiDirect',

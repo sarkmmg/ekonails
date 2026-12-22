@@ -151,7 +151,8 @@ service cloud.firestore {
           'street', 'apartment', 'accessNotes', 'nailNotes',
           'lat', 'lng', 'status', 'lastVisitDate',
           'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
-          'avatar64', 'avatar128',
+          'avatar64', 'avatar128', 'avatarDataUrl', 'avatarUpdatedAt',
+          'email', 'customerUid', 'source', 'registeredVia', 'customAvatar', 'photoURL',
           'createdAt', 'updatedAt'
         ])
         && data.id == clientId
@@ -176,6 +177,14 @@ service cloud.firestore {
         && (!('regularServiceIds' in data) || (data.regularServiceIds is list && data.regularServiceIds.size() <= 15 && (data.regularServiceIds.size() == 0 || data.regularServiceIds[0] is string)))
         && (!('avatar64' in data) || (data.avatar64 is string && data.avatar64.size() <= 16000))
         && (!('avatar128' in data) || (data.avatar128 is string && data.avatar128.size() <= 32000))
+        && (!('avatarDataUrl' in data) || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 64000))
+        && (!('avatarUpdatedAt' in data) || (data.avatarUpdatedAt is number && data.avatarUpdatedAt >= 0))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('customerUid' in data) || (data.customerUid is string && data.customerUid.size() <= 128))
+        && (!('source' in data) || data.source in ['manual', 'website'])
+        && (!('registeredVia' in data) || data.registeredVia in ['email', 'google', ''])
+        && (!('customAvatar' in data) || (data.customAvatar is string && data.customAvatar.size() <= 120000))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -293,6 +302,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedGeminiModelField(data) {
+      return data.geminiModel is string
+        && data.geminiModel.size() >= 1
+        && data.geminiModel.size() <= 80
+        && data.geminiModel.matches('^[a-zA-Z0-9._-]+$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedAppState(data) {
+      return data.keys().hasAll(['geminiModel', 'updatedAt'])
+        && data.keys().hasOnly(['geminiModel', 'updatedAt'])
+        && isValidSharedGeminiModelField(data);
+    }
+
+    function isValidPublicAvailability(data) {
+      return data.keys().hasAll(['restDays', 'busyByDate', 'workStart', 'workEnd', 'updatedAt'])
+        && data.keys().hasOnly(['restDays', 'busyByDate', 'workStart', 'workEnd', 'updatedAt'])
+        && data.restDays is list
+        && data.restDays.size() <= 90
+        && (data.restDays.size() == 0 || isValidDateString(data.restDays[0]))
+        && data.busyByDate is map
+        && data.busyByDate.keys().size() <= 35
+        && isValidTimeString(data.workStart)
+        && isValidTimeString(data.workEnd)
+        && data.updatedAt is timestamp;
+    }
+
     function isGuestBookingAllowed() {
       return exists(/databases/$(database)/documents/config/site_settings)
         && get(/databases/$(database)/documents/config/site_settings).data.allowGuestBooking == true;
@@ -368,7 +404,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'name', 'phone', 'city', 'district', 'address',
-          'note', 'customAvatar', 'createdAt', 'updatedAt'
+          'note', 'customAvatar', 'photoURL', 'registeredVia', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -380,6 +416,8 @@ service cloud.firestore {
         && data.address is string && data.address.size() <= 200
         && (!('note' in data) || (data.note is string && data.note.size() <= 500))
         && (!('customAvatar' in data) || (data.customAvatar is string && data.customAvatar.size() <= 120000))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('registeredVia' in data) || data.registeredVia in ['email', 'google'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -496,7 +534,8 @@ service cloud.firestore {
           'name', 'phone', 'city', 'district', 'street', 'apartment',
           'accessNotes', 'nailNotes', 'lat', 'lng', 'status', 'lastVisitDate',
           'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
-          'avatar64', 'avatar128',
+          'avatar64', 'avatar128', 'avatarDataUrl', 'avatarUpdatedAt',
+          'email', 'customerUid', 'source', 'registeredVia', 'customAvatar', 'photoURL',
           'updatedAt'
         ]);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(clientId);
@@ -638,6 +677,42 @@ service cloud.firestore {
         );
     }
 
+    // Shared App State (ekonails_shared/state: Public Read for active Gemini AI model, Admin-Only Write)
+    match /ekonails_shared/{docId} {
+      allow get: if isValidId(docId) && docId == 'state';
+      allow list, delete: if false;
+      allow create: if isValidId(docId)
+        && docId == 'state'
+        && isAdmin()
+        && isValidSharedAppState(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && docId == 'state'
+        && isAdmin()
+        && isValidSharedGeminiModelField(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['geminiModel', 'updatedAt']);
+    }
+
+    // Anonymized Public Availability Slots (public_availability/slots: ZERO PII, Public Read, Admin-Only Write)
+    match /public_availability/{docId} {
+      allow get: if isValidId(docId) && docId == 'slots';
+      allow list, delete: if false;
+      allow create: if isValidId(docId)
+        && docId == 'slots'
+        && isAdmin()
+        && isValidPublicAvailability(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && docId == 'slots'
+        && isAdmin()
+        && isValidPublicAvailability(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'restDays', 'busyByDate', 'workStart', 'workEnd', 'updatedAt'
+        ]);
+    }
+
     // Public Nail-Art Portfolio Gallery (Public Bounded Read, Admin Write)
     match /public_portfolio/{itemId} {
       allow get: if isValidId(itemId);
@@ -715,7 +790,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'email', 'name', 'phone', 'city', 'district', 'address', 'note', 'customAvatar', 'updatedAt'
+          'email', 'name', 'phone', 'city', 'district', 'address', 'note',
+          'customAvatar', 'photoURL', 'registeredVia', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isAdmin();
     }

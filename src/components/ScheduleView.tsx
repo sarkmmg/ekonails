@@ -39,6 +39,7 @@ import {
 } from '../services/routing';
 import { getLocalIsoDate } from '../data/sampleData';
 import { ClientAvatar } from './CommonUI';
+import { TouchDatePicker } from './TouchDateTimePickers';
 import { normalizePhoneKey } from '../utils/phoneMatch';
 import {
   DEFAULT_DAYS_OFF,
@@ -220,14 +221,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             })}
           </div>
 
-          <input
-            type="date"
-            aria-label="თარიღის არჩევა"
+          <TouchDatePicker
             value={selectedDate}
-            onChange={(e) => {
-              if (e.target.value) onSelectDate(e.target.value);
+            onChange={(next) => {
+              if (next) onSelectDate(next);
             }}
-            className="h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface tabular-nums focus:border-primary focus:outline-none cursor-pointer"
+            compact
+            showQuickChips={false}
+            variant="admin"
+            className="w-44 shrink-0"
           />
         </div>
       </div>

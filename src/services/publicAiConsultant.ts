@@ -9,8 +9,9 @@ import { getLocalIsoDate } from '../data/sampleData';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
-  GEMINI_MODEL_FALLBACK_CHAIN,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
+  loadStoredGeminiModel,
+  resolveGeminiModelChain,
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
 } from '../utils/geminiFallback';
@@ -166,10 +167,21 @@ function buildPublicPayload(params: {
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
   visitorPrefill?: PublicAiVisitorPrefill | null;
+  preferredModel?: string;
 }) {
-  const { message, history, services, posts, siteSettings, publicAiConfig, visitorPrefill } = params;
+  const {
+    message,
+    history,
+    services,
+    posts,
+    siteSettings,
+    publicAiConfig,
+    visitorPrefill,
+    preferredModel,
+  } = params;
   const showPrices = siteSettings.showPricesOnPublicSite === true;
   const todayIso = getLocalIsoDate(0);
+  const resolvedPreferredModel = preferredModel ?? loadStoredGeminiModel();
 
   // STRICT PRIVACY ISOLATION: only public catalog, published posts, and admin's public AI rules.
   // Prices are completely stripped when showPricesOnPublicSite is false.
@@ -188,6 +200,7 @@ function buildPublicPayload(params: {
   return {
     message: message.trim().slice(0, 1200),
     history: sanitizedHistory,
+    preferredModel: resolvedPreferredModel,
     publicContext: {
       todayIso,
       workingHours: '09:00–21:00',
@@ -225,7 +238,7 @@ async function callStaticDirectFallback(params: {
   const allowChatBooking = ctx.allowChatBooking;
 
   const systemText = [
-    'შენ ხარ „ეკოს კონსულტანტი“ — EkoNails-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
+    'შენ ხარ „ეკოს კონსულტანტი“ — ეკოNail-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
     'უპასუხე ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (3–5 მოკლე წინადადება). ყოველთვის გამოიყენე „მომხმარებელი“ და არასოდეს „კლიენტი“.',
     GEORGIAN_TRANSLIT_SYSTEM_RULE,
     showPrices
@@ -317,7 +330,7 @@ async function callStaticDirectFallback(params: {
         ),
       },
     };
-  }, GEMINI_MODEL_FALLBACK_CHAIN, {
+  }, resolveGeminiModelChain(payload.preferredModel), {
     retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
     logPrefix: 'PublicAiDirect',
   });
@@ -338,6 +351,7 @@ export async function sendPublicAiConsultantMessage(params: {
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
   visitorPrefill?: PublicAiVisitorPrefill | null;
+  preferredModel?: string;
 }): Promise<PublicAiConsultantResponse> {
   const payload = buildPublicPayload(params);
 

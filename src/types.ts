@@ -80,6 +80,12 @@ export interface Client {
   avatar128?: string; // 128x128 optimized detail avatar data URL
   avatarDataUrl?: string; // 200x200 JPEG (~10-15KB) or WhatsApp Avatar API base64 data URL
   avatarUpdatedAt?: number; // epoch ms timestamp for 14-day cache TTL
+  email?: string;
+  customerUid?: string;
+  source?: 'manual' | 'website';
+  registeredVia?: 'email' | 'google';
+  customAvatar?: string; // Customer-uploaded profile photo (highest priority)
+  photoURL?: string; // Google account photo URL (fallback after WhatsApp)
   createdAt?: string;
   updatedAt?: string;
 }
@@ -532,6 +538,8 @@ export interface CustomerProfile {
   address?: string;
   note?: string;
   customAvatar?: string;
+  photoURL?: string;
+  registeredVia?: 'email' | 'google';
   createdAt?: string;
   updatedAt?: string;
 }

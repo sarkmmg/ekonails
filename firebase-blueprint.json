@@ -76,6 +76,14 @@
         "regularServiceIds": { "type": "array" },
         "avatar64": { "type": "string", "minLength": 0, "maxLength": 16000 },
         "avatar128": { "type": "string", "minLength": 0, "maxLength": 32000 },
+        "avatarDataUrl": { "type": "string", "minLength": 0, "maxLength": 64000 },
+        "avatarUpdatedAt": { "type": "number" },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "customerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "source": { "type": "string", "enum": ["manual", "website"] },
+        "registeredVia": { "type": "string", "enum": ["email", "google", ""] },
+        "customAvatar": { "type": "string", "minLength": 0, "maxLength": 120000 },
+        "photoURL": { "type": "string", "minLength": 0, "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -183,6 +191,29 @@
       },
       "required": ["enabled", "allowChatBooking", "welcomeMessage", "bookingRules", "updatedAt"]
     },
+    "SharedAppState": {
+      "title": "SharedAppState",
+      "description": "Publicly readable, admin-only writable shared runtime state including the active remote Gemini AI model selection.",
+      "type": "object",
+      "properties": {
+        "geminiModel": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["geminiModel", "updatedAt"]
+    },
+    "PublicAvailability": {
+      "title": "PublicAvailability",
+      "description": "Strictly anonymized schedule availability (rest days, busy minute intervals, and working hours) with zero customer PII.",
+      "type": "object",
+      "properties": {
+        "restDays": { "type": "array", "description": "Up to 90 ISO rest date strings (YYYY-MM-DD)" },
+        "busyByDate": { "type": "object", "description": "Map of ISO date to anonymized { startMin, endMin } busy intervals (max 35 dates)" },
+        "workStart": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "workEnd": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["restDays", "busyByDate", "workStart", "workEnd", "updatedAt"]
+    },
     "PublicPortfolioItem": {
       "title": "PublicPortfolioItem",
       "description": "Public nail-art portfolio showcase item managed by admins.",
@@ -245,6 +276,8 @@
         "address": { "type": "string", "maxLength": 200 },
         "note": { "type": "string", "maxLength": 500 },
         "customAvatar": { "type": "string", "maxLength": 120000 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "registeredVia": { "type": "string", "enum": ["email", "google"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -359,6 +392,14 @@
     "/config/public_ai": {
       "schema": { "$ref": "#/entities/PublicAiConfig" },
       "description": "Publicly readable, admin-only writable configuration for the EkoNails public website AI consultant widget."
+    },
+    "/ekonails_shared/{docId}": {
+      "schema": { "$ref": "#/entities/SharedAppState" },
+      "description": "Shared runtime state document (docId = 'state') holding the admin-configured remote Gemini AI model ID."
+    },
+    "/public_availability/{docId}": {
+      "schema": { "$ref": "#/entities/PublicAvailability" },
+      "description": "Strictly anonymized public availability slots document (docId = 'slots') readable by visitors and writable only by admins."
     },
     "/public_portfolio/{itemId}": {
       "schema": { "$ref": "#/entities/PublicPortfolioItem" },

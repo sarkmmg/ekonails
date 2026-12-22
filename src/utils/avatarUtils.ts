@@ -46,23 +46,71 @@ export function sanitizeAvatarDataUrl(
   return trimmed;
 }
 
+export const MAX_PHOTO_URL_LENGTH = 500;
+const SAFE_EXTERNAL_PHOTO_URL_RE = /^https:\/\/[^\s<>"]+$/i;
+
 /**
- * Picks the optimal avatar variant: prioritizes `avatarDataUrl` (200x200 JPEG / WhatsApp API),
- * then falls back smoothly to legacy `avatar64` / `avatar128`.
+ * Validates that an external photo URL (e.g., Google photoURL) is a safe HTTPS URL.
+ */
+export function sanitizeExternalPhotoUrl(
+  value: string | undefined | null,
+  maxLength = MAX_PHOTO_URL_LENGTH
+): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength) return '';
+  if (!SAFE_EXTERNAL_PHOTO_URL_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
+export interface ClientAvatarSources {
+  customAvatar?: string;
+  avatarDataUrl?: string;
+  avatar64?: string;
+  avatar128?: string;
+  photoURL?: string;
+}
+
+/**
+ * Returns true if the client already has a manually uploaded customAvatar or a cached
+ * WhatsApp/admin avatar data URL (intentionally ignores external Google photoURL so
+ * WhatsApp auto-fetch can still enrich Google-registered clients).
+ */
+export function hasCustomOrWhatsAppAvatar(
+  client: ClientAvatarSources | null | undefined
+): boolean {
+  if (!client) return false;
+  if (sanitizeAvatarDataUrl(client.customAvatar, 120000)) return true;
+  if (sanitizeAvatarDataUrl(client.avatarDataUrl, MAX_AVATAR_DATA_URL_LENGTH)) return true;
+  if (sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH)) return true;
+  if (sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH)) return true;
+  return false;
+}
+
+/**
+ * Picks the optimal avatar variant following strict priority:
+ * 1) `customAvatar` (manually uploaded by customer)
+ * 2) `avatarDataUrl` (WhatsApp Avatar API or 200x200 admin upload)
+ * 3) legacy `avatar128` / `avatar64`
+ * 4) `photoURL` (Google account photo)
+ * 5) '' (caller falls back to monogram initials)
  */
 export function getClientAvatarSrc(
-  client: { avatarDataUrl?: string; avatar64?: string; avatar128?: string } | null | undefined,
+  client: ClientAvatarSources | null | undefined,
   preferredSize: 64 | 128 = 64
 ): string {
   if (!client) return '';
+  const custom = sanitizeAvatarDataUrl(client.customAvatar, 120000);
+  if (custom) return custom;
   const direct = sanitizeAvatarDataUrl(client.avatarDataUrl, MAX_AVATAR_DATA_URL_LENGTH);
   if (direct) return direct;
   const small = sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH);
   const large = sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
-  if (preferredSize === 128) {
-    return large || small;
-  }
-  return small || large;
+  const legacy = preferredSize === 128 ? large || small : small || large;
+  if (legacy) return legacy;
+  const external = sanitizeExternalPhotoUrl(client.photoURL);
+  if (external) return external;
+  return '';
 }
 
 /**

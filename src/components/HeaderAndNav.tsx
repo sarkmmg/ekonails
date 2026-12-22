@@ -23,6 +23,7 @@ import { SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
 import { getCurrentAppVersion } from '../services/updater';
 import { EkoLogo } from './EkoLogo';
+import { GeorgianKeyboardTogglePill } from './GeorgianKeyboardController';
 
 interface TopBarProps {
   theme: ThemeMode;
@@ -99,23 +100,20 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onGoHome}
-              aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
+              aria-label="მთავარ გვერდზე დაბრუნება — ეკოNail"
               className="flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-2 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all"
             >
               <EkoLogo className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
-                  {ka.app.brand}
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container/90 text-on-primary-container border border-primary/20 shrink-0">
-                  {ka.app.subtitle}
-                </span>
-              </div>
+              <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] leading-none shrink-0 bg-gradient-to-r from-[#8E4B3E] via-[#C87D6B] to-[#D49B72] dark:from-[#E9ACA0] dark:via-[#DA8F7D] dark:to-[#F0C7A4] bg-clip-text text-transparent">
+                {ka.app.brand}
+              </span>
             </button>
           </div>
         )}
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <GeorgianKeyboardTogglePill variant="admin" />
+
           {isSettingsOpen && (
             <button
               type="button"
@@ -376,18 +374,13 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
           <button
             type="button"
             onClick={wrap(onGoHome)}
-            aria-label="მთავარ გვერდზე დაბრუნება — EkoNails"
+            aria-label="მთავარ გვერდზე დაბრუნება — ეკოNail"
             className="flex-1 min-w-0 flex items-center gap-2.5 px-1.5 py-1 rounded-xl text-left cursor-pointer hover:bg-surface-variant/70 active:scale-[0.98] transition-all"
           >
             <EkoLogo className="w-8 h-8 shrink-0" />
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[17px] font-extrabold tracking-[-0.02em] leading-none text-on-surface truncate">
-                {ka.app.brand}
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] shrink-0">
-                {ka.app.subtitle}
-              </span>
-            </div>
+            <span className="text-[17px] font-extrabold tracking-[-0.02em] leading-none text-on-surface truncate">
+              {ka.app.brand}
+            </span>
           </button>
 
           {showCloseButton && onClose && (
@@ -479,8 +472,9 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         </nav>
       </div>
 
-      {/* Bottom Footer: Public Website toggle (Web only), Google account status, theme toggle, app version */}
+      {/* Bottom Footer: Georgian keyboard toggle, Public Website toggle (Web only), Google account status, theme toggle, app version */}
       <div className="pt-3 mt-3 border-t border-outline space-y-2 shrink-0">
+        <GeorgianKeyboardTogglePill variant="sidebar" />
         {onOpenPublicWebsite && (
           <button
             type="button"

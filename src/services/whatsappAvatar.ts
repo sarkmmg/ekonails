@@ -1,12 +1,12 @@
 import { Client } from '../types';
 import {
-  getClientAvatarSrc,
+  hasCustomOrWhatsAppAvatar,
   MAX_AVATAR_DATA_URL_LENGTH,
   sanitizeAvatarDataUrl,
 } from '../utils/avatarUtils';
 
 export const WHATSAPP_AVATAR_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
-const FETCH_TIMEOUT_MS = 8000;
+const FETCH_TIMEOUT_MS = 15000;
 
 export type WhatsAppAvatarFetchResult =
   | { status: 'found'; dataUrl: string; updatedAt: number }
@@ -26,21 +26,25 @@ export function normalizeWaAvatarApiUrl(rawUrl?: string | null): string {
 /**
  * Determines whether a client is eligible for an automatic silent WhatsApp avatar lookup:
  * - API URL is configured
- * - Client has a valid phone number (at least 6 digits)
- * - Client has no avatar photo yet (`avatarDataUrl` / legacy avatar is empty)
+ * - Client has a valid phone number (at least 9 digits)
+ * - Client has no manually uploaded `customAvatar` or cached WhatsApp/admin avatar photo yet
+ *   (Google `photoURL` alone does NOT block WhatsApp auto-fetching!)
  * - `avatarUpdatedAt` is missing or older than 14 days
  */
 export function shouldAutoFetchWhatsAppAvatar(
-  client: Pick<Client, 'phone' | 'avatarDataUrl' | 'avatar64' | 'avatar128' | 'avatarUpdatedAt'>,
+  client: Pick<
+    Client,
+    'phone' | 'customAvatar' | 'avatarDataUrl' | 'avatar64' | 'avatar128' | 'photoURL' | 'avatarUpdatedAt'
+  >,
   apiUrl?: string | null,
   nowMs = Date.now()
 ): boolean {
   if (!normalizeWaAvatarApiUrl(apiUrl)) return false;
 
   const digits = String(client.phone ?? '').replace(/\D/g, '');
-  if (digits.length < 6) return false;
+  if (digits.length < 9) return false;
 
-  if (getClientAvatarSrc(client)) return false;
+  if (hasCustomOrWhatsAppAvatar(client)) return false;
 
   if (
     typeof client.avatarUpdatedAt === 'number' &&
@@ -71,6 +75,8 @@ export function buildWhatsAppAvatarRequestUrl(
  * Always fails silently (never throws) on network errors, 503, timeouts, or 404.
  * On HTTP 404 (privacy hidden), returns `status: 'not_found'` with `updatedAt` so
  * the caller can cache the negative lookup for 14 days and avoid spamming the API.
+ * On HTTP 503, timeout, or network error, returns `status: 'unavailable'` WITHOUT
+ * `updatedAt` so the client is never permanently stuck on initials and retries cleanly.
  */
 export async function fetchWhatsAppAvatar(params: {
   apiUrl?: string | null;
@@ -83,7 +89,7 @@ export async function fetchWhatsAppAvatar(params: {
   const base = normalizeWaAvatarApiUrl(params.apiUrl);
   const phone = String(params.phone ?? '').trim();
   const digits = phone.replace(/\D/g, '');
-  if (!base || digits.length < 6) {
+  if (!base || digits.length < 9) {
     return { status: 'unavailable' };
   }
 

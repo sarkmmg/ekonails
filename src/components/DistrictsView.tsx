@@ -41,6 +41,7 @@ import {
   NumericInput,
 } from './CommonUI';
 import { normalizePhoneKey } from '../utils/phoneMatch';
+import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
 type FilterChip = 'all' | 'scheduled' | 'waitlist' | 'regions' | 'overdue';
 type ClientViewMode = 'list' | 'districts';
@@ -1085,35 +1086,28 @@ const ClientEditorModal: React.FC<ClientEditorModalProps> = ({
               <div className="text-[11px] font-semibold text-on-surface-variant">
                 {ka.districts.scheduleOptionalTitle}
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label
-                    htmlFor="client-schedule-date"
-                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
-                  >
+                  <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
                     {ka.booking.dateLabel}
                   </label>
-                  <input
-                    id="client-schedule-date"
-                    type="date"
+                  <TouchDatePicker
                     value={scheduleDate}
-                    onChange={(e) => setScheduleDate(e.target.value)}
-                    className="w-full h-10 px-2.5 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    onChange={setScheduleDate}
+                    compact
+                    showQuickChips={false}
+                    variant="admin"
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="client-schedule-time"
-                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
-                  >
+                  <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
                     {ka.booking.startTimeLabel}
                   </label>
-                  <input
-                    id="client-schedule-time"
-                    type="time"
+                  <TouchTimePicker
                     value={scheduleTime}
-                    onChange={(e) => setScheduleTime(e.target.value)}
-                    className="w-full h-10 px-2.5 rounded-xl bg-surface-card border border-outline text-xs font-semibold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                    onChange={setScheduleTime}
+                    compact
+                    variant="admin"
                   />
                 </div>
               </div>

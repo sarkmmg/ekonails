@@ -1,6 +1,10 @@
 import { AiPostMode } from '../types';
 import { formatGeminiErrorKa, resolveGeminiClientApiKey } from '../utils/assistantContext';
-import { GEMINI_MODEL_FALLBACK_CHAIN, runWithGeminiModelFallback } from '../utils/geminiFallback';
+import {
+  loadStoredGeminiModel,
+  resolveGeminiModelChain,
+  runWithGeminiModelFallback,
+} from '../utils/geminiFallback';
 
 export interface AiPostDraftResult {
   title: string;
@@ -31,7 +35,7 @@ function buildPostStudioPrompt(params: {
   if (mode === 'fix_syntax') {
     return {
       systemInstruction: [
-        'შენ ხარ ქართული ენის კორექტორი EkoNails საიტისთვის.',
+        'შენ ხარ ქართული ენის კორექტორი ეკოNail საიტისთვის.',
         'რეჟიმი: მხოლოდ სინტაქსის და ორთოგრაფიის გასწორება.',
         'მკაცრი წესი: შეინარჩუნე ავტორის ზუსტი აზრი, სტილი და სიტყვები — არ გადაწერო ტექსტი თავიდან და არ დაამატო გამოგონილი ინფორმაცია!',
         'გაასწორე მხოლოდ მცირე ორთოგრაფიული, პუნქტუაციური და გრამატიკული შეცდომები.',
@@ -44,7 +48,7 @@ function buildPostStudioPrompt(params: {
 
   return {
     systemInstruction: [
-      'შენ ხარ EkoNails-ის (მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები) სოციალური მედიისა და ბლოგის რედაქტორი.',
+      'შენ ხარ ეკოNail-ის (მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები) სოციალური მედიისა და ბლოგის რედაქტორი.',
       'რეჟიმი: ახალი დახვეწილი ქართული პოსტის შექმნა მომხმარებლის იდეის მიხედვით.',
       'დაწერე თბილი, ელეგანტური, სანდო და ბუნებრივი ქართული ტექსტი (2-4 მოკლე აბზაცი ან მკაფიო განცხადება).',
       'არ გამოიყენო ინგლისური კალკები ან ზედმეტი სპამ-ემოჯები. ყოველთვის გამოიყენე სიტყვა "მომხმარებელი" (და არასდროს "კლიენტი").',
@@ -68,7 +72,7 @@ function parsePostDraftJson(rawText: string, mode: AiPostMode): AiPostDraftResul
     const body = typeof parsed.body === 'string' ? parsed.body.trim() : '';
     if (!body) return null;
     return {
-      title: title || 'EkoNails სიახლე',
+      title: title || 'ეკოNail სიახლე',
       body,
       mode,
     };
@@ -82,6 +86,7 @@ export async function generateAiPostDraft(params: {
   rawText: string;
   rawTitle?: string;
   customGeminiApiKey?: string;
+  preferredModel?: string;
 }): Promise<AiPostDraftResult> {
   const apiKey = resolveGeminiClientApiKey(
     params.customGeminiApiKey,
@@ -92,6 +97,7 @@ export async function generateAiPostDraft(params: {
   }
 
   const { systemInstruction, userPrompt } = buildPostStudioPrompt(params);
+  const modelChain = resolveGeminiModelChain(params.preferredModel ?? loadStoredGeminiModel());
 
   const result = await runWithGeminiModelFallback(async (model) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -148,7 +154,7 @@ export async function generateAiPostDraft(params: {
     }
 
     return { ok: true as const, data: parsed };
-  }, GEMINI_MODEL_FALLBACK_CHAIN);
+  }, modelChain, { logPrefix: 'AiPostStudio' });
 
   if (result.ok) {
     return result.data;

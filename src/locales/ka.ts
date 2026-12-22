@@ -4,9 +4,9 @@
  */
 export const ka = {
   app: {
-    brand: 'EkoNails',
-    subtitle: 'ეკო',
-    fullTitle: 'ეკო • პედიკური და მანიკური გამოძახებით',
+    brand: 'ეკოNail',
+    subtitle: '',
+    fullTitle: 'ეკოNail — პედიკური და მანიკური გამოძახებით',
     syncCloud: 'Sync',
     syncLocal: 'ლოკალური',
     syncSyncing: 'სინქ...',
@@ -130,9 +130,9 @@ export const ka = {
     msgOnWay: 'გზაში ვარ',
     msgDelay: '15 წთ დაგვიანება',
     buildReminderText: (name: string, time: string) =>
-      `გამარჯობა ${name}, შეგახსენებთ დღევანდელ ვიზიტს ${time}-ზე (EkoNails — ეკო). გელოდებით!`,
+      `გამარჯობა ${name}, შეგახსენებთ დღევანდელ ვიზიტს ${time}-ზე (ეკოNail). გელოდებით!`,
     buildOnWayText: (name: string, mins: number) =>
-      `გამარჯობა ${name}, უკვე გამოვდივარ თქვენკენ, დაახლოებით ${mins} წუთში ვიქნები (ეკო • EkoNails).`,
+      `გამარჯობა ${name}, უკვე გამოვდივარ თქვენკენ, დაახლოებით ${mins} წუთში ვიქნები (ეკოNail).`,
     buildDelayText: (name: string) =>
       `გამარჯობა ${name}, საცობის გამო დაახლოებით 10-15 წუთით მაგვიანდება, ბოდიში ლოდინისთვის (ეკო).`,
   },
@@ -517,7 +517,7 @@ export const ka = {
     requestPermsBtn: 'უფლებების მოთხოვნა',
     onboardingTitle: 'ჭკვიანი GPS ასისტენტი',
     onboardingSubtitle:
-      'EkoNails-ს შეუძლია ავტომატურად დაეხმაროს შენს სამუშაო დღეს გადაადგილებისას:',
+      'ეკოNail-ს შეუძლია ავტომატურად დაეხმაროს შენს სამუშაო დღეს გადაადგილებისას:',
     onboardingBenefit1Title: 'ვიზიტის ავტომატური დასრულება',
     onboardingBenefit1Desc:
       'მომხმარებელთან მისვლისა და წასვლის შემდეგ ვიზიტი ავტომატურად დაარქივდება — შეცდომისას ერთი დაჭერით დააბრუნებ უკან.',

@@ -164,5 +164,12 @@ export function mergeClientWithIncoming(
       incoming.avatarDataUrl !== undefined ? incoming.avatarDataUrl : existing.avatarDataUrl,
     avatarUpdatedAt:
       incoming.avatarUpdatedAt !== undefined ? incoming.avatarUpdatedAt : existing.avatarUpdatedAt,
+    email: incoming.email !== undefined && incoming.email.trim() !== '' ? incoming.email.trim() : existing.email,
+    customerUid: incoming.customerUid || existing.customerUid,
+    source: incoming.source || existing.source,
+    registeredVia: incoming.registeredVia || existing.registeredVia,
+    customAvatar:
+      incoming.customAvatar !== undefined ? incoming.customAvatar : existing.customAvatar,
+    photoURL: incoming.photoURL !== undefined ? incoming.photoURL : existing.photoURL,
   };
 }

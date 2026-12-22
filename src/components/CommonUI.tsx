@@ -414,6 +414,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
     <input
       id={id}
       type="text"
+      data-no-ka="true"
       inputMode={allowDecimal ? 'decimal' : 'numeric'}
       value={focused ? draft : value === null ? '' : String(value)}
       placeholder={placeholder}
@@ -467,7 +468,13 @@ export class AppErrorBoundary extends React.Component<
 }
 
 export const ClientAvatar: React.FC<{
-  client?: { avatarDataUrl?: string; avatar64?: string; avatar128?: string } | null;
+  client?: {
+    customAvatar?: string;
+    avatarDataUrl?: string;
+    avatar64?: string;
+    avatar128?: string;
+    photoURL?: string;
+  } | null;
   name: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
@@ -475,6 +482,11 @@ export const ClientAvatar: React.FC<{
   const preferredPixels: 64 | 128 = size === 'lg' ? 128 : 64;
   const src = getClientAvatarSrc(client, preferredPixels);
   const initials = getClientInitials(name);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
 
   const sizeClasses =
     size === 'sm'
@@ -483,7 +495,7 @@ export const ClientAvatar: React.FC<{
         ? 'w-20 h-20 text-xl rounded-full'
         : 'w-12 h-12 text-sm rounded-full';
 
-  if (src) {
+  if (src && !imgFailed) {
     return (
       <img
         src={src}
@@ -491,6 +503,8 @@ export const ClientAvatar: React.FC<{
         width={preferredPixels}
         height={preferredPixels}
         loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
         className={`${sizeClasses} object-cover shrink-0 border border-outline/80 bg-surface-variant ${className}`}
       />
     );

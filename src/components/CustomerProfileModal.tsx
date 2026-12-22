@@ -36,6 +36,8 @@ export interface SaveCustomerProfileInput {
 interface CustomerProfileModalProps {
   open: boolean;
   initialTab?: 'profile' | 'bookings';
+  startInEditMode?: boolean;
+  completionNotice?: string | null;
   firebaseUser: User;
   customerProfile: CustomerProfile | null;
   needsPhoneCompletion: boolean;
@@ -81,6 +83,8 @@ const BOOKING_BADGE_META: Record<
 export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   open,
   initialTab = 'profile',
+  startInEditMode = false,
+  completionNotice = null,
   firebaseUser,
   customerProfile,
   needsPhoneCompletion,
@@ -95,7 +99,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<'profile' | 'bookings'>(initialTab);
-  const [isEditing, setIsEditing] = useState<boolean>(needsPhoneCompletion);
+  const [isEditing, setIsEditing] = useState<boolean>(needsPhoneCompletion || startInEditMode);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -167,13 +171,13 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setActiveTab(needsPhoneCompletion ? 'profile' : initialTab);
-    setIsEditing(needsPhoneCompletion);
+    setActiveTab(needsPhoneCompletion || startInEditMode ? 'profile' : initialTab);
+    setIsEditing(needsPhoneCompletion || startInEditMode);
     setSuccessMsg(null);
     setGooglePhotoBroken(false);
     hydrateFromProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTab, needsPhoneCompletion, matchedProfile, firebaseUser.uid]);
+  }, [open, initialTab, needsPhoneCompletion, startInEditMode, matchedProfile, firebaseUser.uid]);
 
   useEffect(() => {
     if (!open) return;
@@ -437,10 +441,10 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           {/* ================= TAB 1: PERSONAL PROFILE ================= */}
           {activeTab === 'profile' && (
             <div className="space-y-5">
-              {needsPhoneCompletion && (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
-                  ონლაინ ჩაწერის დასადასტურებლად გთხოვთ მიუთითოთ თქვენი სახელი და მოქმედი
-                  მობილურის ნომერი (5XX XX XX XX).
+              {(needsPhoneCompletion || completionNotice) && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium leading-relaxed text-amber-900">
+                  {completionNotice ||
+                    'ონლაინ ჩაწერის დასადასტურებლად გთხოვთ მიუთითოთ თქვენი სახელი და მოქმედი მობილურის ნომერი (5XX XX XX XX).'}
                 </div>
               )}
 

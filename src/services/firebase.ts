@@ -50,7 +50,9 @@ import {
 import {
   MAX_AVATAR_128_LENGTH,
   MAX_AVATAR_64_LENGTH,
+  MAX_AVATAR_DATA_URL_LENGTH,
   sanitizeAvatarDataUrl,
+  sanitizeExternalPhotoUrl,
 } from '../utils/avatarUtils';
 import {
   EkoNailsBackupPayload,
@@ -623,9 +625,25 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     ? client.regularServiceIds.filter((s) => typeof s === 'string' && s.length > 0).slice(0, 15)
     : [];
   const avatar64 = sanitizeAvatarDataUrl(client.avatar64, MAX_AVATAR_64_LENGTH);
+  const avatarDataUrl = sanitizeAvatarDataUrl(client.avatarDataUrl, MAX_AVATAR_DATA_URL_LENGTH);
   const avatar128 =
     sanitizeAvatarDataUrl(client.avatarDataUrl, MAX_AVATAR_128_LENGTH) ||
     sanitizeAvatarDataUrl(client.avatar128, MAX_AVATAR_128_LENGTH);
+  const avatarUpdatedAt =
+    typeof client.avatarUpdatedAt === 'number' &&
+    Number.isFinite(client.avatarUpdatedAt) &&
+    client.avatarUpdatedAt >= 0
+      ? Math.round(client.avatarUpdatedAt)
+      : 0;
+  const customAvatar = sanitizeAvatarDataUrl(client.customAvatar, 120000);
+  const photoURL = sanitizeExternalPhotoUrl(client.photoURL);
+  const email = clampStr((client.email || '').trim().toLowerCase(), 160);
+  const customerUid = clampStr((client.customerUid || '').trim(), 128);
+  const source: 'manual' | 'website' = client.source === 'website' ? 'website' : 'manual';
+  const registeredVia: 'email' | 'google' | '' =
+    client.registeredVia === 'email' || client.registeredVia === 'google'
+      ? client.registeredVia
+      : '';
 
   const payload = {
     id: client.id,
@@ -648,6 +666,14 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     regularServiceIds,
     avatar64,
     avatar128,
+    avatarDataUrl,
+    avatarUpdatedAt,
+    email,
+    customerUid,
+    source,
+    registeredVia,
+    customAvatar,
+    photoURL,
     updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };

@@ -5,16 +5,19 @@ import { ka } from '../locales/ka';
 import { getLocalIsoDate } from '../data/sampleData';
 import { parseNotesDirectWithGemini } from '../services/aiImporter';
 import { NumericInput } from './CommonUI';
+import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
 interface AiImporterViewProps {
   services: ServiceItem[];
   customGeminiApiKey?: string;
+  geminiModel?: string;
   onImportItems: (items: ParsedNoteItem[]) => void;
 }
 
 export const AiImporterView: React.FC<AiImporterViewProps> = ({
   services,
   customGeminiApiKey,
+  geminiModel,
   onImportItems,
 }) => {
   const [rawText, setRawText] = useState('');
@@ -38,6 +41,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({
         todayIso: getLocalIsoDate(0),
         serviceCatalog: services.map((s) => s.name),
         customGeminiApiKey,
+        preferredModel: geminiModel,
       });
 
       if (mapped.length === 0) {
@@ -261,18 +265,19 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="date"
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <TouchDatePicker
                     value={item.date}
-                    onChange={(e) => updateItem(item.id, { date: e.target.value })}
-                    className="h-9 px-2.5 rounded-xl bg-surface-variant text-xs text-on-surface tabular-nums"
+                    onChange={(nextDate) => updateItem(item.id, { date: nextDate })}
+                    compact
+                    showQuickChips={false}
+                    variant="admin"
                   />
-                  <input
-                    type="time"
+                  <TouchTimePicker
                     value={item.time}
-                    onChange={(e) => updateItem(item.id, { time: e.target.value })}
-                    className="h-9 px-2.5 rounded-xl bg-surface-variant text-xs text-on-surface tabular-nums"
+                    onChange={(nextTime) => updateItem(item.id, { time: nextTime })}
+                    compact
+                    variant="admin"
                   />
                   <NumericInput
                     min={0}

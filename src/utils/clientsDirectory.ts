@@ -225,6 +225,7 @@ export function filterAndSortDirectoryClients(
     const haystack = [
       client.name,
       client.phone,
+      client.email || '',
       client.city,
       client.district,
       client.street,

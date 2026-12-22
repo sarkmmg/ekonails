@@ -77,19 +77,34 @@ import {
   savePublicPortfolioItemCloud,
   savePublicPostCloud,
   savePublicSiteSettingsCloud,
+  saveSharedGeminiModelCloud,
   saveTelegramConfigCloud,
   subscribeAllCustomerProfiles,
   subscribeAllPublicBookings,
   subscribeMyPublicBookings,
   subscribePublicAiConfig,
+  subscribePublicAvailability,
   subscribePublicPortfolio,
   subscribePublicPosts,
   subscribePublicServices,
   subscribePublicSiteSettings,
+  subscribeSharedGeminiModel,
   subscribeTelegramConfigCloud,
+  syncPublicAvailabilityCloud,
   syncPublicServicesCloud,
   updatePublicBookingStatusCloud,
 } from './services/publicSiteFirebase';
+import {
+  buildPublicAvailabilityPayload,
+  loadCachedPublicAvailability,
+  PublicAvailabilityState,
+} from './utils/publicAvailability';
+import {
+  canStartNativeFirestoreSync,
+  NATIVE_UNAUTHORIZED_ADMIN_ERROR,
+  resolveNativeAdminGateState,
+} from './utils/nativeAdminGate';
+import { loadStoredGeminiModel } from './utils/geminiFallback';
 import { notifyTelegramEvent } from './services/telegram';
 import {
   DEFAULT_TELEGRAM_CONFIG,
@@ -113,8 +128,16 @@ import {
 import { sendAssistantMessage } from './services/assistant';
 import {
   fetchWhatsAppAvatar,
+  normalizeWaAvatarApiUrl,
   shouldAutoFetchWhatsAppAvatar,
 } from './services/whatsappAvatar';
+import {
+  buildCustomerAvatarLookupMaps,
+  loadCachedWaAvatarsByPhone,
+  mergeCustomerProfilesIntoClients,
+  saveCachedWaAvatarsByPhone,
+  WaAvatarCacheMap,
+} from './utils/customerProfilesMerge';
 import {
   checkGpsAndNotificationPermissions,
   requestGpsAndNotificationPermissions,
@@ -169,6 +192,7 @@ import {
   findClientByPhone,
   getClientScheduledAppointments,
   mergeClientWithIncoming,
+  normalizePhoneKey,
 } from './utils/phoneMatch';
 import {
   containsLegacyDemoData,
@@ -211,6 +235,8 @@ import { GpsSmartBanner } from './components/GpsSmartBanner';
 import { PublicWebsiteView } from './components/PublicWebsiteView';
 import { SiteCmsView } from './components/SiteCmsView';
 import { AppErrorBoundary, ConfirmDialog, ToastBanner, UpdateBanner } from './components/CommonUI';
+import { GeorgianKeyboardProvider } from './components/GeorgianKeyboardController';
+import { NativeAdminLockScreen } from './components/NativeAdminLockScreen';
 
 const LS_KEYS = {
   theme: THEME_STORAGE_KEY,
@@ -348,7 +374,22 @@ function bootstrapWorkspaceData(): InitialWorkspaceSeed {
 }
 
 function EkoNailsWorkspace() {
-  const [initialSeed] = useState<InitialWorkspaceSeed>(() => bootstrapWorkspaceData());
+  const isNativeApp = isNativePlatformSafe();
+  const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
+
+  // SECURITY: On native Android APK, NEVER hydrate cached local admin records until authorized Admin Google sign-in succeeds
+  const [initialSeed] = useState<InitialWorkspaceSeed>(() =>
+    isNativeApp
+      ? {
+          settings: createDefaultSettings('local-user'),
+          services: [],
+          clients: [],
+          appointments: [],
+        }
+      : bootstrapWorkspaceData()
+  );
+  const nativeLocalHydratedRef = useRef<boolean>(!isNativeApp);
+  const [nativeDataReady, setNativeDataReady] = useState<boolean>(() => !isNativeApp);
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
 
   const [activeTab, setActiveTab] = useState<TabId>('schedule');
@@ -374,10 +415,13 @@ function EkoNailsWorkspace() {
   const serviceSaveTimersRef = useRef<Map<string, number>>(new Map());
   const closeDistrictsModalRef = useRef<(() => boolean) | null>(null);
   const closeClientsInspectorRef = useRef<(() => boolean) | null>(null);
-  const inFlightAvatarIdsRef = useRef<Set<string>>(new Set());
+  const inFlightAvatarKeysRef = useRef<Set<string>>(new Set());
+  const lastWaRetryAttemptRef = useRef<Map<string, number>>(new Map());
 
   // Cloud Auth & Network status
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [nativeLockError, setNativeLockError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
   const [mapsConfigured, setMapsConfigured] = useState(false);
@@ -407,8 +451,6 @@ function EkoNailsWorkspace() {
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(
     null
   );
-  const isNativeApp = isNativePlatformSafe();
-  const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
 
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
@@ -438,8 +480,8 @@ function EkoNailsWorkspace() {
 
   // Public Website vs Private Admin App routing & Multi-Admin state
   const [webViewMode, setWebViewMode] = useState<'public' | 'admin'>('public');
-  const [isAdminUser, setIsAdminUser] = useState<boolean>(() => isNativePlatformSafe());
-  const [adminAccessResolved, setAdminAccessResolved] = useState<boolean>(true);
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
+  const [adminAccessResolved, setAdminAccessResolved] = useState<boolean>(() => !isNativeApp);
   const [adminEmails, setAdminEmails] = useState<string[]>([]);
   const [publicPortfolio, setPublicPortfolio] = useState<PublicPortfolioItem[]>([]);
   const [publicPosts, setPublicPosts] = useState<PublicPost[]>([]);
@@ -448,7 +490,10 @@ function EkoNailsWorkspace() {
   const [customerProfileLoaded, setCustomerProfileLoaded] = useState<boolean>(false);
   const [myPublicBookings, setMyPublicBookings] = useState<PublicBooking[]>([]);
   const [allPublicBookings, setAllPublicBookings] = useState<PublicBooking[]>([]);
-  const [customerAvatarsByUid, setCustomerAvatarsByUid] = useState<Record<string, string>>({});
+  const [customerProfiles, setCustomerProfiles] = useState<CustomerProfile[]>([]);
+  const [waAvatarsByPhone, setWaAvatarsByPhone] = useState<WaAvatarCacheMap>(() =>
+    loadCachedWaAvatarsByPhone()
+  );
   const [telegramConfig, setTelegramConfig] = useState<TelegramConfig>(() => ({
     ...DEFAULT_TELEGRAM_CONFIG,
   }));
@@ -458,8 +503,28 @@ function EkoNailsWorkspace() {
   const [publicAiConfig, setPublicAiConfig] = useState<PublicAiConfig>(() =>
     loadCachedPublicAiConfig()
   );
+  const [publicAvailability, setPublicAvailability] = useState<PublicAvailabilityState>(() =>
+    loadCachedPublicAvailability()
+  );
+  const lastSyncedAvailabilitySigRef = useRef<string>('');
+  const [sharedGeminiModel, setSharedGeminiModel] = useState<string>(() =>
+    loadStoredGeminiModel()
+  );
+  const sharedGeminiModelRef = useRef<string>(sharedGeminiModel);
+  sharedGeminiModelRef.current = sharedGeminiModel;
   const cloudPurgeRanForUidRef = useRef<Set<string>>(new Set());
   const cloudReconcileSigRef = useRef<Set<string>>(new Set());
+
+  // Strict Android APK Admin Lock Gate evaluation
+  const nativeGateInput = {
+    isNativeApp,
+    authLoading,
+    hasFirebaseUser: Boolean(firebaseUser),
+    adminAccessResolved,
+    isAuthorizedAdmin: isAdminUser,
+  };
+  const nativeGateState = resolveNativeAdminGateState(nativeGateInput);
+  const allowFirestoreSync = canStartNativeFirestoreSync(nativeGateInput);
 
   // Smart GPS Location Control state
   const [gpsPermissions, setGpsPermissions] = useState<GpsPermissionsState>({
@@ -506,21 +571,53 @@ function EkoNailsWorkspace() {
     }
   }, [theme]);
 
-  // Persist local state to localStorage for instant offline fallback
+  // Hydrate cached local admin data on native APK ONLY after authorized Admin unlock, and wipe memory on lock
   useEffect(() => {
-    localStorage.setItem(LS_KEYS.settings, JSON.stringify(settings));
-  }, [settings]);
-  useEffect(() => {
-    localStorage.setItem(LS_KEYS.services, JSON.stringify(services));
-  }, [services]);
-  useEffect(() => {
-    localStorage.setItem(LS_KEYS.clients, JSON.stringify(clients));
-  }, [clients]);
-  useEffect(() => {
-    localStorage.setItem(LS_KEYS.appointments, JSON.stringify(appointments));
-  }, [appointments]);
+    if (!isNativeApp) return;
 
-  // Online/Offline listener + Maps status + Native-only OTA ready & GitHub Release Update check
+    if (nativeGateState === 'unlocked') {
+      if (!nativeLocalHydratedRef.current) {
+        const cached = bootstrapWorkspaceData();
+        setSettings((prev) => (prev.ownerId === 'local-user' ? cached.settings : prev));
+        setServices((prev) => (prev.length > 0 ? prev : cached.services));
+        setClients((prev) => (prev.length > 0 ? prev : cached.clients));
+        setAppointments((prev) => (prev.length > 0 ? prev : cached.appointments));
+        nativeLocalHydratedRef.current = true;
+      }
+      setNativeDataReady(true);
+    } else {
+      nativeLocalHydratedRef.current = false;
+      setNativeDataReady(false);
+      setServices([]);
+      setClients([]);
+      setAppointments([]);
+      setSettings(createDefaultSettings('local-user'));
+      setAllPublicBookings([]);
+      setCustomerProfiles([]);
+      setAdminEmails([]);
+      setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
+    }
+  }, [isNativeApp, nativeGateState]);
+
+  // Persist local state to localStorage for instant offline fallback (guarded on locked APK so empty state never overwrites cache)
+  useEffect(() => {
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    localStorage.setItem(LS_KEYS.settings, JSON.stringify(settings));
+  }, [settings, isNativeApp, nativeDataReady, nativeGateState]);
+  useEffect(() => {
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    localStorage.setItem(LS_KEYS.services, JSON.stringify(services));
+  }, [services, isNativeApp, nativeDataReady, nativeGateState]);
+  useEffect(() => {
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    localStorage.setItem(LS_KEYS.clients, JSON.stringify(clients));
+  }, [clients, isNativeApp, nativeDataReady, nativeGateState]);
+  useEffect(() => {
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    localStorage.setItem(LS_KEYS.appointments, JSON.stringify(appointments));
+  }, [appointments, isNativeApp, nativeDataReady, nativeGateState]);
+
+  // Online/Offline listener + Maps status
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
@@ -529,42 +626,49 @@ function EkoNailsWorkspace() {
 
     void checkMapsApiStatus().then(setMapsConfigured);
 
-    let cancelled = false;
-    const nativePolicy = getPlatformUpdatePolicy(isNativePlatformSafe());
-
-    if (nativePolicy.enableAutoUpdateCheck) {
-      const currentVer = getCurrentAppVersion();
-      void notifyOtaReady();
-
-      void fetchReleaseHistory(10).then(({ releases, source }) => {
-        if (cancelled) return;
-        setReleaseHistory(releases);
-        setReleaseSource(source);
-        setWhatsNewRelease((current) =>
-          current ? getReleaseForVersion(currentVer, releases) : null
-        );
-      });
-
-      void checkForAppUpdate().then((result) => {
-        if (cancelled) return;
-        if (result.hasUpdate) {
-          setUpdateInfo(result);
-          if (!shouldShowPostUpdateModal(currentVer)) {
-            setIsUpdateModalOpen(true);
-          }
-        }
-      });
-    }
-
     return () => {
-      cancelled = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
   }, []);
 
+  // Native-only OTA ready & GitHub Release Update check (ONLY after APK Admin unlock)
+  useEffect(() => {
+    if (isNativeApp && nativeGateState !== 'unlocked') return;
+    const nativePolicy = getPlatformUpdatePolicy(isNativeApp);
+    if (!nativePolicy.enableAutoUpdateCheck) return;
+
+    let cancelled = false;
+    const currentVer = getCurrentAppVersion();
+    void notifyOtaReady();
+
+    void fetchReleaseHistory(10).then(({ releases, source }) => {
+      if (cancelled) return;
+      setReleaseHistory(releases);
+      setReleaseSource(source);
+      setWhatsNewRelease((current) =>
+        current ? getReleaseForVersion(currentVer, releases) : null
+      );
+    });
+
+    void checkForAppUpdate().then((result) => {
+      if (cancelled) return;
+      if (result.hasUpdate) {
+        setUpdateInfo(result);
+        if (!shouldShowPostUpdateModal(currentVer)) {
+          setIsUpdateModalOpen(true);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isNativeApp, nativeGateState]);
+
   // Android Hardware Back Button / Swipe-Back Gesture Handler (@capacitor/app)
   const backStateRef = useRef({
+    nativeGateState,
     confirmDialog,
     pendingDuplicate,
     isAssistantOpen,
@@ -578,6 +682,7 @@ function EkoNailsWorkspace() {
     activeTab,
   });
   backStateRef.current = {
+    nativeGateState,
     confirmDialog,
     pendingDuplicate,
     isAssistantOpen,
@@ -598,6 +703,11 @@ function EkoNailsWorkspace() {
     try {
       void CapApp.addListener('backButton', () => {
         const state = backStateRef.current;
+
+        if (isNativeApp && state.nativeGateState !== 'unlocked') {
+          void CapApp.exitApp();
+          return;
+        }
 
         if (state.confirmDialog) {
           setConfirmDialog(null);
@@ -679,26 +789,68 @@ function EkoNailsWorkspace() {
     };
   }, []);
 
-  // Subscribe to Public Portfolio, Services Catalog, Site Settings & Public AI Config (safe for all visitors & admins)
+  // Subscribe to Public Portfolio, Services Catalog, Site Settings, Public AI Config, Shared Gemini Model & Availability
+  // SECURITY: On native Android APK, ZERO Firestore subscriptions start until an authorized Admin Google account is confirmed
   useEffect(() => {
+    if (!allowFirestoreSync) return;
     const unsubPortfolio = subscribePublicPortfolio(setPublicPortfolio);
     const unsubPublicServices = subscribePublicServices(setPublicServicesCatalog);
     const unsubSiteSettings = subscribePublicSiteSettings(setPublicSiteSettings);
     const unsubPublicAi = subscribePublicAiConfig(setPublicAiConfig);
+    const unsubSharedGeminiModel = subscribeSharedGeminiModel(setSharedGeminiModel);
+    const unsubPublicAvailability = subscribePublicAvailability(setPublicAvailability);
     return () => {
       unsubPortfolio();
       unsubPublicServices();
       unsubSiteSettings();
       unsubPublicAi();
+      unsubSharedGeminiModel();
+      unsubPublicAvailability();
     };
-  }, []);
+  }, [allowFirestoreSync]);
 
-  // Subscribe to Public Posts (visitors: published-only; authorized admins: all posts)
+  // Subscribe to Public Posts (visitors: published-only; authorized admins: all posts; blocked on locked APK)
   useEffect(() => {
+    if (!allowFirestoreSync) return;
     const onlyPublished = !isAdminUser;
     const unsubPosts = subscribePublicPosts(onlyPublished, setPublicPosts);
     return () => unsubPosts();
-  }, [isAdminUser]);
+  }, [allowFirestoreSync, isAdminUser]);
+
+  // Privacy-safe Public Availability Sync (debounced & deduplicated — publishes ONLY busy slots & rest days, ZERO PII)
+  useEffect(() => {
+    if (!firebaseUser || !isAdminUser || !adminAccessResolved) return;
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+
+    const payload = buildPublicAvailabilityPayload(appointments, settings, getLocalIsoDate(0));
+    const sig = JSON.stringify({
+      restDays: payload.restDays,
+      workStart: payload.workStart,
+      workEnd: payload.workEnd,
+      busyByDate: payload.busyByDate,
+    });
+    if (sig === lastSyncedAvailabilitySigRef.current) return;
+
+    const timerId = window.setTimeout(() => {
+      lastSyncedAvailabilitySigRef.current = sig;
+      void syncPublicAvailabilityCloud(payload).catch((err) => {
+        console.warn('[EkoNails] public_availability sync failed:', err);
+      });
+    }, 1500);
+
+    return () => window.clearTimeout(timerId);
+  }, [
+    firebaseUser,
+    isAdminUser,
+    adminAccessResolved,
+    isNativeApp,
+    nativeDataReady,
+    nativeGateState,
+    appointments,
+    settings.workStartTime,
+    settings.workEndTime,
+    settings.daysOff,
+  ]);
 
   // Subscribe to Firebase Auth, Admin Authorization, Public Customer Profile/Bookings & Private Admin Collections
   useEffect(() => {
@@ -932,6 +1084,7 @@ function EkoNailsWorkspace() {
       authEpoch += 1;
       const currentEpoch = authEpoch;
       setFirebaseUser(user);
+      setAuthLoading(false);
 
       if (unsubData) {
         unsubData();
@@ -958,17 +1111,19 @@ function EkoNailsWorkspace() {
         unsubTelegramConfig = null;
       }
 
+      const nativeMode = isNativePlatformSafe();
+
       if (!user) {
         setCustomerProfile(null);
         setCustomerProfileLoaded(true);
         setAdminAccessResolved(true);
         setMyPublicBookings([]);
         setAllPublicBookings([]);
-        setCustomerAvatarsByUid({});
+        setCustomerProfiles([]);
         setAdminEmails([]);
-        const nativeFallback = isNativePlatformSafe();
-        setIsAdminUser(nativeFallback);
-        if (!nativeFallback) {
+        setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
+        setIsAdminUser(false);
+        if (!nativeMode) {
           setWebViewMode('public');
         }
         return;
@@ -977,33 +1132,36 @@ function EkoNailsWorkspace() {
       // 0. Recognize Super Admin (`sarkmmg@gmail.com`) IMMEDIATELY before ANY Firestore read
       const cleanEmail = (user.email || '').trim().toLowerCase();
       const isSuperAdminImmediate = cleanEmail === SUPER_ADMIN_EMAIL;
-      const nativeModeImmediate = isNativePlatformSafe();
-      if (isSuperAdminImmediate || nativeModeImmediate) {
+      if (isSuperAdminImmediate) {
         setIsAdminUser(true);
         setAdminAccessResolved(true);
+        setNativeLockError(null);
       } else {
         setIsAdminUser(false);
         setAdminAccessResolved(false);
       }
 
-      // 1. Load customer profile & own bookings for every signed-in user (never block login on error)
-      setCustomerProfile(null);
-      setCustomerProfileLoaded(false);
-      void loadCustomerProfileCloud(user.uid)
-        .then((prof) => {
-          if (currentEpoch !== authEpoch) return;
-          setCustomerProfile(prof);
-          setCustomerProfileLoaded(true);
-        })
-        .catch(() => {
-          if (currentEpoch !== authEpoch) return;
-          setCustomerProfile(null);
-          setCustomerProfileLoaded(true);
-        });
+      // 1. On regular Web browsers, load customer profile & own bookings immediately (never block login on error)
+      // On Native Android APK, DO NOT touch Firestore customer/booking docs until admin authorization is confirmed!
+      if (!nativeMode) {
+        setCustomerProfile(null);
+        setCustomerProfileLoaded(false);
+        void loadCustomerProfileCloud(user.uid)
+          .then((prof) => {
+            if (currentEpoch !== authEpoch) return;
+            setCustomerProfile(prof);
+            setCustomerProfileLoaded(true);
+          })
+          .catch(() => {
+            if (currentEpoch !== authEpoch) return;
+            setCustomerProfile(null);
+            setCustomerProfileLoaded(true);
+          });
 
-      unsubMyBookings = subscribeMyPublicBookings(user.uid, (items) => {
-        if (currentEpoch === authEpoch) setMyPublicBookings(items);
-      });
+        unsubMyBookings = subscribeMyPublicBookings(user.uid, (items) => {
+          if (currentEpoch === authEpoch) setMyPublicBookings(items);
+        });
+      }
 
       // 2. Check Admin Authorization (Super Admin or Firestore config/admins — wrapped safely)
       void checkAndLoadAdminAccess(user.email, Boolean(user.emailVerified))
@@ -1014,8 +1172,20 @@ function EkoNailsWorkspace() {
         }))
         .then((access) => {
           if (currentEpoch !== authEpoch) return;
-          const nativeMode = isNativePlatformSafe();
-          const authorizedAdmin = nativeMode || isSuperAdminImmediate || access.isAdmin;
+          const authorizedAdmin = isSuperAdminImmediate || access.isAdmin;
+
+          // SECURITY: On Native Android APK, immediately sign out unauthorized Google accounts and keep APK locked
+          if (nativeMode && !authorizedAdmin) {
+            setIsAdminUser(false);
+            setAdminEmails([]);
+            setAdminAccessResolved(true);
+            setNativeLockError(NATIVE_UNAUTHORIZED_ADMIN_ERROR);
+            void signOutGoogle().catch(() => {
+              // Ensure lock stays enforced even if logout throws
+            });
+            return;
+          }
+
           setIsAdminUser(authorizedAdmin);
           setAdminEmails(access.emails);
           setAdminAccessResolved(true);
@@ -1025,19 +1195,15 @@ function EkoNailsWorkspace() {
             return;
           }
 
-          // 3. ONLY authorized admins (or native Android APK) attach private studio listeners & CMS admin streams
+          setNativeLockError(null);
+
+          // 3. ONLY authorized admins attach private studio listeners & CMS admin streams
           unsubAllBookings = subscribeAllPublicBookings((items) => {
             if (currentEpoch === authEpoch) setAllPublicBookings(items);
           });
         unsubCustomerProfiles = subscribeAllCustomerProfiles((profiles) => {
           if (currentEpoch !== authEpoch) return;
-          const map: Record<string, string> = {};
-          for (const p of profiles) {
-            if (p.uid && p.customAvatar) {
-              map[p.uid] = p.customAvatar;
-            }
-          }
-          setCustomerAvatarsByUid(map);
+          setCustomerProfiles(profiles);
         });
 
         unsubTelegramConfig = subscribeTelegramConfigCloud((cfg) => {
@@ -1252,18 +1418,25 @@ function EkoNailsWorkspace() {
 
   const handleSignOutGoogle = async () => {
     await signOutGoogle();
-    const nativeFallback = isNativePlatformSafe();
+    setNativeLockError(null);
     setFirebaseUser(null);
     setCustomerProfile(null);
     setCustomerProfileLoaded(true);
     setAdminAccessResolved(true);
     setMyPublicBookings([]);
     setAllPublicBookings([]);
-    setCustomerAvatarsByUid({});
+    setCustomerProfiles([]);
     setAdminEmails([]);
-    setIsAdminUser(nativeFallback);
-    if (!nativeFallback) {
+    setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
+    setIsAdminUser(false);
+    if (!isNativeApp) {
       setWebViewMode('public');
+    } else {
+      nativeLocalHydratedRef.current = false;
+      setNativeDataReady(false);
+      setServices([]);
+      setClients([]);
+      setAppointments([]);
     }
     setSettings((prev) => ({ ...prev, googleCalendarSync: false }));
     showToast('გამოსვლა შესრულდა', 'info');
@@ -1311,53 +1484,211 @@ function EkoNailsWorkspace() {
     showToast('WhatsApp ავატარის პარამეტრები შენახულია');
   };
 
-  const triggerAutoFetchClientAvatar = useCallback(
-    (client: Client) => {
-      const apiUrl = settingsRef.current.waAvatarApiUrl || '';
-      const apiKey = settingsRef.current.waAvatarApiKey || '';
-      if (!shouldAutoFetchWhatsAppAvatar(client, apiUrl)) return;
-      if (inFlightAvatarIdsRef.current.has(client.id)) return;
+  useEffect(() => {
+    saveCachedWaAvatarsByPhone(waAvatarsByPhone);
+  }, [waAvatarsByPhone]);
 
-      inFlightAvatarIdsRef.current.add(client.id);
-      void fetchWhatsAppAvatar({
-        apiUrl,
-        apiKey,
-        phone: client.phone,
-        forceRefresh: false,
-      })
-        .then((res) => {
-          if (res.status === 'found') {
-            setClients((prev) =>
-              prev.map((c) => {
-                if (c.id !== client.id) return c;
-                const updated: Client = {
-                  ...c,
-                  avatarDataUrl: res.dataUrl,
-                  avatarUpdatedAt: res.updatedAt,
-                  avatar64: '',
-                  avatar128: '',
-                };
-                if (firebaseUser) {
-                  void saveClientCloud(firebaseUser.uid, updated, false).catch(console.error);
-                }
-                return updated;
-              })
-            );
-          } else if (res.status === 'not_found') {
-            // Privacy hidden (404): cache timestamp so we don't spam API for 14 days
-            setClients((prev) =>
-              prev.map((c) =>
-                c.id === client.id ? { ...c, avatarUpdatedAt: res.updatedAt } : c
-              )
-            );
-          }
-        })
-        .finally(() => {
-          inFlightAvatarIdsRef.current.delete(client.id);
-        });
+  const mergedClients = useMemo(
+    () =>
+      mergeCustomerProfilesIntoClients(
+        clients,
+        customerProfiles,
+        firebaseUser?.uid || settings.ownerId,
+        waAvatarsByPhone
+      ),
+    [clients, customerProfiles, firebaseUser?.uid, settings.ownerId, waAvatarsByPhone]
+  );
+
+  const customerAvatarMaps = useMemo(
+    () => buildCustomerAvatarLookupMaps(mergedClients, customerProfiles, waAvatarsByPhone),
+    [mergedClients, customerProfiles, waAvatarsByPhone]
+  );
+
+  const applyFetchedWhatsAppAvatar = useCallback(
+    (
+      phone: string,
+      res:
+        | { status: 'found'; dataUrl: string; updatedAt: number }
+        | { status: 'not_found'; updatedAt: number },
+      clientId?: string
+    ) => {
+      const phoneKey = normalizePhoneKey(phone);
+      if (res.status === 'found') {
+        if (phoneKey) {
+          setWaAvatarsByPhone((prev) => ({
+            ...prev,
+            [phoneKey]: {
+              dataUrl: res.dataUrl,
+              updatedAt: res.updatedAt,
+            },
+          }));
+        }
+        setClients((prev) =>
+          prev.map((c) => {
+            const matchesId = Boolean(clientId && c.id === clientId);
+            const matchesPhone = Boolean(phoneKey && normalizePhoneKey(c.phone) === phoneKey);
+            if (!matchesId && !matchesPhone) return c;
+            const updated: Client = {
+              ...c,
+              avatarDataUrl: res.dataUrl,
+              avatarUpdatedAt: res.updatedAt,
+              avatar64: '',
+              avatar128: '',
+            };
+            if (firebaseUser) {
+              void saveClientCloud(firebaseUser.uid, updated, false).catch(console.error);
+            }
+            return updated;
+          })
+        );
+      } else if (res.status === 'not_found') {
+        // Privacy hidden (404): cache timestamp so we don't spam API for 14 days
+        if (phoneKey) {
+          setWaAvatarsByPhone((prev) => ({
+            ...prev,
+            [phoneKey]: {
+              ...(prev[phoneKey]?.dataUrl ? { dataUrl: prev[phoneKey].dataUrl } : {}),
+              notFoundAt: res.updatedAt,
+              updatedAt: res.updatedAt,
+            },
+          }));
+        }
+        setClients((prev) =>
+          prev.map((c) => {
+            const matchesId = Boolean(clientId && c.id === clientId);
+            const matchesPhone = Boolean(phoneKey && normalizePhoneKey(c.phone) === phoneKey);
+            if (!matchesId && !matchesPhone) return c;
+            return { ...c, avatarUpdatedAt: res.updatedAt };
+          })
+        );
+      }
     },
     [firebaseUser]
   );
+
+  const triggerAutoFetchPhoneAvatar = useCallback(
+    (phone: string, clientId?: string) => {
+      const apiUrl = normalizeWaAvatarApiUrl(settingsRef.current.waAvatarApiUrl);
+      const apiKey = settingsRef.current.waAvatarApiKey || '';
+      const phoneKey = normalizePhoneKey(phone);
+      if (!apiUrl || !phoneKey) return;
+
+      // Respect short 30s in-session cooldown after transient 503/network errors so we retry cleanly without spamming
+      const lastAttempt = lastWaRetryAttemptRef.current.get(phoneKey) || 0;
+      if (Date.now() - lastAttempt < 30_000) return;
+
+      if (inFlightAvatarKeysRef.current.has(phoneKey)) return;
+      inFlightAvatarKeysRef.current.add(phoneKey);
+      lastWaRetryAttemptRef.current.set(phoneKey, Date.now());
+
+      void fetchWhatsAppAvatar({
+        apiUrl,
+        apiKey,
+        phone,
+        forceRefresh: false,
+      })
+        .then((res) => {
+          if (res.status === 'found' || res.status === 'not_found') {
+            applyFetchedWhatsAppAvatar(phone, res, clientId);
+          }
+          // On 'unavailable' (503/timeout/network): NEVER mark as no-avatar permanently!
+        })
+        .finally(() => {
+          inFlightAvatarKeysRef.current.delete(phoneKey);
+        });
+    },
+    [applyFetchedWhatsAppAvatar]
+  );
+
+  const triggerAutoFetchClientAvatar = useCallback(
+    (client: Client) => {
+      const apiUrl = settingsRef.current.waAvatarApiUrl || '';
+      if (!shouldAutoFetchWhatsAppAvatar(client, apiUrl)) return;
+      triggerAutoFetchPhoneAvatar(client.phone, client.id);
+    },
+    [triggerAutoFetchPhoneAvatar]
+  );
+
+  const handleForceRefreshClientAvatar = useCallback(
+    async (
+      client: Client
+    ): Promise<'found' | 'not_found' | 'unavailable' | 'no_api' | 'no_phone'> => {
+      const apiUrl = normalizeWaAvatarApiUrl(settingsRef.current.waAvatarApiUrl);
+      if (!apiUrl) return 'no_api';
+      const phone = String(client.phone || '').trim();
+      const phoneKey = normalizePhoneKey(phone);
+      if (!phoneKey) return 'no_phone';
+
+      const res = await fetchWhatsAppAvatar({
+        apiUrl,
+        apiKey: settingsRef.current.waAvatarApiKey || '',
+        phone,
+        forceRefresh: true,
+      });
+
+      if (res.status === 'found' || res.status === 'not_found') {
+        applyFetchedWhatsAppAvatar(phone, res, client.id);
+      }
+      return res.status;
+    },
+    [applyFetchedWhatsAppAvatar]
+  );
+
+  // Universal background WhatsApp avatar auto-fetch for all merged clients (manual + website) & online bookings
+  useEffect(() => {
+    if (!isAdminUser || !isOnline) return;
+    if (isNativeApp && !nativeDataReady) return;
+    const apiUrl = normalizeWaAvatarApiUrl(settings.waAvatarApiUrl);
+    if (!apiUrl) return;
+
+    let scheduled = 0;
+    const MAX_BATCH = 4;
+
+    for (const cli of mergedClients) {
+      if (scheduled >= MAX_BATCH) break;
+      if (!shouldAutoFetchWhatsAppAvatar(cli, apiUrl)) continue;
+      const phoneKey = normalizePhoneKey(cli.phone);
+      if (!phoneKey || inFlightAvatarKeysRef.current.has(phoneKey)) continue;
+      const lastAttempt = lastWaRetryAttemptRef.current.get(phoneKey) || 0;
+      if (Date.now() - lastAttempt < 30_000) continue;
+      triggerAutoFetchPhoneAvatar(cli.phone, cli.id);
+      scheduled += 1;
+    }
+
+    for (const booking of allPublicBookings) {
+      if (scheduled >= MAX_BATCH) break;
+      const phoneKey = normalizePhoneKey(booking.customerPhone);
+      if (!phoneKey) continue;
+      const cached = waAvatarsByPhone[phoneKey];
+      if (cached?.dataUrl) continue;
+      if (
+        cached?.notFoundAt &&
+        Date.now() - cached.notFoundAt < 14 * 24 * 60 * 60 * 1000
+      ) {
+        continue;
+      }
+      if (booking.userId && booking.userId !== 'guest') {
+        const matchedProfile = customerProfiles.find((p) => p.uid === booking.userId);
+        if (matchedProfile?.customAvatar) continue;
+      }
+      if (inFlightAvatarKeysRef.current.has(phoneKey)) continue;
+      const lastAttempt = lastWaRetryAttemptRef.current.get(phoneKey) || 0;
+      if (Date.now() - lastAttempt < 30_000) continue;
+      triggerAutoFetchPhoneAvatar(booking.customerPhone);
+      scheduled += 1;
+    }
+  }, [
+    isAdminUser,
+    isOnline,
+    isNativeApp,
+    nativeDataReady,
+    settings.waAvatarApiUrl,
+    mergedClients,
+    allPublicBookings,
+    customerProfiles,
+    waAvatarsByPhone,
+    triggerAutoFetchPhoneAvatar,
+  ]);
 
   const handleChangeBackupFrequency = (frequency: BackupFrequency) => {
     persistSettingsChange({
@@ -1582,9 +1913,10 @@ function EkoNailsWorkspace() {
     }
   };
 
-  // Quietly run automatic cloud backup (Firestore + optional Google Drive mirror) when signed in and interval is due
+  // Quietly run automatic cloud backup (Firestore + optional Google Drive mirror) when authorized admin is signed in and interval is due
   useEffect(() => {
-    if (!firebaseUser || !isOnline || autoBackupAttemptedRef.current) return;
+    if (!firebaseUser || !isAdminUser || !adminAccessResolved || !isOnline || autoBackupAttemptedRef.current) return;
+    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
     if (!isAutoBackupDue(settings.lastBackupAt, settings.backupFrequency)) return;
 
     autoBackupAttemptedRef.current = true;
@@ -1610,7 +1942,18 @@ function EkoNailsWorkspace() {
       .catch(() => {
         // Silent fallback: user can trigger manual backup or offline JSON anytime
       });
-  }, [firebaseUser, isOnline, settings.lastBackupAt, settings.backupFrequency, persistSettingsChange]);
+  }, [
+    firebaseUser,
+    isAdminUser,
+    adminAccessResolved,
+    isNativeApp,
+    nativeDataReady,
+    nativeGateState,
+    isOnline,
+    settings.lastBackupAt,
+    settings.backupFrequency,
+    persistSettingsChange,
+  ]);
 
   const handleSaveTransportSettings = (next: UserSettings) => {
     persistSettingsChange({
@@ -1765,15 +2108,28 @@ function EkoNailsWorkspace() {
     }
 
     const uid = firebaseUser?.uid || settings.ownerId;
-    const normalized = { ...client, ownerId: uid };
+    const prevRecord = clientsRef.current.find((c) => c.id === client.id);
+    const actuallyNew = isNew || !prevRecord;
+    const phoneChanged =
+      Boolean(prevRecord) &&
+      normalizePhoneKey(prevRecord?.phone) !== normalizePhoneKey(client.phone);
+    const normalized: Client = {
+      ...client,
+      ownerId: uid,
+      ...(phoneChanged && !client.customAvatar
+        ? { avatarUpdatedAt: undefined }
+        : {}),
+    };
     setClients((prev) =>
-      isNew ? [normalized, ...prev] : prev.map((c) => (c.id === normalized.id ? normalized : c))
+      actuallyNew
+        ? [normalized, ...prev]
+        : prev.map((c) => (c.id === normalized.id ? normalized : c))
     );
     if (firebaseUser) {
-      void saveClientCloud(firebaseUser.uid, normalized, isNew).catch(console.error);
+      void saveClientCloud(firebaseUser.uid, normalized, actuallyNew).catch(console.error);
     }
 
-    if (isNew) {
+    if (actuallyNew || phoneChanged) {
       triggerAutoFetchClientAvatar(normalized);
     }
 
@@ -1845,8 +2201,14 @@ function EkoNailsWorkspace() {
           ...options.updatedClient,
           ownerId: uid || options.updatedClient.ownerId || settings.ownerId,
         };
-        setClients((prev) => prev.map((c) => (c.id === updatedCli.id ? updatedCli : c)));
-        if (uid) void saveClientCloud(uid, updatedCli, false).catch(console.error);
+        const existsInBase = clientsRef.current.some((c) => c.id === updatedCli.id);
+        setClients((prev) =>
+          existsInBase
+            ? prev.map((c) => (c.id === updatedCli.id ? updatedCli : c))
+            : [updatedCli, ...prev]
+        );
+        if (uid) void saveClientCloud(uid, updatedCli, !existsInBase).catch(console.error);
+        triggerAutoFetchClientAvatar(updatedCli);
       } else if (payload.newClient) {
         const newCli = { ...payload.newClient, ownerId: uid || settings.ownerId };
         setClients((prev) => [newCli, ...prev]);
@@ -2104,10 +2466,11 @@ function EkoNailsWorkspace() {
     [firebaseUser, showToast]
   );
 
-  // Refresh GPS/Notification permissions on mount
+  // Refresh GPS/Notification permissions on mount (gated on APK unlock)
   useEffect(() => {
+    if (isNativeApp && nativeGateState !== 'unlocked') return;
     void checkGpsAndNotificationPermissions().then(setGpsPermissions);
-  }, []);
+  }, [isNativeApp, nativeGateState]);
 
   // Evaluate latest GPS coordinates against today's schedule
   const evaluateGpsCoords = useCallback(
@@ -2153,9 +2516,9 @@ function EkoNailsWorkspace() {
     [handleCompleteAppointment]
   );
 
-  // Active GPS watcher when gpsTrackingEnabled is turned on
+  // Active GPS watcher when gpsTrackingEnabled is turned on (gated on APK unlock)
   useEffect(() => {
-    if (!settings.gpsTrackingEnabled) {
+    if (!settings.gpsTrackingEnabled || (isNativeApp && nativeGateState !== 'unlocked')) {
       setActiveCheckIn(null);
       setDelayAlert(null);
       return;
@@ -2191,7 +2554,7 @@ function EkoNailsWorkspace() {
       stopWatch?.();
       window.clearInterval(intervalId);
     };
-  }, [settings.gpsTrackingEnabled, evaluateGpsCoords]);
+  }, [settings.gpsTrackingEnabled, isNativeApp, nativeGateState, evaluateGpsCoords]);
 
   const handleRequestGpsPermissions = useCallback(async () => {
     const nextPerms = await requestGpsAndNotificationPermissions();
@@ -2200,7 +2563,7 @@ function EkoNailsWorkspace() {
       showToast(ka.gps.permissionDeniedToast, 'error');
     } else if (nextPerms.microphone === 'denied') {
       showToast(
-        'მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → EkoNails → უფლებები → მიკროფონი',
+        'მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → ეკოNail → უფლებები → მიკროფონი',
         'error'
       );
     } else if (nextPerms.microphone === 'granted' && nextPerms.location === 'granted') {
@@ -2216,7 +2579,7 @@ function EkoNailsWorkspace() {
       showToast('მიკროფონი დაშვებულია ✓');
     } else if (micStatus === 'denied') {
       showToast(
-        'მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → EkoNails → უფლებები → მიკროფონი',
+        'მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → ეკოNail → უფლებები → მიკროფონი',
         'error'
       );
     }
@@ -2691,6 +3054,7 @@ function EkoNailsWorkspace() {
           history: prevHistory,
           context: snapshot,
           customGeminiApiKey: settingsRef.current.customGeminiApiKey,
+          preferredModel: sharedGeminiModelRef.current,
           attachments: safeAttachments,
         });
 
@@ -2759,7 +3123,7 @@ function EkoNailsWorkspace() {
             body: draft.body,
             imageUrl: draft.imageUrl || '',
             published: true,
-            authorName: 'EkoNails • ეკო',
+            authorName: 'ეკოNail',
             createdAt: nowIso,
             updatedAt: nowIso,
           },
@@ -2969,6 +3333,7 @@ function EkoNailsWorkspace() {
 
       if (createdClients.length > 0) {
         setClients((prev) => [...createdClients, ...prev]);
+        createdClients.forEach((cli) => triggerAutoFetchClientAvatar(cli));
       }
       if (createdAppointments.length > 0) {
         setAppointments((prev) => [...prev, ...createdAppointments]);
@@ -2977,7 +3342,7 @@ function EkoNailsWorkspace() {
         showToast(ka.importer.savedToast(nextSaved));
       }
     },
-    [buildAiAppointment, firebaseUser, showToast]
+    [buildAiAppointment, firebaseUser, showToast, triggerAutoFetchClientAvatar]
   );
 
   const handleImportAiItems = (items: ParsedNoteItem[]) => {
@@ -3440,10 +3805,10 @@ function EkoNailsWorkspace() {
     return {
       todayVisits,
       upcomingBookings,
-      clientsCount: clients.length,
+      clientsCount: mergedClients.length,
       pendingSiteBookings: pendingSiteBookingsCount,
     };
-  }, [appointments, clients.length, pendingSiteBookingsCount]);
+  }, [appointments, mergedClients.length, pendingSiteBookingsCount]);
 
   // --- Public Customer Website Auth, Profile & Booking Handlers ---
   const handlePublicGoogleSignIn = async () => {
@@ -3475,6 +3840,9 @@ function EkoNailsWorkspace() {
       city: params.city,
       district: params.district,
       address: params.address,
+      customAvatar: '',
+      photoURL: user.photoURL || '',
+      registeredVia: 'email',
     });
     setCustomerProfile(savedProfile);
     setCustomerProfileLoaded(true);
@@ -3503,6 +3871,9 @@ function EkoNailsWorkspace() {
   }) => {
     if (!firebaseUser) return;
     const wasNew = !customerProfile;
+    const detectedRegisteredVia: 'email' | 'google' =
+      customerProfile?.registeredVia ||
+      (firebaseUser.providerData.some((p) => p.providerId === 'google.com') ? 'google' : 'email');
     const saved = await saveCustomerProfileCloud({
       uid: firebaseUser.uid,
       email: firebaseUser.email || '',
@@ -3516,6 +3887,8 @@ function EkoNailsWorkspace() {
         params.customAvatar !== undefined
           ? params.customAvatar
           : customerProfile?.customAvatar ?? '',
+      photoURL: firebaseUser.photoURL || customerProfile?.photoURL || '',
+      registeredVia: detectedRegisteredVia,
     });
     setCustomerProfile(saved);
     setCustomerProfileLoaded(true);
@@ -3705,6 +4078,13 @@ function EkoNailsWorkspace() {
       booking.district || '',
       booking.address || ''
     );
+    const matchedProfile =
+      booking.userId && booking.userId !== 'guest'
+        ? customerProfiles.find((p) => p.uid === booking.userId)
+        : undefined;
+    const bookingPhoneKey = normalizePhoneKey(booking.customerPhone);
+    const cachedWa = bookingPhoneKey ? waAvatarsByPhone[bookingPhoneKey]?.dataUrl || '' : '';
+
     if (!matchedClient) {
       matchedClient = {
         id: `cli-web-${Date.now()}`,
@@ -3721,19 +4101,41 @@ function EkoNailsWorkspace() {
         lng: coords.lng,
         status: 'scheduled',
         lastVisitDate: booking.date,
+        email: booking.userEmail || matchedProfile?.email || '',
+        customerUid:
+          booking.userId && booking.userId !== 'guest' ? booking.userId : matchedProfile?.uid || '',
+        source: 'website',
+        registeredVia: matchedProfile?.registeredVia,
+        customAvatar: matchedProfile?.customAvatar || '',
+        photoURL: matchedProfile?.photoURL || '',
+        ...(cachedWa ? { avatarDataUrl: cachedWa, avatarUpdatedAt: Date.now() } : {}),
       };
       setClients((prev) => [matchedClient!, ...prev]);
       if (firebaseUser) {
         void saveClientCloud(firebaseUser.uid, matchedClient, true).catch(console.error);
       }
       triggerAutoFetchClientAvatar(matchedClient);
-    } else if (matchedClient.status !== 'scheduled') {
-      const updatedCli: Client = { ...matchedClient, status: 'scheduled' };
+    } else if (matchedClient.status !== 'scheduled' || (!matchedClient.avatarDataUrl && cachedWa)) {
+      const updatedCli: Client = {
+        ...matchedClient,
+        status: 'scheduled',
+        source: 'website',
+        ...(booking.userId && booking.userId !== 'guest' ? { customerUid: booking.userId } : {}),
+        ...(booking.userEmail && !matchedClient.email ? { email: booking.userEmail } : {}),
+        ...(matchedProfile?.customAvatar ? { customAvatar: matchedProfile.customAvatar } : {}),
+        ...(matchedProfile?.photoURL && !matchedClient.photoURL
+          ? { photoURL: matchedProfile.photoURL }
+          : {}),
+        ...(!matchedClient.avatarDataUrl && cachedWa
+          ? { avatarDataUrl: cachedWa, avatarUpdatedAt: Date.now() }
+          : {}),
+      };
       matchedClient = updatedCli;
       setClients((prev) => prev.map((c) => (c.id === updatedCli.id ? updatedCli : c)));
       if (firebaseUser) {
         void saveClientCloud(firebaseUser.uid, updatedCli, false).catch(console.error);
       }
+      triggerAutoFetchClientAvatar(updatedCli);
     }
 
     const matchedService = booking.serviceId
@@ -3841,6 +4243,52 @@ function EkoNailsWorkspace() {
     showToast('საჯარო AI პარამეტრები შენახულია და განახლდა');
   };
 
+  const handleSaveSharedGeminiModel = async (nextModel: string) => {
+    const saved = await saveSharedGeminiModelCloud(nextModel);
+    setSharedGeminiModel(saved);
+    showToast('Gemini AI მოდელი შენახულია და გააქტიურდა');
+  };
+
+  const handleNativeLockGoogleConnect = useCallback(async () => {
+    setNativeLockError(null);
+    setIsSigningIn(true);
+    try {
+      await signInWithGoogle(true);
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      if (msg) {
+        setNativeLockError(msg);
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, []);
+
+  // STRICT SECURITY LOCK GATE — Native Android APK ONLY:
+  // Before rendering ANY Admin UI, navbar, tabs, FAB, AI chat, calendar, clients, notes, or stats,
+  // enforce authorized Admin Google account verification.
+  if (nativeGateState === 'loading') {
+    return (
+      <NativeAdminLockScreen
+        loading={true}
+        isSigningIn={isSigningIn}
+        errorMessage={null}
+        onConnectGoogle={() => void handleNativeLockGoogleConnect()}
+      />
+    );
+  }
+
+  if (nativeGateState === 'locked') {
+    return (
+      <NativeAdminLockScreen
+        loading={false}
+        isSigningIn={isSigningIn}
+        errorMessage={nativeLockError}
+        onConnectGoogle={() => void handleNativeLockGoogleConnect()}
+      />
+    );
+  }
+
   const showPublicWebsite = !isNativeApp && (!isAdminUser || webViewMode === 'public');
 
   if (showPublicWebsite) {
@@ -3852,6 +4300,8 @@ function EkoNailsWorkspace() {
         onOpenAdminPanel={() => setWebViewMode('admin')}
         siteSettings={publicSiteSettings}
         publicAiConfig={publicAiConfig}
+        publicAvailability={publicAvailability}
+        geminiModel={sharedGeminiModel}
         portfolioItems={publicPortfolio}
         posts={publicPosts}
         publicServices={publicServicesCatalog}
@@ -4050,6 +4500,8 @@ function EkoNailsWorkspace() {
                 externalFocusSection={settingsExternalFocus}
                 adminEmails={adminEmails}
                 onSaveAdminEmails={handleSaveAdminEmails}
+                geminiModel={sharedGeminiModel}
+                onSaveGeminiModel={handleSaveSharedGeminiModel}
               />
             ) : settingsSubPage === 'transport' ? (
               <TransportSettingsView
@@ -4068,6 +4520,7 @@ function EkoNailsWorkspace() {
               <AiImporterView
                 services={services}
                 customGeminiApiKey={settings.customGeminiApiKey}
+                geminiModel={sharedGeminiModel}
                 onImportItems={handleImportAiItems}
               />
             ) : (
@@ -4084,7 +4537,7 @@ function EkoNailsWorkspace() {
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
               appointments={appointments}
-              clients={clients}
+              clients={mergedClients}
               settings={settings}
               onEditAppointment={(apt) => {
                 setEditingAppointment(apt);
@@ -4113,7 +4566,7 @@ function EkoNailsWorkspace() {
             />
           ) : activeTab === 'clients' ? (
             <ClientsDirectoryView
-              clients={clients}
+              clients={mergedClients}
               appointments={appointments}
               settings={settings}
               ownerId={firebaseUser?.uid || settings.ownerId}
@@ -4128,12 +4581,13 @@ function EkoNailsWorkspace() {
               }}
               onOpenWhatsapp={openWhatsappLink}
               onAutoFetchClientAvatar={triggerAutoFetchClientAvatar}
+              onForceRefreshClientAvatar={handleForceRefreshClientAvatar}
               closeInspectorRef={closeClientsInspectorRef}
               externalFilter={clientsExternalFilter}
             />
           ) : activeTab === 'districts' ? (
             <DistrictsView
-              clients={clients}
+              clients={mergedClients}
               appointments={appointments}
               services={services}
               settings={settings}
@@ -4152,7 +4606,7 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'bookings' ? (
             <BookingsListView
               appointments={appointments}
-              clients={clients}
+              clients={mergedClients}
               onEditAppointment={(apt) => {
                 setEditingAppointment(apt);
                 setPrefillClient(null);
@@ -4165,12 +4619,14 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'site_cms' ? (
             <SiteCmsView
               bookings={allPublicBookings}
-              customerAvatarsByUid={customerAvatarsByUid}
+              customerAvatarsByUid={customerAvatarMaps.byUid}
+              customerAvatarsByPhone={customerAvatarMaps.byPhone}
               portfolioItems={publicPortfolio}
               posts={publicPosts}
               telegramConfig={telegramConfig}
               siteSettings={publicSiteSettings}
               publicAiConfig={publicAiConfig}
+              geminiModel={sharedGeminiModel}
               waApiBaseUrl={settings.waAvatarApiUrl || ''}
               waApiKey={settings.waAvatarApiKey || ''}
               onConfirmBooking={handleConfirmSiteBooking}
@@ -4220,7 +4676,7 @@ function EkoNailsWorkspace() {
         prefillClient={prefillClient}
         aiPrefill={aiBookingPrefill}
         dockedBesideAssistant={false}
-        clients={clients}
+        clients={mergedClients}
         services={services}
         appointments={appointments}
         settings={settings}
@@ -4282,7 +4738,7 @@ function EkoNailsWorkspace() {
         onApproveCmsDraft={handleApproveAssistantCmsDraft}
         onCancelCmsDraft={handleCancelAssistantCmsDraft}
         currentUserUid={firebaseUser?.uid || null}
-        currentUserName={firebaseUser?.displayName || 'EkoNails • ეკო'}
+        currentUserName={firebaseUser?.displayName || 'ეკოNail'}
         isAdminAuthorized={isAdminUser}
       />
 
@@ -4312,7 +4768,9 @@ function EkoNailsWorkspace() {
 export default function App() {
   return (
     <AppErrorBoundary>
-      <EkoNailsWorkspace />
+      <GeorgianKeyboardProvider>
+        <EkoNailsWorkspace />
+      </GeorgianKeyboardProvider>
     </AppErrorBoundary>
   );
 }

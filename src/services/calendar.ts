@@ -20,7 +20,7 @@ function buildEventPayload(apt: Appointment, autoReminders: boolean) {
   ].filter(Boolean);
 
   return {
-    summary: `EkoNails • ${apt.clientName} (${apt.serviceNames[0] || 'ვიზიტი'})`,
+    summary: `ეკოNail • ${apt.clientName} (${apt.serviceNames[0] || 'ვიზიტი'})`,
     location,
     description: descriptionLines.join('\n'),
     start: {

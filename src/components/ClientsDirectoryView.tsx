@@ -38,6 +38,9 @@ interface ClientsDirectoryViewProps {
   onBookClient: (client: Client) => void;
   onOpenWhatsapp: (phone: string, text: string) => void;
   onAutoFetchClientAvatar?: (client: Client) => void;
+  onForceRefreshClientAvatar?: (
+    client: Client
+  ) => Promise<'found' | 'not_found' | 'unavailable' | 'no_api' | 'no_phone'>;
   closeInspectorRef?: React.MutableRefObject<(() => boolean) | null>;
   externalFilter?: { query: string; nonce: number } | null;
 }
@@ -85,6 +88,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   onBookClient,
   onOpenWhatsapp,
   onAutoFetchClientAvatar,
+  onForceRefreshClientAvatar,
   closeInspectorRef,
   externalFilter,
 }) => {
@@ -224,7 +228,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ძებნა სახელით, ნომრით ან მისამართით..."
+                placeholder="ძებნა სახელით, ნომრით, ელფოსტით ან მისამართით..."
                 aria-label="მომხმარებლის ძებნა"
                 data-testid="clients-search-input"
                 className="w-full min-w-0 h-10 pl-9 pr-8 rounded-xl bg-surface border border-outline text-sm text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none focus:border-primary-deep transition-colors"
@@ -402,9 +406,19 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <ClientAvatar client={client} name={client.name} size="sm" />
                       <div className="min-w-0">
-                        <h3 className="text-[13.5px] font-bold text-on-surface truncate leading-snug">
-                          {client.name}
-                        </h3>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h3 className="text-[13.5px] font-bold text-on-surface truncate leading-snug">
+                            {client.name}
+                          </h3>
+                          {(client.source === 'website' || client.customerUid) && (
+                            <span
+                              title="დარეგისტრირებულია საიტიდან"
+                              className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap"
+                            >
+                              🌐 საიტიდან
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11.5px] text-on-surface-variant tabular-nums truncate mt-0.5 inline-flex items-center gap-1">
                           <Phone className="w-3 h-3 shrink-0 opacity-75" />
                           <span>{client.phone || 'ნომერი არ არის'}</span>
@@ -458,8 +472,13 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                 >
                   <ClientAvatar client={client} name={client.name} size="sm" />
                   <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 items-center gap-1 sm:gap-3">
-                    <span className="sm:col-span-3 text-sm font-semibold text-on-surface truncate">
-                      {client.name}
+                    <span className="sm:col-span-3 text-sm font-semibold text-on-surface flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{client.name}</span>
+                      {(client.source === 'website' || client.customerUid) && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                          🌐 საიტიდან
+                        </span>
+                      )}
                     </span>
                     <span className="sm:col-span-3 text-xs text-on-surface-variant tabular-nums truncate">
                       {client.phone || '—'}
@@ -519,6 +538,11 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                           <div className="flex items-center gap-2">
                             <ClientAvatar client={client} name={client.name} size="sm" />
                             <span className="truncate max-w-[180px]">{client.name}</span>
+                            {(client.source === 'website' || client.customerUid) && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                                🌐 საიტიდან
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="py-2.5 px-2.5 text-on-surface-variant tabular-nums whitespace-nowrap">
@@ -568,6 +592,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
           onBookClient={onBookClient}
           onOpenWhatsapp={onOpenWhatsapp}
           onAutoFetchClientAvatar={onAutoFetchClientAvatar}
+          onForceRefreshClientAvatar={onForceRefreshClientAvatar}
           onClientCreated={(newId) => {
             setIsCreatingNew(false);
             setSelectedClientId(newId);

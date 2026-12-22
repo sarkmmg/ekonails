@@ -48,6 +48,19 @@ import {
   isFirestoreOfflineError,
   OperationType,
 } from './firebase';
+import {
+  GEMINI_MODEL_AUTO,
+  loadStoredGeminiModel,
+  sanitizeGeminiModelSelection,
+  saveStoredGeminiModel,
+} from '../utils/geminiFallback';
+import {
+  DEFAULT_PUBLIC_AVAILABILITY,
+  PublicAvailabilityState,
+  loadCachedPublicAvailability,
+  sanitizePublicAvailability,
+  saveCachedPublicAvailability,
+} from '../utils/publicAvailability';
 
 function clampStr(val: string | undefined, max: number): string {
   return String(val ?? '').slice(0, max);
@@ -324,6 +337,55 @@ export async function savePublicAiConfigCloud(
   }
 }
 
+export function subscribeSharedGeminiModel(
+  onModel: (model: string) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onModel(loadStoredGeminiModel());
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'ekonails_shared', 'state'),
+    (snap) => {
+      if (!snap.exists()) {
+        const cached = loadStoredGeminiModel();
+        onModel(cached || GEMINI_MODEL_AUTO);
+        return;
+      }
+      const data = snap.data();
+      const next = saveStoredGeminiModel(data?.geminiModel);
+      onModel(next);
+    },
+    (err) => {
+      onModel(loadStoredGeminiModel());
+      if (isFirestoreOfflineError(err)) return;
+      if (onError) onError(err as Error);
+    }
+  );
+}
+
+export async function saveSharedGeminiModelCloud(model: string): Promise<string> {
+  const { db } = getFirebaseInstances();
+  const sanitized = saveStoredGeminiModel(model);
+  if (!db) return sanitized;
+  const path = 'ekonails_shared/state';
+  try {
+    await setDoc(
+      doc(db, 'ekonails_shared', 'state'),
+      {
+        geminiModel: sanitized,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return sanitized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export function subscribePublicPortfolio(
   onItems: (items: PublicPortfolioItem[]) => void,
   onError?: (err: Error) => void
@@ -444,7 +506,7 @@ export function subscribePublicPosts(
             body: String(data.body || ''),
             imageUrl: String(data.imageUrl || ''),
             published: Boolean(data.published),
-            authorName: String(data.authorName || 'EkoNails • ეკო'),
+            authorName: String(data.authorName || 'ეკოNail'),
             createdAt: timestampToIso(data.createdAt),
             updatedAt: timestampToIso(data.updatedAt),
           };
@@ -480,7 +542,7 @@ export async function savePublicPostCloud(post: PublicPost, isNew: boolean): Pro
     body: clampStr(post.body.trim() || '...', 4000),
     imageUrl: clampStr(safeImageUrl, 500000),
     published: Boolean(post.published),
-    authorName: clampStr((post.authorName || '').trim() || 'EkoNails • ეკო', 80),
+    authorName: clampStr((post.authorName || '').trim() || 'ეკოNail', 80),
     updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };
@@ -605,6 +667,11 @@ export async function loadCustomerProfileCloud(uid: string): Promise<CustomerPro
       address: String(data.address || ''),
       note: typeof data.note === 'string' ? data.note : '',
       customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
+      photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+      registeredVia:
+        data.registeredVia === 'email' || data.registeredVia === 'google'
+          ? data.registeredVia
+          : undefined,
       createdAt: timestampToIso(data.createdAt),
       updatedAt: timestampToIso(data.updatedAt),
     };
@@ -640,6 +707,11 @@ export function subscribeAllCustomerProfiles(
           address: String(data.address || ''),
           note: typeof data.note === 'string' ? data.note : '',
           customAvatar: typeof data.customAvatar === 'string' ? data.customAvatar : '',
+          photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+          registeredVia:
+            data.registeredVia === 'email' || data.registeredVia === 'google'
+              ? data.registeredVia
+              : undefined,
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -667,6 +739,16 @@ export async function saveCustomerProfileCloud(
     profile.customAvatar.trim().length <= 120000
       ? profile.customAvatar.trim()
       : '';
+  const safePhotoUrl =
+    typeof profile.photoURL === 'string' &&
+    /^https:\/\/[^\s<>"]+$/i.test(profile.photoURL.trim()) &&
+    profile.photoURL.trim().length <= 500
+      ? profile.photoURL.trim()
+      : '';
+  const safeRegisteredVia: 'email' | 'google' | undefined =
+    profile.registeredVia === 'email' || profile.registeredVia === 'google'
+      ? profile.registeredVia
+      : undefined;
   const cleanProfile: CustomerProfile = {
     uid: profile.uid,
     email: clampStr(profile.email.trim().toLowerCase(), 160),
@@ -677,6 +759,8 @@ export async function saveCustomerProfileCloud(
     address: clampStr((profile.address || '').trim(), 200),
     note: clampStr((profile.note || '').trim(), 500),
     customAvatar: safeAvatar,
+    photoURL: safePhotoUrl,
+    ...(safeRegisteredVia ? { registeredVia: safeRegisteredVia } : {}),
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -705,6 +789,8 @@ export async function saveCustomerProfileCloud(
         address: cleanProfile.address,
         note: cleanProfile.note,
         customAvatar: cleanProfile.customAvatar,
+        photoURL: cleanProfile.photoURL || '',
+        ...(safeRegisteredVia ? { registeredVia: safeRegisteredVia } : {}),
         updatedAt: serverTimestamp(),
         ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
       },
@@ -882,5 +968,70 @@ export async function updatePublicBookingStatusCloud(
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribePublicAvailability(
+  onAvailability: (state: PublicAvailabilityState) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onAvailability(loadCachedPublicAvailability());
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'public_availability', 'slots'),
+    (snap) => {
+      if (!snap.exists()) {
+        const fallback = { ...DEFAULT_PUBLIC_AVAILABILITY };
+        saveCachedPublicAvailability(fallback);
+        onAvailability(fallback);
+        return;
+      }
+      const data = snap.data() as Partial<PublicAvailabilityState> & { updatedAt?: unknown };
+      const clean = sanitizePublicAvailability({
+        restDays: data.restDays,
+        busyByDate: data.busyByDate,
+        workStart: data.workStart,
+        workEnd: data.workEnd,
+        updatedAt: timestampToIso(data.updatedAt),
+      });
+      saveCachedPublicAvailability(clean);
+      onAvailability(clean);
+    },
+    (err) => {
+      onAvailability(loadCachedPublicAvailability());
+      if (isFirestoreOfflineError(err)) return;
+      if (onError) onError(err as Error);
+    }
+  );
+}
+
+export async function syncPublicAvailabilityCloud(
+  payload: PublicAvailabilityState
+): Promise<PublicAvailabilityState> {
+  const clean = sanitizePublicAvailability(payload);
+  saveCachedPublicAvailability(clean);
+  const { db } = getFirebaseInstances();
+  if (!db) return clean;
+  const path = 'public_availability/slots';
+  try {
+    await setDoc(doc(db, 'public_availability', 'slots'), {
+      restDays: clean.restDays,
+      busyByDate: clean.busyByDate,
+      workStart: clean.workStart,
+      workEnd: clean.workEnd,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...clean,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return clean;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

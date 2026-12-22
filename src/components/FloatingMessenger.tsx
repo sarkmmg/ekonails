@@ -134,7 +134,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   onApproveCmsDraft,
   onCancelCmsDraft,
   currentUserUid = null,
-  currentUserName = 'EkoNails • ეკო',
+  currentUserName = 'ეკოNail',
   isAdminAuthorized = false,
 }) => {
   const [activeTab, setActiveTab] = useState<MessengerTab>('ai');

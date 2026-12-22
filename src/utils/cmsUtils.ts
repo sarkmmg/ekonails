@@ -107,7 +107,7 @@ export function saveCachedPublicSiteSettings(settings: PublicSiteSettings): Publ
 export const PUBLIC_AI_CONFIG_STORAGE_KEY = 'ekonails_public_ai_config_v1';
 
 export const DEFAULT_PUBLIC_AI_WELCOME_MESSAGE =
-  'გამარჯობა! 💅 მე ვარ EkoNails-ის AI კონსულტანტი. მკითხეთ პროცედურების შესახებ ან მომწერეთ და დაგეხმარებით ჩაწერაში.';
+  'გამარჯობა! 💅 მე ვარ ეკოNail-ის AI კონსულტანტი. მკითხეთ პროცედურების შესახებ ან მომწერეთ და დაგეხმარებით ჩაწერაში.';
 
 export const DEFAULT_PUBLIC_AI_BOOKING_RULES =
   'იყავი თბილი, ზრდილობიანი და ლაკონური. უთხარი, რომ ეკო მუშაობს გამოძახებით თბილისსა და რეგიონებში სრულიად სტერილური ინსტრუმენტებით. თუ სტუმარს სურს ჩაწერა, აუცილებლად სთხოვე სახელი, ტელეფონის ნომერი დასაკავშირებლად, სასურველი პროცედურა და უბანი/თარიღი. ფასები მხოლოდ მაშინ დაასახელე, თუ ფასების ჩვენება ჩართულია, სხვა შემთხვევაში უთხარი, რომ ფასს ეკო ზუსტად დაუდასტურებს ზარზე.';
@@ -119,11 +119,25 @@ export const DEFAULT_PUBLIC_AI_CONFIG: PublicAiConfig = {
   bookingRules: DEFAULT_PUBLIC_AI_BOOKING_RULES,
 };
 
+function normalizeBrandDisplayText(text: string): string {
+  return text
+    .replace(/EkoNails\s*[•·—-]\s*ეკო/gi, 'ეკოNail')
+    .replace(/EkoNail\s*[•·—-]\s*ეკო/gi, 'ეკოNail')
+    .replace(/EkoNails/gi, 'ეკოNail')
+    .replace(/EkoNail/gi, 'ეკოNail');
+}
+
 export function sanitizePublicAiConfig(
   raw: Partial<PublicAiConfig> | null | undefined
 ): PublicAiConfig {
-  const welcomeRaw = typeof raw?.welcomeMessage === 'string' ? raw.welcomeMessage.trim() : '';
-  const rulesRaw = typeof raw?.bookingRules === 'string' ? raw.bookingRules.trim() : '';
+  const welcomeRaw =
+    typeof raw?.welcomeMessage === 'string'
+      ? normalizeBrandDisplayText(raw.welcomeMessage.trim())
+      : '';
+  const rulesRaw =
+    typeof raw?.bookingRules === 'string'
+      ? normalizeBrandDisplayText(raw.bookingRules.trim())
+      : '';
   return {
     enabled: raw?.enabled !== false,
     allowChatBooking: raw?.allowChatBooking !== false,

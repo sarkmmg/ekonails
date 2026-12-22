@@ -102,7 +102,7 @@ export function validateBackupPayload(
 
   const obj = raw as Partial<EkoNailsBackupPayload>;
   if (obj.app !== 'EkoNails') {
-    return { ok: false, error: 'ეს ფაილი არ არის EkoNails-ის სარეზერვო ასლი' };
+    return { ok: false, error: 'ეს ფაილი არ არის ეკოNail-ის სარეზერვო ასლი' };
   }
   if (!Array.isArray(obj.services) || !Array.isArray(obj.clients) || !Array.isArray(obj.appointments)) {
     return { ok: false, error: 'სარეზერვო ფაილი დაზიანებულია ან არასრულია' };

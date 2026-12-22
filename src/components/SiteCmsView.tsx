@@ -51,18 +51,21 @@ import {
 import { generateAiPostDraft } from '../services/aiPostStudio';
 import { detectTelegramChats, sendTelegramTestMessage } from '../services/telegram';
 import { createStarterPortfolioItems } from '../data/publicStarterData';
-import { getClientInitials } from '../utils/avatarUtils';
+import { normalizePhoneKey } from '../utils/phoneMatch';
+import { ClientAvatar } from './CommonUI';
 
 type CmsSubTab = 'bookings' | 'portfolio' | 'posts' | 'telegram' | 'public_ai' | 'settings';
 
 interface SiteCmsViewProps {
   bookings: PublicBooking[];
   customerAvatarsByUid?: Record<string, string>;
+  customerAvatarsByPhone?: Record<string, string>;
   portfolioItems: PublicPortfolioItem[];
   posts: PublicPost[];
   telegramConfig: TelegramConfig;
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
+  geminiModel?: string;
   waApiBaseUrl: string;
   waApiKey: string;
   onConfirmBooking: (booking: PublicBooking) => Promise<void>;
@@ -95,11 +98,13 @@ const TELEGRAM_EVENTS_META: { key: TelegramEventKey; label: string; desc: string
 export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   bookings,
   customerAvatarsByUid,
+  customerAvatarsByPhone,
   portfolioItems,
   posts,
   telegramConfig,
   siteSettings,
   publicAiConfig,
+  geminiModel,
   waApiBaseUrl,
   waApiKey,
   onConfirmBooking,
@@ -383,7 +388,11 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     }
     setAiBusy(true);
     try {
-      const result = await generateAiPostDraft({ mode: aiMode, rawText: aiRawText });
+      const result = await generateAiPostDraft({
+        mode: aiMode,
+        rawText: aiRawText,
+        preferredModel: geminiModel,
+      });
       setAiDraft({
         kind: 'post',
         mode: aiMode,
@@ -413,7 +422,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
           body: aiDraft.body,
           imageUrl: aiDraft.imageUrl || '',
           published: true,
-          authorName: 'EkoNails • ეკო',
+          authorName: 'ეკოNail',
           createdAt: nowIso,
           updatedAt: nowIso,
         },
@@ -461,7 +470,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
           body: postBody.trim(),
           imageUrl: convertedPostImg?.ok ? convertedPostImg.url : '',
           published: postPublished,
-          authorName: 'EkoNails • ეკო',
+          authorName: 'ეკოNail',
           createdAt: nowIso,
           updatedAt: nowIso,
         },
@@ -930,10 +939,17 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
             <div className="grid gap-3.5 md:grid-cols-2">
               {filteredBookings.map((booking) => {
                 const st = BOOKING_STATUS_LABEL[booking.status] || BOOKING_STATUS_LABEL.pending;
+                const bookingPhoneKey = normalizePhoneKey(booking.customerPhone);
                 const customerAvatar =
-                  booking.userId && booking.userId !== 'guest'
+                  (booking.userId && booking.userId !== 'guest'
                     ? customerAvatarsByUid?.[booking.userId] || ''
-                    : '';
+                    : '') ||
+                  (bookingPhoneKey ? customerAvatarsByPhone?.[bookingPhoneKey] || '' : '');
+                const bookingAvatarSource = customerAvatar
+                  ? customerAvatar.startsWith('https://')
+                    ? { photoURL: customerAvatar }
+                    : { avatarDataUrl: customerAvatar }
+                  : null;
                 return (
                   <div
                     key={booking.id}
@@ -942,18 +958,11 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5 min-w-0">
-                          {customerAvatar ? (
-                            <img
-                              src={customerAvatar}
-                              alt={booking.customerName}
-                              referrerPolicy="no-referrer"
-                              className="h-9 w-9 shrink-0 rounded-full border border-rose-200 object-cover dark:border-rose-800"
-                            />
-                          ) : (
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-50 text-xs font-bold text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
-                              {getClientInitials(booking.customerName)}
-                            </span>
-                          )}
+                          <ClientAvatar
+                            client={bookingAvatarSource}
+                            name={booking.customerName}
+                            size="sm"
+                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -1688,6 +1697,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
               <div className="flex gap-2">
                 <input
                   type={showBotToken ? 'text' : 'password'}
+                  data-no-ka="true"
                   disabled={!tgEditing}
                   value={tgDraft.botToken}
                   onChange={(e) => setTgDraft((prev) => ({ ...prev, botToken: e.target.value }))}
@@ -1855,6 +1865,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                       />
                       <input
                         type="text"
+                        data-no-ka="true"
                         value={newChatId}
                         onChange={(e) => setNewChatId(e.target.value)}
                         placeholder="Chat ID (მაგ: 512345678)"

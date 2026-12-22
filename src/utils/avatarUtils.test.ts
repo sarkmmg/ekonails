@@ -7,7 +7,9 @@ import {
   computeCenterSquareCrop,
   getClientAvatarSrc,
   getClientInitials,
+  hasCustomOrWhatsAppAvatar,
   sanitizeAvatarDataUrl,
+  sanitizeExternalPhotoUrl,
 } from './avatarUtils';
 
 test('avatar target sizes are strictly 64 and 128', () => {
@@ -36,17 +38,27 @@ test('sanitizeAvatarDataUrl allows valid image base64 data URLs and blocks unsaf
   );
 });
 
-test('getClientAvatarSrc prioritizes avatarDataUrl and falls back to 64px/128px cleanly', () => {
+test('getClientAvatarSrc enforces customAvatar > avatarDataUrl > legacy 64/128 > Google photoURL priority', () => {
+  const custom = 'data:image/jpeg;base64,CUSTOM';
   const a64 = 'data:image/webp;base64,AAAA';
   const a128 = 'data:image/webp;base64,BBBB';
   const direct = 'data:image/jpeg;base64,CCCC';
+  const google = 'https://lh3.googleusercontent.com/a/test-photo';
 
-  assert.equal(getClientAvatarSrc({ avatarDataUrl: direct, avatar64: a64, avatar128: a128 }, 64), direct);
+  assert.equal(
+    getClientAvatarSrc({ customAvatar: custom, avatarDataUrl: direct, photoURL: google }, 64),
+    custom
+  );
+  assert.equal(getClientAvatarSrc({ avatarDataUrl: direct, avatar64: a64, avatar128: a128, photoURL: google }, 64), direct);
   assert.equal(getClientAvatarSrc({ avatarDataUrl: direct, avatar64: a64, avatar128: a128 }, 128), direct);
   assert.equal(getClientAvatarSrc({ avatar64: a64, avatar128: a128 }, 64), a64);
   assert.equal(getClientAvatarSrc({ avatar64: a64, avatar128: a128 }, 128), a128);
   assert.equal(getClientAvatarSrc({ avatar64: '', avatar128: a128 }, 64), a128);
   assert.equal(getClientAvatarSrc({ avatar64: a64, avatar128: '' }, 128), a64);
+  assert.equal(getClientAvatarSrc({ photoURL: google }, 64), google);
+  assert.equal(sanitizeExternalPhotoUrl('http://insecure.example.com/a.jpg'), '');
+  assert.equal(hasCustomOrWhatsAppAvatar({ photoURL: google }), false);
+  assert.equal(hasCustomOrWhatsAppAvatar({ customAvatar: custom }), true);
   assert.equal(getClientAvatarSrc(null, 64), '');
 });
 

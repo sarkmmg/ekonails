@@ -15,6 +15,7 @@ import {
 } from '../types';
 
 import { isTimeUnknown } from './flexibleBooking';
+import { matchGeorgianOrTranslitRank } from './georgianKeyboard';
 
 export function minutesToTime(totalMinutes: number): string {
   const safe = Number.isFinite(totalMinutes) ? totalMinutes : 0;
@@ -64,36 +65,41 @@ export function daysBetweenIso(fromIso: string, toIso: string): number {
 }
 
 /**
- * Live prefix + substring Georgian filtering for City, District, and Street inputs.
+ * Live prefix + substring Georgian & Latin-translit filtering for City, District, and Street inputs.
  */
 export function filterCities(query: string): typeof GEORGIA_CITIES {
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   if (!q) return GEORGIA_CITIES.slice(0, 12);
-  const prefix = GEORGIA_CITIES.filter((c) => c.name.toLowerCase().startsWith(q));
-  const contains = GEORGIA_CITIES.filter(
-    (c) => !c.name.toLowerCase().startsWith(q) && (c.name.toLowerCase().includes(q) || c.region.toLowerCase().includes(q))
-  );
-  return [...prefix, ...contains].slice(0, 12);
+  const ranked = GEORGIA_CITIES.map((c) => ({
+    item: c,
+    rank: Math.max(
+      matchGeorgianOrTranslitRank(c.name, q),
+      matchGeorgianOrTranslitRank(c.region, q) === 2 ? 1 : matchGeorgianOrTranslitRank(c.region, q)
+    ),
+  }))
+    .filter((entry) => entry.rank > 0)
+    .sort((a, b) => b.rank - a.rank);
+  return ranked.map((r) => r.item).slice(0, 12);
 }
 
 export function filterDistricts(city: string, query: string): typeof GEORGIA_DISTRICTS {
   const cityClean = city.trim().toLowerCase();
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   const scoped = cityClean
     ? GEORGIA_DISTRICTS.filter((d) => d.city.toLowerCase() === cityClean)
     : GEORGIA_DISTRICTS;
   if (!q) return scoped.slice(0, 15);
-  const prefix = scoped.filter((d) => d.name.toLowerCase().startsWith(q));
-  const contains = scoped.filter(
-    (d) => !d.name.toLowerCase().startsWith(q) && d.name.toLowerCase().includes(q)
-  );
-  return [...prefix, ...contains].slice(0, 15);
+  const ranked = scoped
+    .map((d) => ({ item: d, rank: matchGeorgianOrTranslitRank(d.name, q) }))
+    .filter((entry) => entry.rank > 0)
+    .sort((a, b) => b.rank - a.rank);
+  return ranked.map((r) => r.item).slice(0, 15);
 }
 
 export function filterStreets(city: string, district: string, query: string): typeof GEORGIA_STREETS {
   const cityClean = city.trim().toLowerCase();
   const distClean = district.trim().toLowerCase();
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
 
   let scoped = GEORGIA_STREETS;
   if (cityClean) {
@@ -106,11 +112,11 @@ export function filterStreets(city: string, district: string, query: string): ty
   }
 
   if (!q) return scoped.slice(0, 12);
-  const prefix = scoped.filter((s) => s.name.toLowerCase().startsWith(q));
-  const contains = scoped.filter(
-    (s) => !s.name.toLowerCase().startsWith(q) && s.name.toLowerCase().includes(q)
-  );
-  return [...prefix, ...contains].slice(0, 12);
+  const ranked = scoped
+    .map((s) => ({ item: s, rank: matchGeorgianOrTranslitRank(s.name, q) }))
+    .filter((entry) => entry.rank > 0)
+    .sort((a, b) => b.rank - a.rank);
+  return ranked.map((r) => r.item).slice(0, 12);
 }
 
 export function resolveLocationCoords(city: string, district?: string, street?: string): { lat: number; lng: number } {

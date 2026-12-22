@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Send,
   Smile,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -26,6 +25,7 @@ import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
 import { sendPublicAiConsultantMessage } from '../services/publicAiConsultant';
 import { EkoLogo } from './EkoLogo';
+import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
 export interface PublicAiConsultantWidgetProps {
   publicAiConfig: PublicAiConfig;
@@ -34,6 +34,7 @@ export interface PublicAiConsultantWidgetProps {
   posts: PublicPost[];
   customerProfile: CustomerProfile | null;
   customerDisplayName?: string;
+  geminiModel?: string;
   onConfirmAiBooking: (draft: PublicAiBookingDraft) => Promise<void>;
 }
 
@@ -57,16 +58,28 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   posts,
   customerProfile,
   customerDisplayName,
+  geminiModel,
   onConfirmAiBooking,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
+  const [isLauncherExpanded, setIsLauncherExpanded] = useState(false);
   const [messages, setMessages] = useState<PublicAiMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [emojiCategoryIdx, setEmojiCategoryIdx] = useState(0);
+
+  const normalizedWelcomeMessage = useMemo(
+    () =>
+      (publicAiConfig.welcomeMessage || '')
+        .replace(/EkoNails\s*[•·]\s*ეკო/gi, 'ეკოNail')
+        .replace(/EkoNail\s*[•·]\s*ეკო/gi, 'ეკოNail')
+        .replace(/EkoNails/gi, 'ეკოNail')
+        .replace(/EkoNail/gi, 'ეკოNail'),
+    [publicAiConfig.welcomeMessage]
+  );
 
   // Confirmation card inline edit & submit states
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -86,7 +99,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
           {
             id: 'welcome-0',
             role: 'assistant',
-            text: publicAiConfig.welcomeMessage,
+            text: normalizedWelcomeMessage,
             isWelcome: true,
             createdAt: new Date().toISOString(),
           },
@@ -96,14 +109,14 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
         return [
           {
             ...prev[0],
-            text: publicAiConfig.welcomeMessage,
+            text: normalizedWelcomeMessage,
             isWelcome: true,
           },
         ];
       }
       return prev;
     });
-  }, [publicAiConfig.welcomeMessage]);
+  }, [normalizedWelcomeMessage]);
 
   // Immediately collapse popup & popovers if admin disables Public AI in real time
   useEffect(() => {
@@ -166,6 +179,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   }
 
   const handleOpenChat = () => {
+    setIsLauncherExpanded(false);
     setIsOpen(true);
     setIsMinimized(false);
     window.setTimeout(() => inputRef.current?.focus(), 80);
@@ -176,7 +190,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       {
         id: 'welcome-0',
         role: 'assistant',
-        text: publicAiConfig.welcomeMessage,
+        text: normalizedWelcomeMessage,
         isWelcome: true,
         createdAt: new Date().toISOString(),
       },
@@ -217,6 +231,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
         siteSettings,
         publicAiConfig,
         visitorPrefill,
+        preferredModel: geminiModel,
       });
 
       const assistantMsg: PublicAiMessage = {
@@ -337,20 +352,46 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
   return (
     <>
-      {/* Floating Bottom-Right Messenger Launcher */}
+      {/* Compact Circular Floating Bottom-Right Launcher (Expands Left on Mouse & S-Pen Hover) */}
       {!isPopupVisible && (
         <button
           type="button"
           onClick={handleOpenChat}
+          onPointerEnter={(e) => {
+            if (e.pointerType !== 'touch') {
+              setIsLauncherExpanded(true);
+            }
+          }}
+          onPointerLeave={() => setIsLauncherExpanded(false)}
+          onFocus={() => setIsLauncherExpanded(true)}
+          onBlur={() => setIsLauncherExpanded(false)}
           aria-label="ეკოს კონსულტანტი"
-          className="fixed bottom-4 right-4 z-[70] flex items-center gap-2.5 rounded-full border border-[#DFC7BF]/50 bg-gradient-to-r from-[#9E2A4A] to-[#7C1D38] px-4 py-3 text-white shadow-[0_14px_34px_-10px_rgba(124,29,56,0.62)] transition-all hover:-translate-y-0.5 hover:shadow-[0_18px_40px_-10px_rgba(124,29,56,0.75)] sm:bottom-5 sm:right-5"
+          title="ეკოს კონსულტანტი"
+          data-testid="public-ai-launcher-btn"
+          className="group fixed bottom-[18px] right-[18px] z-[70] flex h-[54px] min-w-[54px] items-center justify-end rounded-full border border-[#DFC7BF]/55 bg-gradient-to-br from-[#9E2A4A] to-[#741A33] p-0 text-white shadow-[0_14px_34px_-8px_rgba(116,26,51,0.62)] transition-all duration-[280ms] ease-out hover:-translate-y-0.5 hover:shadow-[0_18px_40px_-8px_rgba(116,26,51,0.75)] active:scale-95 cursor-pointer"
         >
-          <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-white/15">
-            <Sparkles className="h-4 w-4 text-[#FFE8DF]" />
-            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#9E2A4A] bg-emerald-400" />
+          <span
+            className={`overflow-hidden whitespace-nowrap text-[13px] font-bold tracking-tight transition-[max-width,padding,opacity] duration-[280ms] ease-out ${
+              isLauncherExpanded
+                ? 'max-w-[180px] pl-4 pr-1 opacity-100'
+                : 'max-w-0 pl-0 pr-0 opacity-0'
+            }`}
+          >
+            ეკოს კონსულტანტი
           </span>
-          <span className="text-xs font-bold tracking-tight sm:text-sm">
-            ✨ ეკოს კონსულტანტი
+
+          <span className="relative flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full">
+            <EkoLogo variant="public" className="h-9 w-9 rounded-full shadow-xs" />
+            <span
+              aria-hidden="true"
+              className="absolute left-1 top-1 flex h-[17px] w-[17px] items-center justify-center rounded-full bg-white/95 text-[10px] leading-none shadow-sm ring-1 ring-[#9E2A4A]/20"
+            >
+              ✨
+            </span>
+            <span
+              aria-hidden="true"
+              className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[#7C1D38] bg-emerald-400 shadow-xs"
+            />
           </span>
         </button>
       )}
@@ -538,14 +579,15 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                               <label className="mb-1 block font-semibold text-[#574E52]">
                                 თარიღი
                               </label>
-                              <input
-                                type="date"
-                                min={getLocalIsoDate(0)}
+                              <TouchDatePicker
+                                minDate={getLocalIsoDate(0)}
                                 value={editDraft.date}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, date: e.target.value })
+                                onChange={(nextDate) =>
+                                  setEditDraft({ ...editDraft, date: nextDate })
                                 }
-                                className="w-full rounded-lg border border-[#DED5D0] px-2 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                                compact
+                                showQuickChips={false}
+                                variant="public"
                               />
                             </div>
                           </div>
@@ -568,17 +610,21 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                               <label className="mb-1 block font-semibold text-[#574E52]">
                                 დრო
                               </label>
-                              <input
-                                type="time"
+                              <TouchTimePicker
                                 value={editDraft.timeUnknown ? '' : editDraft.time}
-                                onChange={(e) =>
+                                isUnknown={editDraft.timeUnknown}
+                                onClearUnknown={() =>
+                                  setEditDraft({ ...editDraft, timeUnknown: false })
+                                }
+                                onChange={(nextTime) =>
                                   setEditDraft({
                                     ...editDraft,
-                                    time: e.target.value,
-                                    timeUnknown: !e.target.value,
+                                    time: nextTime,
+                                    timeUnknown: !nextTime,
                                   })
                                 }
-                                className="w-full rounded-lg border border-[#DED5D0] px-2 py-1.5 text-xs outline-none focus:border-[#9E2A4A]"
+                                compact
+                                variant="public"
                               />
                             </div>
                             <div className="flex items-end">

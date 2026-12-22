@@ -58,6 +58,26 @@ test('shouldAutoFetchWhatsAppAvatar enforces 14-day cache TTL and skips clients 
     false
   );
 
+  // Skip: already has customAvatar (customer manually uploaded)
+  assert.equal(
+    shouldAutoFetchWhatsAppAvatar(
+      { phone: '+995 599 12 34 56', customAvatar: VALID_JPEG },
+      apiUrl,
+      now
+    ),
+    false
+  );
+
+  // Eligible: only has Google photoURL (WhatsApp avatar still has higher priority than Google)
+  assert.equal(
+    shouldAutoFetchWhatsAppAvatar(
+      { phone: '+995 599 12 34 56', photoURL: 'https://lh3.googleusercontent.com/a/example' },
+      apiUrl,
+      now
+    ),
+    true
+  );
+
   // Eligible again: checked 15 days ago (older than 14-day TTL)
   assert.equal(
     shouldAutoFetchWhatsAppAvatar(

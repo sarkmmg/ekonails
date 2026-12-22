@@ -1,18 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  ArrowRight,
   Calendar,
-  CheckCircle2,
-  Clock,
   LogIn,
   LogOut,
-  MapPin,
   Newspaper,
-  Phone,
   Settings,
+  ShoppingBag,
   Sparkles,
   X,
-  XCircle,
 } from 'lucide-react';
 import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
 import {
@@ -22,13 +19,12 @@ import {
   getDefaultServiceThumbnail,
   resolveServiceThumbnail,
 } from '../data/publicStarterData';
-import { createDefaultServices, getLocalIsoDate } from '../data/sampleData';
+import { createDefaultServices } from '../data/sampleData';
 import {
   CustomerProfile,
   PublicAiBookingDraft,
   PublicAiConfig,
   PublicBooking,
-  PublicBookingStatus,
   PublicPortfolioCategory,
   PublicPortfolioItem,
   PublicPost,
@@ -43,9 +39,16 @@ import {
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
 import { getClientInitials } from '../utils/avatarUtils';
+import {
+  DEFAULT_PUBLIC_AVAILABILITY,
+  PublicAvailabilityState,
+  PublicCartItem,
+} from '../utils/publicAvailability';
 import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfileModal';
 import { EkoLogo } from './EkoLogo';
+import { GeorgianKeyboardTogglePill } from './GeorgianKeyboardController';
 import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
+import { PublicSmartOrdersSection } from './PublicSmartOrdersSection';
 
 interface PublicWebsiteViewProps {
   firebaseUser: User | null;
@@ -54,6 +57,8 @@ interface PublicWebsiteViewProps {
   onOpenAdminPanel: () => void;
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
+  publicAvailability?: PublicAvailabilityState;
+  geminiModel?: string;
   portfolioItems: PublicPortfolioItem[];
   posts: PublicPost[];
   publicServices: PublicServiceCatalogItem[];
@@ -90,37 +95,6 @@ interface PublicWebsiteViewProps {
   onSubmitAiChatBooking: (draft: PublicAiBookingDraft) => Promise<void>;
   onCancelPublicBooking: (booking: PublicBooking) => Promise<void>;
 }
-
-const STATUS_META: Record<
-  PublicBookingStatus,
-  { label: string; dotClass: string; textClass: string }
-> = {
-  pending: {
-    label: '⏳ მოლოდინშია',
-    dotClass: 'bg-amber-500',
-    textClass: 'text-amber-700',
-  },
-  confirmed: {
-    label: '✅ დადასტურებულია',
-    dotClass: 'bg-emerald-600',
-    textClass: 'text-emerald-700',
-  },
-  completed: {
-    label: '💅 დასრულებულია',
-    dotClass: 'bg-[#9E2A4A]',
-    textClass: 'text-[#9E2A4A]',
-  },
-  rejected: {
-    label: '✕ უარყოფილია',
-    dotClass: 'bg-rose-600',
-    textClass: 'text-rose-700',
-  },
-  cancelled: {
-    label: '✕ გაუქმებულია',
-    dotClass: 'bg-stone-400',
-    textClass: 'text-stone-600',
-  },
-};
 
 function formatPostDate(value: string | number): string {
   try {
@@ -164,6 +138,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   onOpenAdminPanel,
   siteSettings,
   publicAiConfig,
+  publicAvailability = DEFAULT_PUBLIC_AVAILABILITY,
+  geminiModel,
   portfolioItems,
   posts,
   publicServices,
@@ -217,24 +193,17 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   // Customer personal profile modal ("ჩემი კაბინეტი")
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState<'profile' | 'bookings'>('profile');
+  const [profileCompletionNotice, setProfileCompletionNotice] = useState<string | null>(null);
+  const [returnToOrdersAfterProfileSave, setReturnToOrdersAfterProfileSave] = useState(false);
   const [navPhotoBroken, setNavPhotoBroken] = useState(false);
 
-  // Booking form state
-  const [guestName, setGuestName] = useState<string>('');
-  const [guestPhone, setGuestPhone] = useState<string>('');
-  const [bookingServiceId, setBookingServiceId] = useState<string>('unknown');
-  const [bookingDate, setBookingDate] = useState<string>(() => getLocalIsoDate(1));
-  const [bookingTime, setBookingTime] = useState<string>('12:00');
-  const [bookingTimeUnknown, setBookingTimeUnknown] = useState<boolean>(false);
-  const [bookingCity, setBookingCity] = useState<string>('თბილისი');
-  const [bookingDistrict, setBookingDistrict] = useState<string>('საბურთალო');
-  const [bookingAddress, setBookingAddress] = useState<string>('');
-  const [bookingNote, setBookingNote] = useState<string>('');
-  const [bookingBusy, setBookingBusy] = useState(false);
-  const [bookingError, setBookingError] = useState<string | null>(null);
-  const [bookingSuccess, setBookingSuccess] = useState<string | null>(null);
-  const [cancellingBookingId, setCancellingBookingId] = useState<string | null>(null);
-  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  // Smart Cart & Free-Slot Booking state ("🛍️ ჩემი შეკვეთები")
+  const [cartItems, setCartItems] = useState<PublicCartItem[]>([]);
+  const [orderStep, setOrderStep] = useState<'cart' | 'schedule'>('cart');
+  const [duplicateConfirmService, setDuplicateConfirmService] =
+    useState<PublicServiceCatalogItem | null>(null);
+  const [pendingServiceAfterAuth, setPendingServiceAfterAuth] =
+    useState<PublicServiceCatalogItem | null>(null);
 
   const effectiveIsAdmin = Boolean(
     isAdmin || (firebaseUser?.email || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL
@@ -248,11 +217,6 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   const hasSavedValidPhone = Boolean(
     matchedCustomerProfile && normalizeGeorgianPhone(matchedCustomerProfile.phone).valid
   );
-  const guestPhoneValidation = useMemo(() => normalizeGeorgianPhone(guestPhone), [guestPhone]);
-  const isGuestBookingActive = !firebaseUser && siteSettings.allowGuestBooking;
-  const isSubmitBlockedByPhone = firebaseUser
-    ? !hasSavedValidPhone
-    : !guestName.trim() || !guestPhoneValidation.valid;
 
   // NEVER trap an authorized Admin inside the mandatory phone-number modal!
   const needsPhoneCompletion = Boolean(
@@ -270,6 +234,15 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     (!navPhotoBroken && firebaseUser?.photoURL ? firebaseUser.photoURL : '');
   const customerInitials = getClientInitials(customerDisplayName);
 
+  const totalCartCount = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
+    [cartItems]
+  );
+  const totalCartDuration = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.durationMinutes * item.quantity, 0),
+    [cartItems]
+  );
+
   const openAuthModal = (tab: 'login' | 'signup' = 'login') => {
     setAuthTab(tab);
     setAuthEmail('');
@@ -283,31 +256,28 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     setAuthModalOpen(true);
   };
 
-  // Clear all cached user/profile/form state immediately on Sign Out, or sync defaults on Sign In
+  // Clear cached user state on Sign Out, or add queued service on Sign In
   useEffect(() => {
     setNavPhotoBroken(false);
     if (!firebaseUser) {
       setProfileModalOpen(false);
+      setProfileCompletionNotice(null);
+      setReturnToOrdersAfterProfileSave(false);
       setAuthEmail('');
       setAuthPassword('');
       setSignupName('');
       setSignupPhone('');
       setSignupAddress('');
       setAuthError(null);
-      setGuestName('');
-      setGuestPhone('');
-      setBookingAddress('');
-      setBookingNote('');
       return;
     }
-    if (matchedCustomerProfile) {
-      if (matchedCustomerProfile.city) setBookingCity(matchedCustomerProfile.city);
-      if (matchedCustomerProfile.district) setBookingDistrict(matchedCustomerProfile.district);
-      if (matchedCustomerProfile.address) {
-        setBookingAddress((prev) => (prev ? prev : matchedCustomerProfile.address || ''));
-      }
+    if (pendingServiceAfterAuth) {
+      const svc = pendingServiceAfterAuth;
+      setPendingServiceAfterAuth(null);
+      addServiceToCartDirect(svc);
     }
-  }, [matchedCustomerProfile, firebaseUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firebaseUser]);
 
   // Automatically prompt phone completion after first Google login ONLY for non-admin customers
   useEffect(() => {
@@ -317,36 +287,43 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     }
   }, [needsPhoneCompletion, effectiveIsAdmin]);
 
-  // Escape closes lightbox
+  // Escape closes lightbox or duplicate confirmation dialog
   useEffect(() => {
-    if (!lightboxItem) return;
+    if (!lightboxItem && !duplicateConfirmService) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxItem(null);
+      if (e.key === 'Escape') {
+        setLightboxItem(null);
+        setDuplicateConfirmService(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxItem]);
+  }, [lightboxItem, duplicateConfirmService]);
 
   const filteredPortfolio = useMemo(() => {
     if (selectedCategory === 'all') return visiblePortfolio;
     return visiblePortfolio.filter((item) => item.category === selectedCategory);
   }, [visiblePortfolio, selectedCategory]);
 
-  const bookingDistrictOptions = useMemo(
-    () => GEORGIA_DISTRICTS.filter((d) => d.city === bookingCity),
-    [bookingCity]
-  );
-
-  const openCustomerProfile = (tab: 'profile' | 'bookings' = 'profile') => {
+  const openCustomerProfile = (
+    tab: 'profile' | 'bookings' = 'profile',
+    notice: string | null = null,
+    returnToOrders = false
+  ) => {
     setProfileModalTab(tab);
+    setProfileCompletionNotice(notice);
+    setReturnToOrdersAfterProfileSave(returnToOrders);
     setProfileModalOpen(true);
   };
 
-  const handleSaveProfileAndAutofill = async (params: SaveCustomerProfileInput) => {
+  const handleSaveProfileAndReturn = async (params: SaveCustomerProfileInput) => {
     await onSaveCustomerProfile(params);
-    if (params.city) setBookingCity(params.city);
-    setBookingDistrict(params.district || '');
-    setBookingAddress(params.address || '');
+    if (returnToOrdersAfterProfileSave) {
+      setReturnToOrdersAfterProfileSave(false);
+      setProfileCompletionNotice(null);
+      setProfileModalOpen(false);
+      scrollToSection('my-orders');
+    }
   };
 
   const scrollToSection = (sectionId: string) => {
@@ -356,9 +333,81 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     }
   };
 
-  const handleSelectServiceToBook = (serviceId: string) => {
-    setBookingServiceId(serviceId);
-    scrollToSection('booking');
+  const addServiceToCartDirect = (svc: PublicServiceCatalogItem) => {
+    setCartItems((prev) => {
+      const idx = prev.findIndex((it) => it.serviceId === svc.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          serviceId: svc.id,
+          serviceName: svc.name,
+          durationMinutes: Math.max(15, svc.durationMinutes || 60),
+          price: Math.max(0, svc.price || 0),
+          imageUrl: resolveServiceThumbnail(svc),
+          quantity: 1,
+          visitGroupId: 'visit-1',
+        },
+      ];
+    });
+  };
+
+  const handleSelectServiceToCart = (svc: PublicServiceCatalogItem) => {
+    if (!firebaseUser && !siteSettings.allowGuestBooking) {
+      setPendingServiceAfterAuth(svc);
+      openAuthModal('login');
+      return;
+    }
+    const alreadyInCart = cartItems.some((it) => it.serviceId === svc.id);
+    if (alreadyInCart) {
+      setDuplicateConfirmService(svc);
+      return;
+    }
+    addServiceToCartDirect(svc);
+  };
+
+  const handleUpdateCartQty = (serviceId: string, visitGroupId: string, delta: number) => {
+    setCartItems((prev) =>
+      prev
+        .map((it) =>
+          it.serviceId === serviceId && it.visitGroupId === visitGroupId
+            ? { ...it, quantity: it.quantity + delta }
+            : it
+        )
+        .filter((it) => it.quantity > 0)
+    );
+  };
+
+  const handleRemoveCartItem = (serviceId: string, visitGroupId: string) => {
+    setCartItems((prev) =>
+      prev.filter((it) => !(it.serviceId === serviceId && it.visitGroupId === visitGroupId))
+    );
+  };
+
+  const handleSplitCartItemToNewDay = (serviceId: string, visitGroupId: string) => {
+    const newGroupId = `visit-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    setCartItems((prev) =>
+      prev.map((it) =>
+        it.serviceId === serviceId && it.visitGroupId === visitGroupId
+          ? { ...it, visitGroupId: newGroupId }
+          : it
+      )
+    );
+  };
+
+  const handleMergeCartItemToFirstGroup = (serviceId: string, visitGroupId: string) => {
+    setCartItems((prev) => {
+      const firstGroupId = prev[0]?.visitGroupId || 'visit-1';
+      return prev.map((it) =>
+        it.serviceId === serviceId && it.visitGroupId === visitGroupId
+          ? { ...it, visitGroupId: firstGroupId }
+          : it
+      );
+    });
   };
 
   const handleGoogleAuth = async () => {
@@ -418,102 +467,28 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     }
   };
 
-  const handleBookingSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBookingError(null);
-    setBookingSuccess(null);
-
-    if (!firebaseUser) {
-      if (!siteSettings.allowGuestBooking) {
-        openAuthModal('login');
-        return;
-      }
-      if (!guestName.trim()) {
-        setBookingError('გთხოვთ მიუთითოთ თქვენი სახელი და გვარი.');
-        return;
-      }
-      if (!guestPhoneValidation.valid) {
-        setBookingError('აუცილებელია ქართული მობილურის ნომერი (5XX XX XX XX).');
-        return;
-      }
-    } else if (!hasSavedValidPhone) {
-      setProfileModalOpen(true);
-      setBookingError('შეკვეთის გასაგზავნად ჯერ მიუთითეთ თქვენი ტელეფონის ნომერი (5XX XX XX XX).');
-      return;
-    }
-
-    if (!bookingDate) {
-      setBookingError('გთხოვთ აირჩიოთ სასურველი თარიღი.');
-      return;
-    }
-
-    if (!bookingAddress.trim()) {
-      setBookingError('გთხოვთ მიუთითოთ მისამართი (ქუჩა, კორპუსი / ბინა).');
-      return;
-    }
-
-    const chosenService = visibleServices.find((s) => s.id === bookingServiceId);
-    setBookingBusy(true);
-    try {
-      await onSubmitPublicBooking({
-        serviceId: chosenService ? chosenService.id : '',
-        serviceName: chosenService ? chosenService.name : 'ჯერ არ ვიცი',
-        servicePrice: chosenService ? chosenService.price : 0,
-        date: bookingDate,
-        time: bookingTimeUnknown ? '' : bookingTime,
-        timeUnknown: bookingTimeUnknown || !bookingTime,
-        city: bookingCity || 'თბილისი',
-        district: bookingDistrict.trim(),
-        address: bookingAddress.trim(),
-        note: bookingNote.trim(),
-        ...(!firebaseUser
-          ? {
-              guestName: guestName.trim(),
-              guestPhone: guestPhoneValidation.formatted,
-            }
-          : {}),
-      });
-      setBookingSuccess(
-        'თქვენი მოთხოვნა წარმატებით გაიგზავნა! ეკო მალე დაგიკავშირდებათ დასადასტურებლად.'
-      );
-      setBookingNote('');
-      if (!firebaseUser) {
-        setGuestName('');
-        setGuestPhone('');
-        setBookingAddress('');
-      }
-    } catch (err) {
-      setBookingError(err instanceof Error ? err.message : 'შეკვეთის გაგზავნა ვერ მოხერხდა.');
-    } finally {
-      setBookingBusy(false);
-    }
-  };
-
-  const handleCancelBooking = async (booking: PublicBooking) => {
-    setCancellingBookingId(booking.id);
-    try {
-      await onCancelPublicBooking(booking);
-      setConfirmCancelId(null);
-    } finally {
-      setCancellingBookingId(null);
+  const handleCancelBookingById = async (bookingId: string) => {
+    const found = myBookings.find((b) => b.id === bookingId);
+    if (found) {
+      await onCancelPublicBooking(found);
     }
   };
 
   return (
     <div className="min-h-screen bg-[#FAF8F6] text-[#1E1B1E] selection:bg-rose-200 selection:text-rose-950">
-      {/* Sticky Top Navigation Bar (Clean 3-Zone Header) */}
+      {/* Sticky Top Navigation Bar (Clean 3-Zone Header, Zero Overflow on <420px Mobile) */}
       <header className="sticky top-0 z-40 border-b border-[#EAE3DF] bg-[#FAF8F6]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          {/* Left: Real EkoNails Brand Emblem & Wordmark */}
+        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-6 overflow-x-clip">
+          {/* Left: Brand Emblem & Single-Line Wordmark */}
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2.5 text-left transition-opacity hover:opacity-85"
+            className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5 text-left transition-opacity hover:opacity-85"
           >
-            <EkoLogo variant="public" className="h-10 w-10" />
+            <EkoLogo variant="public" className="h-8 w-8 sm:h-10 sm:w-10 shrink-0" />
             <span className="flex flex-col leading-tight">
-              <span className="text-base font-bold tracking-tight text-[#1E1B1E]">
-                EkoNails • ეკო
+              <span className="whitespace-nowrap text-[14px] sm:text-base font-bold tracking-tight text-[#1E1B1E]">
+                ეკოNail
               </span>
               <span className="hidden text-[11px] font-medium text-[#756A6F] sm:inline">
                 გამოძახებით სერვისი
@@ -546,32 +521,39 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('booking')}
-              className="transition-colors hover:text-[#9E2A4A]"
+              onClick={() => scrollToSection('my-orders')}
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-[#9E2A4A]"
             >
-              ონლაინ ჩაწერა
+              <span>🛍️ ჩემი შეკვეთები</span>
+              {totalCartCount > 0 && (
+                <span className="rounded-full bg-[#9E2A4A] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {totalCartCount}
+                </span>
+              )}
             </button>
           </nav>
 
-          {/* Right: Admin Toggle + Customer Auth */}
-          <div className="flex items-center gap-2">
+          {/* Right: Georgian Keyboard Toggle + Admin Toggle + Customer Auth */}
+          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
+            <GeorgianKeyboardTogglePill variant="public" />
             {effectiveIsAdmin && (
               <button
                 type="button"
                 onClick={onOpenAdminPanel}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E1B1E]/15 bg-[#1E1B1E] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#352F35]"
+                className="inline-flex shrink-0 items-center gap-1 sm:gap-1.5 rounded-xl border border-[#1E1B1E]/15 bg-[#1E1B1E] px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#352F35]"
               >
-                <Settings className="h-3.5 w-3.5" />
-                <span>ადმინ-პანელი</span>
+                <Settings className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden min-[380px]:inline">ადმინ-პანელი</span>
+                <span className="min-[380px]:hidden">ადმინი</span>
               </button>
             )}
 
             {firebaseUser ? (
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => openCustomerProfile('profile')}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#E5DDD8] bg-white py-1 pl-1 pr-3 text-left transition-all hover:border-[#9E2A4A]/50 hover:bg-[#FAF6F4]"
+                  className="inline-flex shrink-0 items-center gap-1.5 sm:gap-2 rounded-full border border-[#E5DDD8] bg-white p-0.5 min-[420px]:py-1 min-[420px]:pl-1 min-[420px]:pr-2.5 sm:pr-3 text-left transition-all hover:border-[#9E2A4A]/50 hover:bg-[#FAF6F4]"
                   title="ჩემი პროფილი"
                 >
                   {customerAvatarSrc ? (
@@ -589,8 +571,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       {customerInitials}
                     </span>
                   )}
-                  <span className="flex min-w-0 flex-col leading-tight">
-                    <span className="max-w-[84px] truncate text-xs font-semibold text-[#1E1B1E] sm:max-w-[130px]">
+                  <span className="hidden min-[420px]:flex min-w-0 flex-col leading-tight">
+                    <span className="max-w-[76px] truncate text-xs font-semibold text-[#1E1B1E] sm:max-w-[130px]">
                       {customerDisplayName}
                     </span>
                     <span className="hidden text-[10px] font-medium text-[#9E2A4A] sm:block">
@@ -601,10 +583,11 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[#E5DDD8] bg-white px-2.5 py-2 text-xs font-medium text-[#574E52] transition-colors hover:bg-[#F3ECE8]"
+                  className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border border-[#E5DDD8] bg-white p-1.5 sm:px-2.5 sm:py-2 text-xs font-medium text-[#574E52] transition-colors hover:bg-[#F3ECE8]"
                   title="გასვლა"
+                  aria-label="გასვლა"
                 >
-                  <LogOut className="h-3.5 w-3.5" />
+                  <LogOut className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">გასვლა</span>
                 </button>
               </div>
@@ -612,9 +595,9 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               <button
                 type="button"
                 onClick={() => openAuthModal('login')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DDD8] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A]/40 hover:text-[#9E2A4A]"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5DDD8] bg-white px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-[#1E1B1E] whitespace-nowrap transition-colors hover:border-[#9E2A4A]/40 hover:text-[#9E2A4A]"
               >
-                <LogIn className="h-3.5 w-3.5" />
+                <LogIn className="h-3.5 w-3.5 shrink-0" />
                 <span>შესვლა</span>
               </button>
             )}
@@ -630,7 +613,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               მობილური სტუდია · თბილისი და რეგიონები
             </p>
             <h1 className="mt-4 text-4xl font-bold leading-[1.12] tracking-tight text-[#1E1B1E] sm:text-5xl">
-              EkoNails • ეკო
+              ეკოNail
             </h1>
             <p className="mt-4 text-lg leading-relaxed text-[#574E52] sm:text-xl">
               მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები
@@ -643,19 +626,19 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             <div className="mt-8 flex flex-wrap items-center gap-3.5">
               <button
                 type="button"
-                onClick={() => scrollToSection('booking')}
+                onClick={() => scrollToSection('services')}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#9E2A4A] px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#84203C]"
               >
-                <Calendar className="h-4 w-4" />
-                <span>ონლაინ ჩაწერა</span>
+                <ShoppingBag className="h-4 w-4" />
+                <span>პროცედურების არჩევა</span>
               </button>
               <button
                 type="button"
-                onClick={() => scrollToSection('portfolio')}
+                onClick={() => scrollToSection('my-orders')}
                 className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] bg-white px-6 py-3.5 text-sm font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
               >
-                <Sparkles className="h-4 w-4" />
-                <span>ნამუშევრები</span>
+                <Calendar className="h-4 w-4" />
+                <span>ჩემი შეკვეთები</span>
               </button>
             </div>
 
@@ -679,7 +662,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             <div className="overflow-hidden rounded-3xl border border-[#EAE3DF] bg-white shadow-[0_20px_50px_-24px_rgba(30,27,30,0.22)]">
               <img
                 src={HERO_STUDIO_IMAGE_URL}
-                alt="EkoNails — სტუდიური მანიკურის ნამუშევარი"
+                alt="ეკოNail — სტუდიური მანიკურის ნამუშევარი"
                 className="aspect-[4/3] w-full object-cover"
               />
             </div>
@@ -831,522 +814,90 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           </p>
 
           <div className="mt-8 divide-y divide-[#EFE9E5] overflow-hidden rounded-2xl border border-[#EAE3DF] bg-[#FAF8F6]">
-            {visibleServices.map((svc) => (
-              <div
-                key={svc.id}
-                className="flex flex-col justify-between gap-3.5 px-4 py-4 transition-colors hover:bg-white sm:flex-row sm:items-center sm:px-6"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <img
-                    src={resolveServiceThumbnail(svc)}
-                    alt={svc.name}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      const fallback = getDefaultServiceThumbnail(svc.id, svc.name);
-                      if (e.currentTarget.src !== fallback) {
-                        e.currentTarget.src = fallback;
-                      }
-                    }}
-                    className="h-14 w-14 shrink-0 rounded-xl border border-[#E5D8D2] bg-[#F1EAE6] object-cover shadow-xs"
-                  />
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-[#1E1B1E] sm:text-base">{svc.name}</h3>
-                    <p className="mt-0.5 text-xs text-[#756A6F]">
-                      ხანგრძლივობა: დაახლოებით {svc.durationMinutes} წთ
-                    </p>
+            {visibleServices.map((svc) => {
+              const inCartQty = cartItems
+                .filter((it) => it.serviceId === svc.id)
+                .reduce((sum, it) => sum + it.quantity, 0);
+              return (
+                <div
+                  key={svc.id}
+                  className="flex flex-col justify-between gap-3.5 px-4 py-4 transition-colors hover:bg-white sm:flex-row sm:items-center sm:px-6"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <img
+                      src={resolveServiceThumbnail(svc)}
+                      alt={svc.name}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const fallback = getDefaultServiceThumbnail(svc.id, svc.name);
+                        if (e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        }
+                      }}
+                      className="h-14 w-14 shrink-0 rounded-xl border border-[#E5D8D2] bg-[#F1EAE6] object-cover shadow-xs"
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#1E1B1E] sm:text-base">{svc.name}</h3>
+                      <p className="mt-0.5 text-xs text-[#756A6F]">
+                        ხანგრძლივობა: დაახლოებით {svc.durationMinutes} წთ
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 pl-[70px] sm:justify-end sm:pl-0">
+                    {siteSettings.showPricesOnPublicSite && (
+                      <span className="text-base font-bold text-[#9E2A4A]">{svc.price} ₾</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectServiceToCart(svc)}
+                      className={`min-h-[40px] rounded-xl border px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                        inCartQty > 0
+                          ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white hover:bg-[#84203C]'
+                          : 'border-[#D9CFC9] bg-white text-[#1E1B1E] hover:border-[#9E2A4A] hover:text-[#9E2A4A]'
+                      }`}
+                    >
+                      {inCartQty > 0 ? `✓ არჩეულია (×${inCartQty})` : 'არჩევა'}
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-4 pl-[70px] sm:justify-end sm:pl-0">
-                  {siteSettings.showPricesOnPublicSite && (
-                    <span className="text-base font-bold text-[#9E2A4A]">{svc.price} ₾</span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleSelectServiceToBook(svc.id)}
-                    className="rounded-xl border border-[#D9CFC9] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
-                  >
-                    არჩევა
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* Section 4: Online Booking & Customer Bookings */}
-      <section id="booking" className="border-t border-[#EAE3DF] bg-[#FAF8F6] py-16 lg:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A]">
-            ვიზიტის დაჯავშნა
-          </p>
-          <h2 className="mt-2 text-2xl font-bold tracking-tight text-[#1E1B1E] sm:text-3xl">
-            ონლაინ ჩაწერა
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm text-[#6B6166]">
-            დატოვეთ შეკვეთა ონლაინ — დასადასტურებლად ეკო დაგიკავშირდებათ თქვენს მობილურ ნომერზე.
-          </p>
-
-          {!firebaseUser && !siteSettings.allowGuestBooking ? (
-            <div className="mt-8 rounded-3xl border border-[#EAE3DF] bg-white p-7 sm:p-10">
-              <div className="max-w-xl">
-                <h3 className="text-xl font-bold text-[#1E1B1E]">
-                  ონლაინ ჩაწერა შესაძლებელია მხოლოდ რეგისტრირებული მომხმარებლებისთვის
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#6B6166]">
-                  შედით Google-ით ან გაიარეთ ავტორიზაცია ელფოსტით და მობილურის ნომრით — ასე
-                  შეძლებთ ონლაინ შეკვეთის გაგზავნას, სტატუსის ნახვას და საჭიროების შემთხვევაში
-                  გაუქმებას.
-                </p>
-
-                <div className="mt-6 flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleGoogleAuth()}
-                    disabled={authBusy}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#9E2A4A] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
-                  >
-                    <LogIn className="h-4 w-4" />
-                    <span>Google-ით შესვლა</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('login')}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] bg-[#FAF8F6] px-5 py-3 text-sm font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
-                  >
-                    <span>ელფოსტით შესვლა / რეგისტრაცია</span>
-                  </button>
-                </div>
-                {authError && (
-                  <p
-                    role="alert"
-                    className="mt-4 w-full max-w-full whitespace-normal text-xs font-medium leading-relaxed text-rose-600 [overflow-wrap:anywhere] [word-break:break-word]"
-                  >
-                    {authError}
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="mt-8 grid gap-8 lg:grid-cols-12">
-              {/* Booking Form */}
-              <div className="rounded-3xl border border-[#EAE3DF] bg-white p-6 sm:p-8 lg:col-span-7">
-                {firebaseUser ? (
-                  /* Signed-In Customer Contact Strip */
-                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EFE9E5] bg-[#FAF8F6] px-4 py-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {customerAvatarSrc ? (
-                        <img
-                          src={customerAvatarSrc}
-                          alt={customerDisplayName}
-                          referrerPolicy="no-referrer"
-                          className="h-10 w-10 shrink-0 rounded-full border border-[#9E2A4A]/20 object-cover"
-                        />
-                      ) : (
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F7E8EC] text-xs font-bold text-[#9E2A4A]">
-                          {customerInitials}
-                        </span>
-                      )}
-                      <div className="min-w-0 text-xs text-[#574E52]">
-                        <p className="truncate font-bold text-[#1E1B1E]">{customerDisplayName}</p>
-                        <p className="mt-0.5 flex items-center gap-1.5">
-                          <Phone className="h-3.5 w-3.5 shrink-0 text-[#9E2A4A]" />
-                          {hasSavedValidPhone && matchedCustomerProfile?.phone ? (
-                            <span>{matchedCustomerProfile.phone}</span>
-                          ) : (
-                            <span className="font-semibold text-rose-600">
-                              ტელეფონის ნომერი (5XX XX XX XX) აუცილებელია
-                            </span>
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => openCustomerProfile('profile')}
-                      className="rounded-lg border border-[#D9CFC9] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
-                    >
-                      {hasSavedValidPhone ? 'ჩემი პროფილი' : 'ნომრის დამატება'}
-                    </button>
-                  </div>
-                ) : (
-                  /* Guest Booking Mode Header Strip */
-                  <div className="mb-6 rounded-2xl border border-[#EFE9E5] bg-[#FAF8F6] px-4 py-3 text-xs text-[#574E52]">
-                    <p className="font-bold text-[#1E1B1E]">სწრაფი ჩაწერა რეგისტრაციის გარეშე</p>
-                    <p className="mt-0.5 text-[#6B6166]">
-                      შეიყვანეთ თქვენი სახელი და მოქმედი მობილურის ნომერი (5XX XX XX XX) და ეკო
-                      დაგიკავშირდებათ.
-                    </p>
-                  </div>
-                )}
-
-                <form onSubmit={handleBookingSubmit} className="space-y-4">
-                  {/* Guest Name & Mandatory Phone Fields when allowGuestBooking === true and logged out */}
-                  {isGuestBookingActive && (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                          სახელი და გვარი *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          autoComplete="off"
-                          value={guestName}
-                          onChange={(e) => setGuestName(e.target.value)}
-                          placeholder="მაგ: გიორგი გიორგაძე"
-                          className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                          მობილურის ნომერი (5XX XX XX XX) *
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          value={guestPhone}
-                          onChange={(e) => setGuestPhone(e.target.value)}
-                          placeholder="599 12 34 56"
-                          className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                        />
-                        {guestPhone.trim().length > 0 && !guestPhoneValidation.valid && (
-                          <p className="mt-1 text-[11px] font-medium text-rose-600">
-                            მიუთითეთ სწორი ნომერი ფორმატით 5XX XX XX XX
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Service Select */}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                      მომსახურება
-                    </label>
-                    <select
-                      value={bookingServiceId}
-                      onChange={(e) => setBookingServiceId(e.target.value)}
-                      className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                    >
-                      <option value="unknown">ჯერ არ ვიცი (ადგილზე შევარჩევთ)</option>
-                      {visibleServices.map((svc) => (
-                        <option key={svc.id} value={svc.id}>
-                          {siteSettings.showPricesOnPublicSite
-                            ? `${svc.name} — ${svc.price} ₾ (${svc.durationMinutes} წთ)`
-                            : `${svc.name} (${svc.durationMinutes} წთ)`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Date & Time */}
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                        სასურველი თარიღი *
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        min={getLocalIsoDate(0)}
-                        value={bookingDate}
-                        onChange={(e) => setBookingDate(e.target.value)}
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-semibold text-[#574E52]">
-                          სასურველი დრო
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setBookingTimeUnknown((v) => !v)}
-                          className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                            bookingTimeUnknown
-                              ? 'bg-[#9E2A4A] text-white'
-                              : 'bg-[#F3ECE8] text-[#574E52] hover:bg-[#E7DCD6]'
-                          }`}
-                        >
-                          დრო დასაზუსტებელია
-                        </button>
-                      </div>
-                      <input
-                        type="time"
-                        disabled={bookingTimeUnknown}
-                        value={bookingTimeUnknown ? '' : bookingTime}
-                        onChange={(e) => setBookingTime(e.target.value)}
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A] disabled:bg-[#F5F0ED] disabled:text-[#9A8E93]"
-                      />
-                    </div>
-                  </div>
-
-                  {/* City & District */}
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                        ქალაქი *
-                      </label>
-                      <select
-                        value={bookingCity}
-                        onChange={(e) => {
-                          const nextCity = e.target.value;
-                          setBookingCity(nextCity);
-                          const firstDist = GEORGIA_DISTRICTS.find((d) => d.city === nextCity);
-                          setBookingDistrict(firstDist?.name || '');
-                        }}
-                        className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                      >
-                        {GEORGIA_CITIES.map((c) => (
-                          <option key={c.name} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                        უბანი
-                      </label>
-                      {bookingDistrictOptions.length > 0 ? (
-                        <select
-                          value={bookingDistrict}
-                          onChange={(e) => setBookingDistrict(e.target.value)}
-                          className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                        >
-                          <option value="">აირჩიეთ უბანი</option>
-                          {bookingDistrictOptions.map((d) => (
-                            <option key={`${d.city}-${d.name}`} value={d.name}>
-                              {d.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          value={bookingDistrict}
-                          onChange={(e) => setBookingDistrict(e.target.value)}
-                          placeholder="უბანი / დასახლება"
-                          className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Address */}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                      ზუსტი მისამართი (ქუჩა, კორპუსი, ბინა) *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={bookingAddress}
-                      onChange={(e) => setBookingAddress(e.target.value)}
-                      placeholder="მაგ: პეკინის გამზ. 18, სადარბაზო 2, ბინა 14"
-                      className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                    />
-                  </div>
-
-                  {/* Note */}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52]">
-                      კომენტარი / სასურველი დიზაინი (არასავალდებულო)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={bookingNote}
-                      onChange={(e) => setBookingNote(e.target.value)}
-                      placeholder="მაგ: მსურს ნაზი ფრენჩი ან წინა საფარის მოხსნა..."
-                      className="w-full rounded-xl border border-[#DED5D0] bg-white px-3.5 py-2.5 text-sm text-[#1E1B1E] outline-none focus:border-[#9E2A4A]"
-                    />
-                  </div>
-
-                  {bookingError && (
-                    <div
-                      role="alert"
-                      className="w-full max-w-full whitespace-normal rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700 [overflow-wrap:anywhere] [word-break:break-word]"
-                    >
-                      {bookingError}
-                    </div>
-                  )}
-
-                  {bookingSuccess && (
-                    <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>{bookingSuccess}</span>
-                    </div>
-                  )}
-
-                  {firebaseUser && !hasSavedValidPhone && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
-                      <span>
-                        შეკვეთის გასაგზავნად ჯერ შეინახეთ მობილურის ნომერი (5XX XX XX XX).
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setProfileModalOpen(true)}
-                        className="rounded-lg bg-[#9E2A4A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#84203C]"
-                      >
-                        ნომრის დამატება
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={bookingBusy || isSubmitBlockedByPhone}
-                    className="w-full rounded-xl bg-[#9E2A4A] px-5 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#84203C] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {bookingBusy ? 'იგზავნება...' : 'შეკვეთის გაგზავნა'}
-                  </button>
-                </form>
-              </div>
-
-              {/* Right Column: Signed-In My Bookings OR Guest Optional Auth Info */}
-              <div className="rounded-3xl border border-[#EAE3DF] bg-white p-6 sm:p-7 lg:col-span-5">
-                {firebaseUser ? (
-                  <>
-                    <h3 className="text-base font-bold text-[#1E1B1E]">ჩემი შეკვეთები</h3>
-                    <p className="mt-1 text-xs text-[#756A6F]">
-                      აქ ჩანს მხოლოდ თქვენი გაგზავნილი მოთხოვნები და მათი სტატუსი.
-                    </p>
-
-                    {myBookings.length === 0 ? (
-                      <div className="mt-6 rounded-2xl border border-dashed border-[#DED5D0] bg-[#FAF8F6] p-6 text-center text-xs text-[#756A6F]">
-                        ჯერ გაგზავნილი შეკვეთები არ გაქვთ.
-                      </div>
-                    ) : (
-                      <div className="mt-5 space-y-3.5">
-                        {myBookings.map((booking) => {
-                      const meta = STATUS_META[booking.status];
-                      return (
-                        <div
-                          key={booking.id}
-                          className="rounded-2xl border border-[#EAE3DF] bg-[#FAF8F6] p-4"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-sm font-bold text-[#1E1B1E]">
-                              {booking.serviceName}
-                            </p>
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${meta.textClass}`}
-                            >
-                              <span className={`h-2 w-2 rounded-full ${meta.dotClass}`} />
-                              {meta.label}
-                            </span>
-                          </div>
-
-                          <div className="mt-2 space-y-1 text-xs text-[#6B6166]">
-                            <p className="flex items-center gap-1.5">
-                              <Clock className="h-3.5 w-3.5 text-[#9E2A4A]" />
-                              <span>
-                                {booking.date} ·{' '}
-                                {booking.timeUnknown || !booking.time
-                                  ? 'დრო დასაზუსტებელია'
-                                  : booking.time}
-                              </span>
-                            </p>
-                            <p className="flex items-center gap-1.5">
-                              <MapPin className="h-3.5 w-3.5 text-[#9E2A4A]" />
-                              <span>
-                                {[booking.city, booking.district, booking.address]
-                                  .filter(Boolean)
-                                  .join(', ')}
-                              </span>
-                            </p>
-                          </div>
-
-                          {booking.status === 'pending' && (
-                            <div className="mt-3 border-t border-[#EAE3DF] pt-2.5">
-                              {confirmCancelId === booking.id ? (
-                                <div className="flex items-center justify-between gap-2 text-xs">
-                                  <span className="font-medium text-[#574E52]">
-                                    გავაუქმოთ შეკვეთა?
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      disabled={cancellingBookingId === booking.id}
-                                      onClick={() => void handleCancelBooking(booking)}
-                                      className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
-                                    >
-                                      დიახ, გაუქმება
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmCancelId(null)}
-                                      className="rounded-lg border border-[#D9CFC9] bg-white px-2.5 py-1 font-medium text-[#574E52]"
-                                    >
-                                      არა
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmCancelId(booking.id)}
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
-                                >
-                                  <XCircle className="h-3.5 w-3.5" />
-                                  <span>შეკვეთის გაუქმება</span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div>
-                    <h3 className="text-base font-bold text-[#1E1B1E]">
-                      ანგარიშით შესვლა (არასავალდებულო)
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-[#756A6F]">
-                      რეგისტრაციის გარეშე გაგზავნილი შეკვეთა პირდაპირ გადაეცემა ეკოს. თუ გსურთ
-                      შეკვეთების ისტორიისა და სტატუსის ნახვა, შეგიძლიათ შეხვიდეთ თქვენი ანგარიშით.
-                    </p>
-                    <div className="mt-5 flex flex-col gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleGoogleAuth()}
-                        disabled={authBusy}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#84203C] disabled:opacity-60"
-                      >
-                        <LogIn className="h-3.5 w-3.5" />
-                        <span>Google-ით შესვლა</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openAuthModal('login')}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#D9CFC9] bg-[#FAF8F6] px-4 py-2.5 text-xs font-semibold text-[#1E1B1E] transition-colors hover:border-[#9E2A4A] hover:text-[#9E2A4A]"
-                      >
-                        <span>ელფოსტით შესვლა / რეგისტრაცია</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
+      {/* Section 4: Smart Cart & Free-Slot Booking Flow ("🛍️ ჩემი შეკვეთები") */}
+      <PublicSmartOrdersSection
+        firebaseUser={firebaseUser}
+        customerProfile={matchedCustomerProfile}
+        siteSettings={siteSettings}
+        publicAvailability={publicAvailability}
+        cartItems={cartItems}
+        step={orderStep}
+        onStepChange={setOrderStep}
+        onUpdateItemQty={handleUpdateCartQty}
+        onRemoveItem={handleRemoveCartItem}
+        onSplitItemToNewDay={handleSplitCartItemToNewDay}
+        onMergeItemToFirstGroup={handleMergeCartItemToFirstGroup}
+        onClearCart={() => setCartItems([])}
+        myBookings={myBookings}
+        onSubmitPublicBooking={onSubmitPublicBooking}
+        onCancelPublicBooking={handleCancelBookingById}
+        onOpenAuthModal={() => openAuthModal('login')}
+        onRequestProfileCompletion={(reason) => {
+          openCustomerProfile('profile', reason || null, true);
+        }}
+      />
 
       {/* Footer */}
       <footer className="border-t border-[#EAE3DF] bg-white py-10">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 text-xs text-[#756A6F] sm:flex-row sm:items-center sm:px-6">
           <div>
-            <p className="text-sm font-bold text-[#1E1B1E]">EkoNails • ეკო</p>
+            <p className="text-sm font-bold text-[#1E1B1E]">ეკოNail</p>
             <p className="mt-1">მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები</p>
           </div>
-          <p>© {new Date().getFullYear()} EkoNails. ყველა უფლება დაცულია.</p>
+          <p>© {new Date().getFullYear()} ეკოNail. ყველა უფლება დაცულია.</p>
         </div>
       </footer>
 
@@ -1390,11 +941,11 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   type="button"
                   onClick={() => {
                     setLightboxItem(null);
-                    scrollToSection('booking');
+                    scrollToSection('services');
                   }}
                   className="rounded-xl bg-[#9E2A4A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#84203C]"
                 >
-                  ამ დიზაინზე ჩაწერა
+                  პროცედურის არჩევა
                 </button>
               </div>
             </div>
@@ -1595,21 +1146,102 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         </div>
       )}
 
+      {/* Compact Sticky Bottom Cart Bar (when items selected) */}
+      {totalCartCount > 0 && (
+        <div className="fixed bottom-4 left-4 right-20 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 pointer-events-none">
+          <div className="pointer-events-auto flex items-center justify-between gap-3 rounded-2xl bg-[#2A141D]/95 backdrop-blur-xl border border-[#C98A9C]/35 text-white px-4 py-2.5 shadow-[0_14px_40px_rgba(30,10,18,0.45)] max-w-md mx-auto">
+            <div className="min-w-0 flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-[#9E2A4A] flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-4 h-4" />
+              </span>
+              <span className="text-xs sm:text-sm font-bold truncate">
+                არჩეულია {totalCartCount} პროცედურა · ~{totalCartDuration} წთ
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOrderStep('schedule');
+                scrollToSection('my-orders');
+              }}
+              className="shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white text-[#6B1D3A] hover:bg-[#FAF1F4] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <span>გაგრძელება</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate Service Confirmation Dialog */}
+      {duplicateConfirmService && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setDuplicateConfirmService(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#F8EAEF] text-[#9E2A4A] flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-[#1E1B1E]">
+                  პროცედურა უკვე კალათაშია
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#574E52]">
+                  „{duplicateConfirmService.name}“ უკვე არჩეული გაქვთ. დარწმუნებული ხართ, რომ კიდევ ერთის დამატება გსურთ (მაგ. მეორე ადამიანისთვის)?
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  addServiceToCartDirect(duplicateConfirmService);
+                  setDuplicateConfirmService(null);
+                }}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#84203C] cursor-pointer"
+              >
+                ✓ დიახ, დამატება (+1)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDuplicateConfirmService(null)}
+                className="min-h-[44px] rounded-xl border border-[#DED5D0] bg-white px-4 py-2.5 text-xs font-semibold text-[#574E52] hover:bg-[#FAF8F6] cursor-pointer"
+              >
+                ✕ არა
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Customer Personal Profile Modal / Drawer ("ჩემი კაბინეტი") */}
       {firebaseUser && (
         <CustomerProfileModal
           open={profileModalOpen}
           initialTab={profileModalTab}
+          startInEditMode={Boolean(profileCompletionNotice || returnToOrdersAfterProfileSave)}
+          completionNotice={profileCompletionNotice}
           firebaseUser={firebaseUser}
           customerProfile={matchedCustomerProfile}
           needsPhoneCompletion={needsPhoneCompletion}
           showPricesOnPublicSite={siteSettings.showPricesOnPublicSite}
           myBookings={myBookings}
-          onClose={() => setProfileModalOpen(false)}
+          onClose={() => {
+            setProfileModalOpen(false);
+            setProfileCompletionNotice(null);
+            setReturnToOrdersAfterProfileSave(false);
+          }}
           onSignOut={onSignOut}
-          onSaveProfile={handleSaveProfileAndAutofill}
+          onSaveProfile={handleSaveProfileAndReturn}
           onCancelBooking={onCancelPublicBooking}
-          onGoToBooking={() => scrollToSection('booking')}
+          onGoToBooking={() => scrollToSection('my-orders')}
         />
       )}
 
@@ -1621,6 +1253,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         posts={visiblePosts}
         customerProfile={matchedCustomerProfile}
         customerDisplayName={firebaseUser?.displayName || ''}
+        geminiModel={geminiModel}
         onConfirmAiBooking={onSubmitAiChatBooking}
       />
     </div>

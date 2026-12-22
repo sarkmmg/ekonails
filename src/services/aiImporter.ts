@@ -2,7 +2,8 @@ import { ParsedNoteItem } from '../types';
 import { formatGeminiErrorKa, resolveGeminiClientApiKey } from '../utils/assistantContext';
 import { buildImporterSystemPrompt, parseGeminiImporterItems } from '../utils/importerParser';
 import {
-  GEMINI_MODEL_FALLBACK_CHAIN,
+  loadStoredGeminiModel,
+  resolveGeminiModelChain,
   runWithGeminiModelFallback,
 } from '../utils/geminiFallback';
 
@@ -107,8 +108,9 @@ export async function parseNotesDirectWithGemini(params: {
   todayIso: string;
   serviceCatalog: string[];
   customGeminiApiKey?: string;
+  preferredModel?: string;
 }): Promise<ParsedNoteItem[]> {
-  const { text, todayIso, serviceCatalog, customGeminiApiKey } = params;
+  const { text, todayIso, serviceCatalog, customGeminiApiKey, preferredModel } = params;
 
   const apiKey = resolveGeminiClientApiKey(
     customGeminiApiKey,
@@ -119,6 +121,8 @@ export async function parseNotesDirectWithGemini(params: {
     throw new Error(formatGeminiErrorKa(0));
   }
 
+  const modelChain = resolveGeminiModelChain(preferredModel ?? loadStoredGeminiModel());
+
   const result = await runWithGeminiModelFallback(
     (model) =>
       callImporterGeminiRest({
@@ -128,7 +132,8 @@ export async function parseNotesDirectWithGemini(params: {
         todayIso,
         serviceCatalog,
       }),
-    GEMINI_MODEL_FALLBACK_CHAIN
+    modelChain,
+    { logPrefix: 'AiImporterDirect' }
   );
 
   if (result.ok) {

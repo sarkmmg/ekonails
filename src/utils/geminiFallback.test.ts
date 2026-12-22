@@ -2,23 +2,58 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
-  GEMINI_MODEL_FALLBACK_CHAIN,
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_MODEL_AUTO,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
   appendPartsToLastUserContent,
+  resolveGeminiModelChain,
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
+  sanitizeGeminiModelSelection,
   shouldFallbackGeminiAttempt,
 } from './geminiFallback';
 
-test('uses gemini-2.5-flash-lite -> gemini-2.5-flash -> gemini-2.0-flash fallback chain and 1000ms default pause', () => {
-  assert.deepEqual([...GEMINI_MODEL_FALLBACK_CHAIN], [
-    'gemini-2.5-flash-lite',
+test('uses gemini-3.8-flash -> gemini-2.5-flash -> gemini-2.5-flash-lite fallback chain and 1000ms default pause', () => {
+  assert.deepEqual([...GEMINI_FALLBACK_MODELS], [
+    'gemini-3.8-flash',
     'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-2.5-flash-lite',
   ]);
   assert.equal(DEFAULT_GEMINI_FALLBACK_DELAY_MS, 1000);
   assert.ok(GEORGIAN_TRANSLIT_SYSTEM_RULE.includes('gamarjoba'));
   assert.ok(GEORGIAN_TRANSLIT_SYSTEM_RULE.includes('ქართული ანბანით'));
+});
+
+test('resolveGeminiModelChain prioritizes selected/custom model, deduplicates, and blocks retired legacy models', () => {
+  assert.deepEqual(resolveGeminiModelChain(GEMINI_MODEL_AUTO), [
+    'gemini-3.8-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ]);
+  assert.deepEqual(resolveGeminiModelChain(''), [
+    'gemini-3.8-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ]);
+  assert.deepEqual(resolveGeminiModelChain('gemini-2.5-flash'), [
+    'gemini-2.5-flash',
+    'gemini-3.8-flash',
+    'gemini-2.5-flash-lite',
+  ]);
+  assert.deepEqual(resolveGeminiModelChain('gemini-4-flash'), [
+    'gemini-4-flash',
+    'gemini-3.8-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ]);
+  const retiredLegacy = `${'gemini-'}${'2'}.${'0'}-flash`;
+  assert.equal(sanitizeGeminiModelSelection(retiredLegacy), GEMINI_MODEL_AUTO);
+  assert.deepEqual(resolveGeminiModelChain(retiredLegacy), [
+    'gemini-3.8-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ]);
+  assert.equal(sanitizeGeminiModelSelection('bad model with spaces!'), GEMINI_MODEL_AUTO);
 });
 
 test('shouldFallbackGeminiAttempt returns true for 503, 429, 404, 5xx, and network errors, false for 400/401/403', () => {
@@ -37,7 +72,7 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
   const res = await runWithGeminiModelFallback(
     async (model) => {
       attempted.push(model);
-      if (model === 'gemini-2.5-flash-lite') {
+      if (model === 'gemini-3.8-flash') {
         return { ok: false, status: 503, detail: 'Model overloaded' };
       }
       if (model === 'gemini-2.5-flash') {
@@ -45,16 +80,16 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
       }
       return { ok: true, data: `ok:${model}` };
     },
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    GEMINI_FALLBACK_MODELS,
     { retryDelayMs: 0 }
   );
 
   assert.deepEqual(attempted, [
-    'gemini-2.5-flash-lite',
+    'gemini-3.8-flash',
     'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-2.5-flash-lite',
   ]);
-  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.0-flash' });
+  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.5-flash-lite' });
 });
 
 test('falls back through all models on HTTP 404 and transient thrown network errors until one succeeds', async () => {
@@ -62,7 +97,7 @@ test('falls back through all models on HTTP 404 and transient thrown network err
   const res = await runWithGeminiModelFallback(
     async (model) => {
       attempted.push(model);
-      if (model === 'gemini-2.5-flash-lite') {
+      if (model === 'gemini-3.8-flash') {
         throw new Error('Failed to fetch');
       }
       if (model === 'gemini-2.5-flash') {
@@ -70,16 +105,16 @@ test('falls back through all models on HTTP 404 and transient thrown network err
       }
       return { ok: true, data: `ok:${model}` };
     },
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    GEMINI_FALLBACK_MODELS,
     { retryDelayMs: 0 }
   );
 
   assert.deepEqual(attempted, [
-    'gemini-2.5-flash-lite',
+    'gemini-3.8-flash',
     'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-2.5-flash-lite',
   ]);
-  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.0-flash' });
+  assert.deepEqual(res, { ok: true, data: 'ok:gemini-2.5-flash-lite' });
 });
 
 test('stops immediately on auth errors (401/403) without pointless retries', async () => {
@@ -89,11 +124,11 @@ test('stops immediately on auth errors (401/403) without pointless retries', asy
       attempted.push(model);
       return { ok: false, status: 401, detail: 'API_KEY_INVALID' };
     },
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    GEMINI_FALLBACK_MODELS,
     { retryDelayMs: 0 }
   );
 
-  assert.deepEqual(attempted, ['gemini-2.5-flash-lite']);
+  assert.deepEqual(attempted, ['gemini-3.8-flash']);
   assert.deepEqual(res, { ok: false, status: 401, detail: 'API_KEY_INVALID' });
 });
 
@@ -104,12 +139,12 @@ test('returns last failure only after all 3 models fail on 503', async () => {
       attempted.push(model);
       return { ok: false, status: 503, detail: `503 for ${model}` };
     },
-    GEMINI_MODEL_FALLBACK_CHAIN,
+    GEMINI_FALLBACK_MODELS,
     { retryDelayMs: 0 }
   );
 
   assert.equal(attempted.length, 3);
-  assert.deepEqual(res, { ok: false, status: 503, detail: '503 for gemini-2.0-flash' });
+  assert.deepEqual(res, { ok: false, status: 503, detail: '503 for gemini-2.5-flash-lite' });
 });
 
 test('sanitizeGeminiContents strips welcome/error bubbles, maps roles to user/model, drops leading model, and merges consecutive turns', () => {

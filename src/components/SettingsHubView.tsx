@@ -32,6 +32,13 @@ import {
 } from 'lucide-react';
 import { SUPER_ADMIN_EMAIL, sanitizeAdminEmailsList } from '../utils/cmsUtils';
 import {
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_MODEL_AUTO,
+  GEMINI_MODEL_PRESETS,
+  resolveGeminiModelChain,
+  sanitizeGeminiModelSelection,
+} from '../utils/geminiFallback';
+import {
   BackupFrequency,
   GpsPermissionsState,
   GpsPermissionStatus,
@@ -43,6 +50,7 @@ import { ka } from '../locales/ka';
 import { getActiveCar } from '../utils/scheduling';
 import { formatBackupDateKa } from '../utils/backupUtils';
 import { getPlatformUpdatePolicy, isNativePlatformSafe } from '../utils/platform';
+import { TouchTimePicker } from './TouchDateTimePickers';
 import { getCurrentAppVersion, LATEST_RELEASE_URL } from '../services/updater';
 import { NumericInput } from './CommonUI';
 import { ServicesSettingsView } from './ServicesSettingsView';
@@ -82,6 +90,8 @@ interface SettingsHubViewProps {
   externalFocusSection?: { section: 'services' | 'backup'; nonce: number } | null;
   adminEmails?: string[];
   onSaveAdminEmails?: (emails: string[]) => Promise<void>;
+  geminiModel?: string;
+  onSaveGeminiModel?: (model: string) => Promise<void>;
 }
 
 type CollapsiblePanelKey = 'recurring' | 'workingHours' | 'gps' | 'backup' | 'integrations';
@@ -142,6 +152,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   externalFocusSection,
   adminEmails = [],
   onSaveAdminEmails,
+  geminiModel = GEMINI_MODEL_AUTO,
+  onSaveGeminiModel,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupSectionRef = useRef<HTMLElement>(null);
@@ -191,11 +203,35 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [newAdminEmailInput, setNewAdminEmailInput] = useState('');
   const [savingAdmins, setSavingAdmins] = useState(false);
 
+  const normalizedGeminiModel = sanitizeGeminiModelSelection(geminiModel);
+  const isPresetGeminiModel = (GEMINI_MODEL_PRESETS as readonly string[]).includes(
+    normalizedGeminiModel
+  );
+  const [editingGeminiModel, setEditingGeminiModel] = useState(false);
+  const [draftGeminiPreset, setDraftGeminiPreset] = useState<string>(
+    isPresetGeminiModel ? normalizedGeminiModel : '__custom__'
+  );
+  const [draftGeminiCustom, setDraftGeminiCustom] = useState<string>(
+    isPresetGeminiModel ? '' : normalizedGeminiModel
+  );
+  const [savingGeminiModel, setSavingGeminiModel] = useState(false);
+  const [geminiModelError, setGeminiModelError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!editingAdmins) {
       setDraftAdminEmails(adminEmails);
     }
   }, [adminEmails, editingAdmins]);
+
+  useEffect(() => {
+    if (!editingGeminiModel) {
+      const clean = sanitizeGeminiModelSelection(geminiModel);
+      const isPreset = (GEMINI_MODEL_PRESETS as readonly string[]).includes(clean);
+      setDraftGeminiPreset(isPreset ? clean : '__custom__');
+      setDraftGeminiCustom(isPreset ? '' : clean);
+      setGeminiModelError(null);
+    }
+  }, [geminiModel, editingGeminiModel]);
 
   const togglePanel = (key: CollapsiblePanelKey) => {
     setExpandedPanels((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -293,6 +329,61 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       setSavingAdmins(false);
     }
   };
+
+  const handleStartEditGeminiModel = () => {
+    const clean = sanitizeGeminiModelSelection(geminiModel);
+    const isPreset = (GEMINI_MODEL_PRESETS as readonly string[]).includes(clean);
+    setDraftGeminiPreset(isPreset ? clean : '__custom__');
+    setDraftGeminiCustom(isPreset ? '' : clean);
+    setGeminiModelError(null);
+    setEditingGeminiModel(true);
+  };
+
+  const handleCancelGeminiModel = () => {
+    const clean = sanitizeGeminiModelSelection(geminiModel);
+    const isPreset = (GEMINI_MODEL_PRESETS as readonly string[]).includes(clean);
+    setDraftGeminiPreset(isPreset ? clean : '__custom__');
+    setDraftGeminiCustom(isPreset ? '' : clean);
+    setGeminiModelError(null);
+    setEditingGeminiModel(false);
+  };
+
+  const handleSaveGeminiModel = async () => {
+    if (!onSaveGeminiModel) return;
+    setGeminiModelError(null);
+    let nextModel = draftGeminiPreset;
+    if (draftGeminiPreset === '__custom__') {
+      const rawCustom = draftGeminiCustom.trim();
+      if (!rawCustom) {
+        setGeminiModelError('შეიყვანეთ Gemini მოდელის ID (მაგ.: gemini-4-flash).');
+        return;
+      }
+      const sanitizedCustom = sanitizeGeminiModelSelection(rawCustom);
+      if (sanitizedCustom === GEMINI_MODEL_AUTO) {
+        setGeminiModelError(
+          'მოდელის ID არასწორია ან მოძველებულია. გამოიყენეთ მხოლოდ ლათინური ასოები, ციფრები, წერტილი და ტირე.'
+        );
+        return;
+      }
+      nextModel = sanitizedCustom;
+    }
+
+    setSavingGeminiModel(true);
+    try {
+      await onSaveGeminiModel(nextModel);
+      setEditingGeminiModel(false);
+    } catch {
+      setGeminiModelError('შენახვა ვერ მოხერხდა. სცადეთ კიდევ ერთხელ.');
+    } finally {
+      setSavingGeminiModel(false);
+    }
+  };
+
+  const geminiModelDisplayLabel =
+    normalizedGeminiModel === GEMINI_MODEL_AUTO
+      ? 'ავტომატური (gemini-3.8-flash ➔ 2.5-flash)'
+      : normalizedGeminiModel;
+  const activeGeminiChainLabel = resolveGeminiModelChain(normalizedGeminiModel).join(' ➔ ');
 
   const activeCar = getActiveCar(settings);
   const transportSummary =
@@ -594,35 +685,31 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
             {editingWorkingHours ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3 items-end">
+                <div className="grid grid-cols-2 gap-3 items-start">
                   <div className="min-w-0">
-                    <label
-                      htmlFor="settings-work-start"
-                      className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
-                    >
+                    <label className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5">
                       {ka.settings.workStartLabel}
                     </label>
-                    <input
-                      id="settings-work-start"
-                      type="time"
+                    <TouchTimePicker
                       value={draftWorkStart}
-                      onChange={(e) => setDraftWorkStart(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      onChange={setDraftWorkStart}
+                      minHour={6}
+                      maxHour={22}
+                      compact
+                      variant="admin"
                     />
                   </div>
                   <div className="min-w-0">
-                    <label
-                      htmlFor="settings-work-end"
-                      className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5"
-                    >
+                    <label className="block text-[11px] leading-snug font-semibold text-on-surface-variant mb-1.5">
                       {ka.settings.workEndLabel}
                     </label>
-                    <input
-                      id="settings-work-end"
-                      type="time"
+                    <TouchTimePicker
                       value={draftWorkEnd}
-                      onChange={(e) => setDraftWorkEnd(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-surface-variant text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      onChange={setDraftWorkEnd}
+                      minHour={8}
+                      maxHour={23}
+                      compact
+                      variant="admin"
                     />
                   </div>
                 </div>
@@ -770,12 +857,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                     </button>
                     {gpsPermissions.location === 'denied' && (
                       <p className="text-[11px] text-on-surface-variant leading-relaxed">
-                        თუ სისტემა აღარ გიჩვენებთ მოთხოვნას, გახსენით: პარამეტრები → EkoNails → უფლებები → ლოკაცია.
+                        თუ სისტემა აღარ გიჩვენებთ მოთხოვნას, გახსენით: პარამეტრები → ეკოNail → უფლებები → ლოკაცია.
                       </p>
                     )}
                     {gpsPermissions.microphone === 'denied' && (
                       <p className="text-[11px] text-on-surface-variant leading-relaxed">
-                        მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → EkoNails → უფლებები → მიკროფონი.
+                        მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → ეკოNail → უფლებები → მიკროფონი.
                       </p>
                     )}
                   </div>
@@ -1059,6 +1146,132 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
               </div>
             </div>
 
+            {/* Compact Read-Only Card: Remote Gemini AI Model Selector */}
+            {onSaveGeminiModel && (
+              <div
+                data-testid="gemini-model-settings-card"
+                data-readonly={editingGeminiModel ? 'false' : 'true'}
+                className="rounded-2xl bg-surface-variant/45 border border-outline/80 p-3.5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-on-surface font-bold text-xs sm:text-[13px] min-w-0">
+                    <Sparkles className="w-4 h-4 text-primary-deep shrink-0" />
+                    <span className="truncate">Gemini AI მოდელი</span>
+                  </div>
+                  {!editingGeminiModel && (
+                    <button
+                      type="button"
+                      data-testid="gemini-model-edit-btn"
+                      onClick={handleStartEditGeminiModel}
+                      className="h-7 px-2.5 rounded-lg bg-surface-card border border-outline/80 hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3 h-3 shrink-0" />
+                      <span>{ka.common.edit}</span>
+                    </button>
+                  )}
+                </div>
+
+                {editingGeminiModel ? (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label
+                        htmlFor="settings-gemini-model-select"
+                        className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                      >
+                        აირჩიეთ Gemini მოდელი
+                      </label>
+                      <select
+                        id="settings-gemini-model-select"
+                        value={draftGeminiPreset}
+                        onChange={(e) => {
+                          setDraftGeminiPreset(e.target.value);
+                          setGeminiModelError(null);
+                        }}
+                        className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep"
+                      >
+                        <option value={GEMINI_MODEL_AUTO}>
+                          ავტომატური (gemini-3.8-flash ➔ 2.5-flash)
+                        </option>
+                        {GEMINI_FALLBACK_MODELS.map((modelId) => (
+                          <option key={modelId} value={modelId}>
+                            {modelId}
+                          </option>
+                        ))}
+                        <option value="__custom__">სხვა მოდელი (ხელით შეყვანა)</option>
+                      </select>
+                    </div>
+
+                    {draftGeminiPreset === '__custom__' && (
+                      <div>
+                        <label
+                          htmlFor="settings-gemini-model-custom"
+                          className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                        >
+                          მოდელის ID (მაგ.: gemini-4-flash)
+                        </label>
+                        <input
+                          id="settings-gemini-model-custom"
+                          type="text"
+                          data-no-ka="true"
+                          value={draftGeminiCustom}
+                          onChange={(e) => {
+                            setDraftGeminiCustom(e.target.value);
+                            setGeminiModelError(null);
+                          }}
+                          placeholder="gemini-4-flash"
+                          className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep"
+                        />
+                      </div>
+                    )}
+
+                    {geminiModelError && (
+                      <p className="text-[11px] font-medium text-conflict break-words">
+                        {geminiModelError}
+                      </p>
+                    )}
+
+                    <p className="text-[11px] text-on-surface-variant leading-snug">
+                      პრიორიტეტით გამოყენებული იქნება არჩეული მოდელი, შეფერხებისას კი ავტომატურად გადაერთვება სარეზერვო მოდელებზე.
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="gemini-model-save-btn"
+                        disabled={savingGeminiModel}
+                        onClick={() => void handleSaveGeminiModel()}
+                        className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>{savingGeminiModel ? 'ინახება...' : ka.common.save}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="gemini-model-cancel-btn"
+                        onClick={handleCancelGeminiModel}
+                        className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>{ka.common.cancel}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      disabled
+                      value={geminiModelDisplayLabel}
+                      className="w-full h-9 px-2.5 rounded-lg bg-surface-card/85 border border-outline/60 text-xs font-semibold text-on-surface disabled:opacity-100 cursor-default truncate"
+                    />
+                    <p className="text-[11px] text-on-surface-variant leading-snug break-words">
+                      აქტიური ჯაჭვი: {activeGeminiChainLabel}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Compact Read-Only Card: WhatsApp Avatars (API) */}
             <div
               data-testid="wa-avatar-settings-card"
@@ -1095,6 +1308,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                     <input
                       id="settings-wa-avatar-url"
                       type="url"
+                      data-no-ka="true"
                       value={draftWaAvatarUrl}
                       onChange={(e) => setDraftWaAvatarUrl(e.target.value)}
                       placeholder="https://ekonails-app.onrender.com"
@@ -1111,6 +1325,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                     <input
                       id="settings-wa-avatar-key"
                       type="password"
+                      data-no-ka="true"
                       autoComplete="off"
                       value={draftWaAvatarKey}
                       onChange={(e) => setDraftWaAvatarKey(e.target.value)}

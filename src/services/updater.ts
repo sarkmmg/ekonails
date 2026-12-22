@@ -79,7 +79,7 @@ function mapGitHubReleaseToEntry(release: GitHubReleaseApiItem): ReleaseEntry {
   return {
     version,
     tagName: rawTag.startsWith('v') ? rawTag : `v${version}`,
-    name: release.name?.trim() || `EkoNails v${version}`,
+    name: release.name?.trim() || `ეკოNail v${version}`,
     publishedAt: release.published_at || '',
     body,
     parsed: parseReleaseNotes(body),
@@ -194,7 +194,7 @@ export function getReleaseForVersion(
     ...fallback,
     version: target,
     tagName: `v${target}`,
-    name: `EkoNails v${target}`,
+    name: `ეკოNail v${target}`,
   };
 }
 
@@ -245,7 +245,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       currentVersion: effectiveCurrent,
       latestVersion: effectiveCurrent,
       hasUpdate: false,
-      releaseName: `EkoNails v${effectiveCurrent}`,
+      releaseName: `ეკოNail v${effectiveCurrent}`,
       publishedAt: '',
       releaseNotes: '',
       parsedNotes: emptyParsed,
@@ -265,7 +265,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
         currentVersion: effectiveCurrent,
         latestVersion: effectiveCurrent,
         hasUpdate: false,
-        releaseName: `EkoNails v${effectiveCurrent}`,
+        releaseName: `ეკოNail v${effectiveCurrent}`,
         publishedAt: '',
         releaseNotes: '',
         parsedNotes: emptyParsed,
@@ -299,7 +299,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       currentVersion: effectiveCurrent,
       latestVersion: effectiveCurrent,
       hasUpdate: false,
-      releaseName: `EkoNails v${effectiveCurrent}`,
+      releaseName: `ეკოNail v${effectiveCurrent}`,
       publishedAt: '',
       releaseNotes: '',
       parsedNotes: emptyParsed,
