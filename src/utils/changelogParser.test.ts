@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   formatGeorgianReleaseDate,
   hasAnyReleaseNotes,
+  normalizeReleaseTitle,
   normalizeVersion,
   parseReleaseNotes,
 } from './changelogParser';
@@ -36,10 +37,11 @@ test('parses Georgian categorized release notes and strips technical APK/dist.zi
   assert.equal(hasAnyReleaseNotes(parsed), true);
 });
 
-test('parses English markdown headings and conventional commit inline tags', () => {
+test('humanizes English technical commit notes into clean Georgian and normalizes ეკოNail titles', () => {
   const body = `
 ## Added
-- Multi-car fuel profiles
+- Add files via upload
+- Update android-release.yml
 
 ## Changed
 - Improved dark mode contrast
@@ -49,9 +51,15 @@ test('parses English markdown headings and conventional commit inline tags', () 
 `;
 
   const parsed = parseReleaseNotes(body);
-  assert.deepEqual(parsed.added, ['Multi-car fuel profiles']);
-  assert.deepEqual(parsed.changed, ['Improved dark mode contrast']);
-  assert.deepEqual(parsed.fixed, ['Fixed parking rounding on 65-minute visits']);
+  assert.deepEqual(parsed.added, [
+    'აპლიკაციის ოპტიმიზაცია და ვიზუალური განახლება',
+    'აპლიკაციის აწყობისა და განახლების სისტემის გაუმჯობესება',
+  ]);
+  assert.deepEqual(parsed.changed, ['დიზაინისა და ვიზუალური ინტერფეისის განახლება']);
+  assert.deepEqual(parsed.fixed, ['ხარვეზების გასწორება და სტაბილურობის გაუმჯობესება']);
+
+  assert.equal(normalizeReleaseTitle('EkoNails v1.0.35', '1.0.35'), 'ეკოNail v1.0.35');
+  assert.equal(normalizeReleaseTitle('Release v1.0.36', '1.0.36'), 'ეკოNail v1.0.36');
 
   const inlineBody = `
 - feat: დაემატა ახალი რეგიონების მხარდაჭერა

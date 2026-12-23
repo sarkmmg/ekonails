@@ -55,6 +55,7 @@ export interface UserSettings {
   customGeminiApiKey?: string;
   waAvatarApiUrl?: string;
   waAvatarApiKey?: string;
+  emailNotificationsEnabled?: boolean; // default true
   daysOff?: string[];
   updatedAt?: string;
 }

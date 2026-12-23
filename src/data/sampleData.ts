@@ -55,6 +55,7 @@ export function createDefaultSettings(ownerId = 'local-user'): UserSettings {
     gpsTrackingEnabled: false,
     waAvatarApiUrl: readEnvString('VITE_WA_AVATAR_API_URL', DEFAULT_WA_AVATAR_API_URL),
     waAvatarApiKey: readEnvString('VITE_WA_AVATAR_API_KEY', DEFAULT_WA_AVATAR_API_KEY),
+    emailNotificationsEnabled: true,
     daysOff: [...DEFAULT_DAYS_OFF],
   };
 }

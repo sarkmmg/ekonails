@@ -28,6 +28,7 @@ import {
 import { formatBookingDateShortKa } from '../utils/bookingsFilter';
 import { ClientAvatar } from './CommonUI';
 import { ClientDetailInspector } from './ClientDetailInspector';
+import { CustomSelect } from './CustomSelect';
 
 interface ClientsDirectoryViewProps {
   clients: Client[];
@@ -261,37 +262,37 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
             {/* District / City Dropdown + Sort Selector */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:contents gap-2 min-w-0">
               <div className="min-w-0 lg:col-span-3">
-                <select
+                <CustomSelect
                   value={districtFilter}
-                  onChange={(e) => setDistrictFilter(e.target.value)}
-                  aria-label="უბნის ფილტრი"
-                  data-testid="clients-district-filter"
-                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-surface border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep transition-colors cursor-pointer"
-                >
-                  <option value="">ყველა უბანი</option>
-                  {districtOptions.map((district) => (
-                    <option key={district} value={district}>
-                      {district}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setDistrictFilter}
+                  ariaLabel="უბნის ფილტრი"
+                  testId="clients-district-filter"
+                  size="sm"
+                  triggerClassName="h-10"
+                  options={[
+                    { value: '', label: 'ყველა უბანი' },
+                    ...districtOptions.map((district) => ({
+                      value: district,
+                      label: district,
+                    })),
+                  ]}
+                />
               </div>
 
               {/* Sort Selector */}
               <div className="min-w-0 lg:col-span-3">
-                <select
+                <CustomSelect
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as ClientSortKey)}
-                  aria-label="დალაგება"
-                  data-testid="clients-sort-select"
-                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-surface border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep transition-colors cursor-pointer"
-                >
-                  {SORT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSortBy(val as ClientSortKey)}
+                  ariaLabel="დალაგება"
+                  testId="clients-sort-select"
+                  size="sm"
+                  triggerClassName="h-10"
+                  options={SORT_OPTIONS.map((opt) => ({
+                    value: opt.id,
+                    label: opt.label,
+                  }))}
+                />
               </div>
             </div>
           </div>

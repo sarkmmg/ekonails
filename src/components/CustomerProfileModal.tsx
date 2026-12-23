@@ -27,6 +27,7 @@ import {
 } from '../utils/avatarUtils';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
+import { CustomSelect } from './CustomSelect';
 
 export interface SaveCustomerProfileInput {
   name: string;
@@ -755,11 +756,13 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         ქალაქი
                       </label>
-                      <select
+                      <CustomSelect
+                        variant="public"
+                        size="md"
+                        ariaLabel="ქალაქი"
                         disabled={!isEditing}
                         value={citySelect}
-                        onChange={(e) => {
-                          const next = e.target.value;
+                        onChange={(next) => {
                           setCitySelect(next);
                           if (next !== OTHER_CITY_VALUE) {
                             setCustomCity('');
@@ -771,15 +774,11 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                             setCustomDistrict('');
                           }
                         }}
-                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
-                      >
-                        {allCityOptions.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                        <option value={OTHER_CITY_VALUE}>სხვა</option>
-                      </select>
+                        options={[
+                          ...allCityOptions.map((c) => ({ value: c, label: c })),
+                          { value: OTHER_CITY_VALUE, label: 'სხვა' },
+                        ]}
+                      />
                       {citySelect === OTHER_CITY_VALUE && (
                         <input
                           type="text"
@@ -798,25 +797,27 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       </label>
                       {cityDistrictOptions.length > 0 ? (
                         <>
-                          <select
+                          <CustomSelect
+                            variant="public"
+                            size="md"
+                            ariaLabel="უბანი"
                             disabled={!isEditing}
                             value={districtSelect}
-                            onChange={(e) => {
-                              setDistrictSelect(e.target.value);
-                              if (e.target.value !== OTHER_DISTRICT_VALUE) {
+                            onChange={(val) => {
+                              setDistrictSelect(val);
+                              if (val !== OTHER_DISTRICT_VALUE) {
                                 setCustomDistrict('');
                               }
                             }}
-                            className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
-                          >
-                            <option value="">აირჩიეთ უბანი</option>
-                            {cityDistrictOptions.map((d) => (
-                              <option key={`${d.city}-${d.name}`} value={d.name}>
-                                {d.name}
-                              </option>
-                            ))}
-                            <option value={OTHER_DISTRICT_VALUE}>სხვა უბანი...</option>
-                          </select>
+                            options={[
+                              { value: '', label: 'აირჩიეთ უბანი' },
+                              ...cityDistrictOptions.map((d) => ({
+                                value: d.name,
+                                label: d.name,
+                              })),
+                              { value: OTHER_DISTRICT_VALUE, label: 'სხვა უბანი...' },
+                            ]}
+                          />
                           {districtSelect === OTHER_DISTRICT_VALUE && (
                             <input
                               type="text"

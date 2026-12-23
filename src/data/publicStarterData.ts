@@ -49,6 +49,41 @@ export function resolveServiceThumbnail(service: {
   return getDefaultServiceThumbnail(service.id, service.name);
 }
 
+export const SERVICE_DEFAULT_DESCRIPTIONS: Record<string, string> = {
+  'srv-gel-removal': 'ძველი საფარის უსაფრთხო მოხსნა, ფორმის მიცემა და მდგრადი გელ-ლაქი.',
+  'srv-pedicure-full': 'სრული აპარატურული დამუშავება, ქუსლის მოვლა და სურვილისამებრ საფარი.',
+  'srv-classic-manicure': 'ნუნების ნაზი დამუშავება, ფრჩხილის ფორმირება და ბუნებრივი მოვლა.',
+  'srv-extensions': 'მყარი არქიტექტურული დაგრძელება სასურველი სიგრძითა და ფორმით.',
+  'srv-correction': 'ფრჩხილის გამაგრება ბილდერ-გელით და ფორმის ზუსტი კორექცია.',
+  'srv-design': 'ფრენჩი, ომბრე ან მინიმალისტური ხელით შესრულებული დეკორი.',
+};
+
+export function resolveServiceDescription(service: {
+  id?: string;
+  name?: string;
+  description?: string;
+}): string {
+  const custom = String(service.description || '').trim();
+  if (custom) return custom;
+  if (service.id && SERVICE_DEFAULT_DESCRIPTIONS[service.id]) {
+    return SERVICE_DEFAULT_DESCRIPTIONS[service.id];
+  }
+  const lower = String(service.name || '').toLowerCase();
+  if (lower.includes('პედიკურ')) return SERVICE_DEFAULT_DESCRIPTIONS['srv-pedicure-full'];
+  if (lower.includes('კლასიკურ')) return SERVICE_DEFAULT_DESCRIPTIONS['srv-classic-manicure'];
+  if (lower.includes('დაგრძელებ')) return SERVICE_DEFAULT_DESCRIPTIONS['srv-extensions'];
+  if (lower.includes('კორექცი') || lower.includes('გამაგრებ')) {
+    return SERVICE_DEFAULT_DESCRIPTIONS['srv-correction'];
+  }
+  if (lower.includes('ფრენჩ') || lower.includes('დიზაინ')) {
+    return SERVICE_DEFAULT_DESCRIPTIONS['srv-design'];
+  }
+  if (lower.includes('გელ-ლაქ') || lower.includes('მოხსნა')) {
+    return SERVICE_DEFAULT_DESCRIPTIONS['srv-gel-removal'];
+  }
+  return 'სტერილური ინსტრუმენტებით შესრულებული პროფესიონალური პროცედურა სახლში ვიზიტით.';
+}
+
 export function createStarterPortfolioItems(): PublicPortfolioItem[] {
   return [
     {

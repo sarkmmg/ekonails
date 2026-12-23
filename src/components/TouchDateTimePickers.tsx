@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, Clock, Minus, Plus, X } from 'lucide-react';
 import { addDaysToIso, minutesToTime, timeToMinutes } from '../utils/scheduling';
+import { CustomSelect } from './CustomSelect';
 
 const KA_MONTHS_SHORT = [
   'იან',
@@ -64,6 +66,43 @@ function toIsoDate(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
 }
 
+interface PopoverRect {
+  top: number;
+  left: number;
+  width: number;
+}
+
+function computeFixedPopoverRect(
+  triggerEl: HTMLElement,
+  minWidth: number,
+  maxWidth: number,
+  estimatedHeight: number
+): PopoverRect {
+  const rect = triggerEl.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const margin = 8;
+  const gap = 8;
+  const width = Math.min(Math.max(rect.width, minWidth), Math.min(maxWidth, vw - margin * 2));
+
+  let left = rect.left;
+  if (left + width > vw - margin) {
+    left = Math.max(margin, vw - margin - width);
+  }
+  if (left < margin) left = margin;
+
+  const spaceBelow = vh - rect.bottom - margin - gap;
+  const spaceAbove = rect.top - margin - gap;
+  let top = rect.bottom + gap;
+  if (spaceBelow < estimatedHeight && spaceAbove > spaceBelow) {
+    top = Math.max(margin, rect.top - gap - Math.min(estimatedHeight, spaceAbove));
+  }
+  if (top + estimatedHeight > vh - margin) {
+    top = Math.max(margin, vh - margin - estimatedHeight);
+  }
+  return { top, left, width };
+}
+
 export interface TouchDatePickerProps {
   value: string;
   onChange: (nextIsoDate: string) => void;
@@ -79,8 +118,9 @@ export interface TouchDatePickerProps {
 
 /**
  * Custom touch-friendly Georgian Date Picker.
- * NEVER uses native `<input type="date">` so it works reliably on Tesla in-car browsers,
- * tablets, mobile phones, and desktop browsers alike.
+ * NEVER uses native `<input type="date">` or native `<select>` so it works reliably on Tesla
+ * in-car browsers, tablets, mobile phones, and desktop browsers alike.
+ * Renders via Portal with 100% solid opaque background and `z-[9999]`.
  */
 export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
   value,
@@ -95,7 +135,10 @@ export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
   className = '',
 }) => {
   const [open, setOpen] = useState(false);
+  const [popoverRect, setPopoverRect] = useState<PopoverRect | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const todayIso = useMemo(() => getTodayIsoLocal(), []);
   const tomorrowIso = useMemo(() => addDaysToIso(todayIso, 1), [todayIso]);
@@ -110,23 +153,42 @@ export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
     setViewMonth(parsed.month);
   }, [parsed.year, parsed.month]);
 
+  const reposition = useCallback(() => {
+    if (!triggerRef.current) return;
+    setPopoverRect(computeFixedPopoverRect(triggerRef.current, 290, 340, 390));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    reposition();
+  }, [open, reposition]);
+
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target)) return;
+      if (target.closest?.('[data-eko-portal-menu="true"]')) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('mousedown', onPointerDown, true);
+    document.addEventListener('touchstart', onPointerDown, true);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('mousedown', onPointerDown, true);
+      document.removeEventListener('touchstart', onPointerDown, true);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
     };
-  }, [open]);
+  }, [open, reposition]);
 
   const disabledSet = useMemo(() => new Set(disabledDates || []), [disabledDates]);
 
@@ -182,21 +244,42 @@ export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
 
   const daysInSelectedMonth = new Date(parsed.year, parsed.month, 0).getDate();
 
+  const daySelectOptions = useMemo(
+    () =>
+      Array.from({ length: daysInSelectedMonth }, (_, i) => ({
+        value: String(i + 1),
+        label: String(i + 1),
+      })),
+    [daysInSelectedMonth]
+  );
+
+  const monthSelectOptions = useMemo(
+    () =>
+      KA_MONTHS_SHORT.map((label, idx) => ({
+        value: String(idx + 1),
+        label,
+      })),
+    []
+  );
+
+  const yearSelectOptions = useMemo(
+    () => yearChoices.map((y) => ({ value: String(y), label: String(y) })),
+    [yearChoices]
+  );
+
   const isPublic = variant === 'public';
   const triggerCls = isPublic
     ? 'bg-[#FCF7F8] dark:bg-[#1B1216] border-[#E8D5DB] dark:border-[#4A2E38] text-[#2A181F] dark:text-[#FAF2F4] hover:border-[#6B1D3A]/60'
-    : 'bg-surface-container-low border-outline-variant/80 text-on-surface hover:border-primary/60';
-  const popoverCls = isPublic
-    ? 'bg-white dark:bg-[#23191D] border-[#E8D5DB] dark:border-[#4A2E38] text-[#2A181F] dark:text-[#FAF2F4]'
-    : 'bg-surface-container-lowest border-outline-variant text-on-surface';
-  const accentBg = isPublic ? 'bg-[#6B1D3A] text-white' : 'bg-primary text-white';
+    : 'bg-surface-card border-outline text-on-surface hover:border-primary/70';
+  const accentBg = isPublic ? 'bg-[#6B1D3A] text-white' : 'bg-primary-deep text-white';
   const accentSoft = isPublic
     ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9] border-[#E3B9C7] dark:border-[#5D3443]'
-    : 'bg-primary/12 text-primary border-primary/35';
+    : 'bg-[#F4E6E1] dark:bg-[#302622] text-[#7D3A2D] dark:text-[#F2B5A7] border-[#D9B6AB] dark:border-[#5A3F36]';
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         className={`w-full flex items-center justify-between gap-2 rounded-xl border transition-colors cursor-pointer text-left ${
@@ -226,9 +309,7 @@ export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
                 disabled={blocked}
                 onClick={() => selectDate(chip.iso)}
                 className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                  active
-                    ? `${accentBg} border-transparent shadow-xs`
-                    : `${triggerCls}`
+                  active ? `${accentBg} border-transparent shadow-xs` : `${triggerCls}`
                 }`}
               >
                 {chip.label}
@@ -238,127 +319,128 @@ export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
         </div>
       )}
 
-      {open && (
-        <div
-          className={`mt-2 w-full min-w-[280px] max-w-[340px] rounded-2xl border shadow-2xl p-3 z-[80] ${
-            compact ? 'absolute right-0' : 'relative sm:absolute sm:left-0'
-          } ${popoverCls}`}
-        >
-          {/* Month / Year header */}
-          <div className="flex items-center justify-between gap-2 mb-2.5">
-            <button
-              type="button"
-              onClick={handlePrevMonth}
-              aria-label="წინა თვე"
-              className="w-9 h-9 rounded-xl flex items-center justify-center border border-outline-variant/60 hover:bg-surface-container-high cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="text-sm font-bold text-center">
-              {KA_MONTHS_FULL[(viewMonth - 1 + 12) % 12]} {viewYear}
-            </div>
-            <button
-              type="button"
-              onClick={handleNextMonth}
-              aria-label="შემდეგი თვე"
-              className="w-9 h-9 rounded-xl flex items-center justify-center border border-outline-variant/60 hover:bg-surface-container-high cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Weekday headers */}
-          <div className="grid grid-cols-7 gap-1 mb-1">
-            {KA_WEEKDAYS_SHORT.map((wd) => (
-              <div key={wd} className="text-center text-[10px] font-bold opacity-60 py-1">
-                {wd}
+      {open &&
+        popoverRect &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-eko-portal-menu="true"
+            style={{
+              position: 'fixed',
+              top: `${popoverRect.top}px`,
+              left: `${popoverRect.left}px`,
+              width: `${popoverRect.width}px`,
+            }}
+            className="z-[9999] rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3"
+          >
+            {/* Month / Year header */}
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <button
+                type="button"
+                onClick={handlePrevMonth}
+                aria-label="წინა თვე"
+                className="w-9 h-9 rounded-xl flex items-center justify-center border border-[#DCD2CA] dark:border-[#3D3430] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="text-sm font-bold text-center">
+                {KA_MONTHS_FULL[(viewMonth - 1 + 12) % 12]} {viewYear}
               </div>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={handleNextMonth}
+                aria-label="შემდეგი თვე"
+                className="w-9 h-9 rounded-xl flex items-center justify-center border border-[#DCD2CA] dark:border-[#3D3430] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
 
-          {/* Day grid */}
-          <div className="grid grid-cols-7 gap-1">
-            {calendarCells.map((cell) => {
-              if (cell.day === null) {
-                return <div key={cell.iso} className="h-9" />;
-              }
-              const selected = value === cell.iso;
-              const isToday = cell.iso === todayIso;
-              const blocked = isDateBlocked(cell.iso);
-              return (
-                <button
-                  key={cell.iso}
-                  type="button"
-                  disabled={blocked}
-                  onClick={() => selectDate(cell.iso)}
-                  className={`h-9 rounded-xl text-xs font-semibold transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
-                    selected
-                      ? `${accentBg} shadow-sm`
-                      : isToday
-                        ? `${accentSoft} border`
-                        : 'hover:bg-surface-container-high'
-                  }`}
+            {/* Weekday headers */}
+            <div className="grid grid-cols-7 gap-1 mb-1">
+              {KA_WEEKDAYS_SHORT.map((wd) => (
+                <div
+                  key={wd}
+                  className="text-center text-[10px] font-bold text-[#7D6E67] dark:text-[#B3A49C] py-1"
                 >
-                  {cell.day}
-                </button>
-              );
-            })}
-          </div>
+                  {wd}
+                </div>
+              ))}
+            </div>
 
-          {/* Manual Day / Month / Year dropdowns as rock-solid backup */}
-          <div className="mt-3 pt-2.5 border-t border-outline-variant/40 grid grid-cols-3 gap-1.5">
-            <select
-              aria-label="დღე"
-              value={parsed.day}
-              onChange={(e) => {
-                const nextIso = toIsoDate(parsed.year, parsed.month, Number(e.target.value));
-                if (!isDateBlocked(nextIso)) onChange(nextIso);
-              }}
-              className={`min-h-[36px] rounded-lg border px-2 text-xs font-semibold ${triggerCls}`}
-            >
-              {Array.from({ length: daysInSelectedMonth }, (_, i) => i + 1).map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="თვე"
-              value={parsed.month}
-              onChange={(e) => {
-                const nextM = Number(e.target.value);
-                const nextIso = toIsoDate(parsed.year, nextM, parsed.day);
-                setViewMonth(nextM);
-                if (!isDateBlocked(nextIso)) onChange(nextIso);
-              }}
-              className={`min-h-[36px] rounded-lg border px-1.5 text-xs font-semibold ${triggerCls}`}
-            >
-              {KA_MONTHS_SHORT.map((label, idx) => (
-                <option key={label} value={idx + 1}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="წელი"
-              value={parsed.year}
-              onChange={(e) => {
-                const nextY = Number(e.target.value);
-                const nextIso = toIsoDate(nextY, parsed.month, parsed.day);
-                setViewYear(nextY);
-                if (!isDateBlocked(nextIso)) onChange(nextIso);
-              }}
-              className={`min-h-[36px] rounded-lg border px-1.5 text-xs font-semibold ${triggerCls}`}
-            >
-              {yearChoices.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
+            {/* Day grid */}
+            <div className="grid grid-cols-7 gap-1">
+              {calendarCells.map((cell) => {
+                if (cell.day === null) {
+                  return <div key={cell.iso} className="h-9" />;
+                }
+                const selected = value === cell.iso;
+                const isToday = cell.iso === todayIso;
+                const blocked = isDateBlocked(cell.iso);
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    disabled={blocked}
+                    onClick={() => selectDate(cell.iso)}
+                    className={`h-9 rounded-xl text-xs font-semibold transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
+                      selected
+                        ? `${accentBg} shadow-sm`
+                        : isToday
+                          ? `${accentSoft} border`
+                          : 'hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421]'
+                    }`}
+                  >
+                    {cell.day}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Manual Day / Month / Year CustomSelect dropdowns (Tesla-safe, zero native <select>) */}
+            <div className="mt-3 pt-2.5 border-t border-[#E6DCD4] dark:border-[#342C28] grid grid-cols-3 gap-1.5">
+              <CustomSelect
+                ariaLabel="დღე"
+                variant={variant}
+                size="xs"
+                value={String(parsed.day)}
+                options={daySelectOptions}
+                onChange={(val) => {
+                  const nextIso = toIsoDate(parsed.year, parsed.month, Number(val));
+                  if (!isDateBlocked(nextIso)) onChange(nextIso);
+                }}
+              />
+              <CustomSelect
+                ariaLabel="თვე"
+                variant={variant}
+                size="xs"
+                value={String(parsed.month)}
+                options={monthSelectOptions}
+                onChange={(val) => {
+                  const nextM = Number(val);
+                  const nextIso = toIsoDate(parsed.year, nextM, parsed.day);
+                  setViewMonth(nextM);
+                  if (!isDateBlocked(nextIso)) onChange(nextIso);
+                }}
+              />
+              <CustomSelect
+                ariaLabel="წელი"
+                variant={variant}
+                size="xs"
+                value={String(parsed.year)}
+                options={yearSelectOptions}
+                onChange={(val) => {
+                  const nextY = Number(val);
+                  const nextIso = toIsoDate(nextY, parsed.month, parsed.day);
+                  setViewYear(nextY);
+                  if (!isDateBlocked(nextIso)) onChange(nextIso);
+                }}
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
@@ -385,6 +467,7 @@ const MINUTE_PRESETS = [0, 15, 30, 45];
 /**
  * Custom touch-friendly Georgian Time Picker.
  * NEVER uses native `<input type="time">` and stays ALWAYS clickable even when `isUnknown` is active.
+ * Renders via Portal with 100% solid opaque background and `z-[9999]`.
  */
 export const TouchTimePicker: React.FC<TouchTimePickerProps> = ({
   value,
@@ -400,29 +483,50 @@ export const TouchTimePicker: React.FC<TouchTimePickerProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [manualText, setManualText] = useState(value || '');
+  const [popoverRect, setPopoverRect] = useState<PopoverRect | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setManualText(value || '');
   }, [value]);
 
+  const reposition = useCallback(() => {
+    if (!triggerRef.current) return;
+    setPopoverRect(computeFixedPopoverRect(triggerRef.current, 280, 340, 370));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    reposition();
+  }, [open, reposition]);
+
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('mousedown', onPointerDown, true);
+    document.addEventListener('touchstart', onPointerDown, true);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('mousedown', onPointerDown, true);
+      document.removeEventListener('touchstart', onPointerDown, true);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
     };
-  }, [open]);
+  }, [open, reposition]);
 
   const currentMinutes = useMemo(() => {
     if (value && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
@@ -478,11 +582,8 @@ export const TouchTimePicker: React.FC<TouchTimePickerProps> = ({
   const isPublic = variant === 'public';
   const triggerCls = isPublic
     ? 'bg-[#FCF7F8] dark:bg-[#1B1216] border-[#E8D5DB] dark:border-[#4A2E38] text-[#2A181F] dark:text-[#FAF2F4] hover:border-[#6B1D3A]/60'
-    : 'bg-surface-container-low border-outline-variant/80 text-on-surface hover:border-primary/60';
-  const popoverCls = isPublic
-    ? 'bg-white dark:bg-[#23191D] border-[#E8D5DB] dark:border-[#4A2E38] text-[#2A181F] dark:text-[#FAF2F4]'
-    : 'bg-surface-container-lowest border-outline-variant text-on-surface';
-  const accentBg = isPublic ? 'bg-[#6B1D3A] text-white' : 'bg-primary text-white';
+    : 'bg-surface-card border-outline text-on-surface hover:border-primary/70';
+  const accentBg = isPublic ? 'bg-[#6B1D3A] text-white' : 'bg-primary-deep text-white';
 
   const displayLabel = isUnknown
     ? 'დრო უცნობია (შეარჩიეთ)'
@@ -493,6 +594,7 @@ export const TouchTimePicker: React.FC<TouchTimePickerProps> = ({
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         className={`w-full flex items-center justify-between gap-2 rounded-xl border transition-colors cursor-pointer text-left ${
@@ -508,104 +610,118 @@ export const TouchTimePicker: React.FC<TouchTimePickerProps> = ({
         <span className="text-[11px] opacity-60 shrink-0">{open ? '▲' : '▼'}</span>
       </button>
 
-      {open && (
-        <div
-          className={`mt-2 w-full min-w-[270px] max-w-[340px] rounded-2xl border shadow-2xl p-3 z-[80] ${
-            compact ? 'absolute right-0' : 'relative sm:absolute sm:left-0'
-          } ${popoverCls}`}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold opacity-80">აირჩიეთ საათი და წუთი</span>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-surface-container-high cursor-pointer"
-              aria-label="დახურვა"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {open &&
+        popoverRect &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-eko-portal-menu="true"
+            style={{
+              position: 'fixed',
+              top: `${popoverRect.top}px`,
+              left: `${popoverRect.left}px`,
+              width: `${popoverRect.width}px`,
+            }}
+            className="z-[9999] rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold opacity-85">აირჩიეთ საათი და წუთი</span>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] cursor-pointer"
+                aria-label="დახურვა"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-          {/* Hour grid (08 - 23) */}
-          <div className="text-[11px] font-semibold opacity-65 mb-1">საათი</div>
-          <div className="grid grid-cols-4 gap-1.5 mb-3">
-            {hours.map((h) => {
-              const selected = !isUnknown && currentHour === h;
-              return (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => handleSelectHour(h)}
-                  className={`min-h-[38px] rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                    selected
-                      ? `${accentBg} border-transparent shadow-xs`
-                      : 'border-outline-variant/60 hover:bg-surface-container-high'
-                  }`}
-                >
-                  {String(h).padStart(2, '0')}:00
-                </button>
-              );
-            })}
-          </div>
+            {/* Hour grid (08 - 23) */}
+            <div className="text-[11px] font-semibold text-[#7D6E67] dark:text-[#B3A49C] mb-1">
+              საათი
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 mb-3">
+              {hours.map((h) => {
+                const selected = !isUnknown && currentHour === h;
+                return (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => handleSelectHour(h)}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      selected
+                        ? `${accentBg} border-transparent shadow-xs`
+                        : 'border-[#DCD2CA] dark:border-[#3D3430] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421]'
+                    }`}
+                  >
+                    {String(h).padStart(2, '0')}:00
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Minute presets */}
-          <div className="text-[11px] font-semibold opacity-65 mb-1">წუთი</div>
-          <div className="grid grid-cols-4 gap-1.5 mb-3">
-            {MINUTE_PRESETS.map((m) => {
-              const selected = !isUnknown && currentMinute === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => handleSelectMinute(m)}
-                  className={`min-h-[38px] rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                    selected
-                      ? `${accentBg} border-transparent shadow-xs`
-                      : 'border-outline-variant/60 hover:bg-surface-container-high'
-                  }`}
-                >
-                  :{String(m).padStart(2, '0')}
-                </button>
-              );
-            })}
-          </div>
+            {/* Minute presets */}
+            <div className="text-[11px] font-semibold text-[#7D6E67] dark:text-[#B3A49C] mb-1">
+              წუთი
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 mb-3">
+              {MINUTE_PRESETS.map((m) => {
+                const selected = !isUnknown && currentMinute === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleSelectMinute(m)}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      selected
+                        ? `${accentBg} border-transparent shadow-xs`
+                        : 'border-[#DCD2CA] dark:border-[#3D3430] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421]'
+                    }`}
+                  >
+                    :{String(m).padStart(2, '0')}
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Fine steppers (-5 / +5) + direct HH:MM input */}
-          <div className="flex items-center gap-1.5 pt-2.5 border-t border-outline-variant/40">
-            <button
-              type="button"
-              onClick={() => handleStep(-5)}
-              className="min-h-[38px] px-2.5 rounded-xl border border-outline-variant/70 hover:bg-surface-container-high text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Minus className="w-3.5 h-3.5" />5
-            </button>
-            <input
-              type="text"
-              data-no-ka="true"
-              inputMode="numeric"
-              value={manualText}
-              onChange={(e) => handleManualChange(e.target.value)}
-              placeholder="14:30"
-              aria-label="ზუსტი დრო (HH:MM)"
-              className={`flex-1 min-w-0 min-h-[38px] px-2.5 rounded-xl border text-center text-sm font-bold tracking-wider ${triggerCls}`}
-            />
-            <button
-              type="button"
-              onClick={() => handleStep(5)}
-              className="min-h-[38px] px-2.5 rounded-xl border border-outline-variant/70 hover:bg-surface-container-high text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />5
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer ${accentBg}`}
-            >
-              მზადაა
-            </button>
-          </div>
-        </div>
-      )}
+            {/* Fine steppers (-5 / +5) + direct HH:MM input */}
+            <div className="flex items-center gap-1.5 pt-2.5 border-t border-[#E6DCD4] dark:border-[#342C28]">
+              <button
+                type="button"
+                onClick={() => handleStep(-5)}
+                className="min-h-[38px] px-2.5 rounded-xl border border-[#DCD2CA] dark:border-[#3D3430] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />5
+              </button>
+              <input
+                type="text"
+                data-no-ka="true"
+                inputMode="numeric"
+                value={manualText}
+                onChange={(e) => handleManualChange(e.target.value)}
+                placeholder="14:30"
+                aria-label="ზუსტი დრო (HH:MM)"
+                className={`flex-1 min-w-0 min-h-[38px] px-2.5 rounded-xl border text-center text-sm font-bold tracking-wider ${triggerCls}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleStep(5)}
+                className="min-h-[38px] px-2.5 rounded-xl border border-[#DCD2CA] dark:border-[#3D3430] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />5
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer ${accentBg}`}
+              >
+                მზადაა
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

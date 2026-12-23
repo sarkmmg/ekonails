@@ -287,15 +287,22 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
       {/* Rest Day Banner when selected date is in daysOff */}
       {isSelectedDayOff && (
-        <div className="rounded-2xl bg-tight-container/55 border border-tight/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-on-tight-container">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="px-2.5 py-1 rounded-lg bg-surface-card text-primary-deep text-xs font-bold shrink-0">
+        <div className="w-full rounded-2xl bg-gradient-to-br from-[#FBF2EA] via-[#F7E5D7] to-[#F3DBC8] dark:from-[#2C201B] dark:via-[#261B16] dark:to-[#1F1612] border border-[#DFBC9F] dark:border-[#533B2E] px-5 py-4 flex flex-col gap-2 shadow-[0_2px_10px_rgba(158,82,66,0.08)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.35)]">
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#9E5242]/12 dark:bg-[#E8A986]/15 text-sm leading-none shrink-0"
+            >
+              ✨
+            </span>
+            <span className="text-sm font-bold tracking-tight text-[#8A4131] dark:text-[#F4C2A1]">
               {TBD_BADGE_LABELS.dayOff}
             </span>
-            <span className="text-xs font-medium opacity-90">
-              ამ თარიღზე მონიშნულია დასვენების დღე. სურვილის შემთხვევაში მაინც შეგიძლია ჩაწერის დამატება.
-            </span>
           </div>
+          <p className="w-full text-[13px] leading-relaxed font-medium text-[#5E382B] dark:text-[#DEC5B4]">
+            ამ თარიღზე მონიშნულია დასვენების დღე — დაისვენე მშვიდად და აღიდგინე ძალები.
+            საჭიროების შემთხვევაში ახალი ჩაწერის დამატება ნებისმიერ დროს შეგიძლია ქვედა + ღილაკით.
+          </p>
         </div>
       )}
 
@@ -369,32 +376,35 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       </section>
 
       {/* Container-Query Responsive Split: 2 columns ONLY when center workspace >= 860px; stacked below otherwise */}
-      <div className="eko-schedule-split md:mt-5">
-        {/* Visits Column */}
-        <div className="min-w-0">
-          {enriched.length === 0 && tbdTimeItems.length === 0 ? (
-            <div className="rounded-2xl bg-surface-card border border-outline p-8 md:p-12 text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
-                <Clock className="w-6 h-6" />
+      <div
+        className={
+          isSelectedDayOff && enriched.length === 0 && tbdTimeItems.length === 0
+            ? 'mt-4 md:mt-5'
+            : 'eko-schedule-split md:mt-5'
+        }
+      >
+        {/* Visits Column (hidden on empty Rest Days to avoid duplicate Rest Day card) */}
+        {!(isSelectedDayOff && enriched.length === 0 && tbdTimeItems.length === 0) && (
+          <div className="min-w-0">
+            {enriched.length === 0 && tbdTimeItems.length === 0 ? (
+              <div className="rounded-2xl bg-surface-card border border-outline p-8 md:p-12 text-center space-y-3">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center">
+                  <Clock className="w-6 h-6" />
+                </div>
+                <h2 className="text-base font-bold text-on-surface">{ka.schedule.emptyTitle}</h2>
+                <p className="text-sm text-on-surface-variant max-w-sm mx-auto">
+                  {ka.schedule.emptySubtitle}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenNewBooking}
+                  className="mt-2 h-10 px-5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{ka.schedule.addFirstVisit}</span>
+                </button>
               </div>
-              <h2 className="text-base font-bold text-on-surface">
-                {isSelectedDayOff ? TBD_BADGE_LABELS.dayOff : ka.schedule.emptyTitle}
-              </h2>
-              <p className="text-sm text-on-surface-variant max-w-sm mx-auto">
-                {isSelectedDayOff
-                  ? 'ამ თარიღზე ვიზიტები არ არის დაგეგმილი — დასვენების დღეა.'
-                  : ka.schedule.emptySubtitle}
-              </p>
-              <button
-                type="button"
-                onClick={onOpenNewBooking}
-                className="mt-2 h-10 px-5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{ka.schedule.addFirstVisit}</span>
-              </button>
-            </div>
-          ) : (
+            ) : (
             <div className="space-y-3">
               {enriched.map(
                 (
@@ -1016,12 +1026,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   })}
                 </div>
               )}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Summary Cards: Sticky Right Column when center workspace >= 860px; Stacked cleanly below otherwise */}
-        <aside aria-label="მარშრუტის შეჯამება" className="eko-schedule-aside">
+        <aside
+          aria-label="მარშრუტის შეჯამება"
+          className={
+            isSelectedDayOff && summary.visits === 0 ? 'w-full min-w-0' : 'eko-schedule-aside'
+          }
+        >
           {/* Card 1: მარშრუტის შეჯამება */}
           <section className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4 min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
@@ -1122,56 +1138,58 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
           </section>
 
-          {/* Card 2: თავისუფალი ფანჯარა */}
-          <section className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
-            <div className="space-y-3 min-w-0">
-              <div className="flex items-center gap-2 text-sm font-bold text-on-surface min-w-0">
-                <Sparkles className="w-4 h-4 text-fits shrink-0" />
-                <span className="leading-snug">თავისუფალი ფანჯარა</span>
+          {/* Card 2: თავისუფალი ფანჯარა (hidden on empty Rest Days) */}
+          {!(isSelectedDayOff && summary.visits === 0) && (
+            <section className="rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-3.5 min-w-0 overflow-hidden flex flex-col justify-between">
+              <div className="space-y-3 min-w-0">
+                <div className="flex items-center gap-2 text-sm font-bold text-on-surface min-w-0">
+                  <Sparkles className="w-4 h-4 text-fits shrink-0" />
+                  <span className="leading-snug">თავისუფალი ფანჯარა</span>
+                </div>
+
+                {summary.bestGap ? (
+                  <p className="text-[13px] text-on-surface-variant leading-relaxed break-words">
+                    <strong className="text-on-surface">
+                      {summary.bestGap.fromDistrict} — {summary.bestGap.toDistrict}
+                    </strong>{' '}
+                    მონაკვეთზე გაქვთ{' '}
+                    <strong className="text-fits tabular-nums">
+                      {summary.bestGap.gapMinutes} წთ
+                    </strong>{' '}
+                    თავისუფალი დრო ({summary.bestGap.startLabel} – {summary.bestGap.endLabel}).
+                  </p>
+                ) : (
+                  <p className="text-[13px] text-on-surface-variant leading-relaxed break-words">
+                    {summary.visits === 0
+                      ? 'ამ დღეს განრიგი სრულად თავისუფალია — შეგიძლიათ დაამატოთ პირველი ვიზიტი.'
+                      : 'დღის განრიგი მჭიდროდ არის დაგეგმილი — ახალი ვიზიტი შეგიძლიათ დაამატოთ დღის დასაწყისში ან ბოლოს.'}
+                  </p>
+                )}
               </div>
 
               {summary.bestGap ? (
-                <p className="text-[13px] text-on-surface-variant leading-relaxed break-words">
-                  <strong className="text-on-surface">
-                    {summary.bestGap.fromDistrict} — {summary.bestGap.toDistrict}
-                  </strong>{' '}
-                  მონაკვეთზე გაქვთ{' '}
-                  <strong className="text-fits tabular-nums">
-                    {summary.bestGap.gapMinutes} წთ
-                  </strong>{' '}
-                  თავისუფალი დრო ({summary.bestGap.startLabel} – {summary.bestGap.endLabel}).
-                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenGapBooking(selectedDate, summary.bestGap!.suggestedStartMinutes)
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>შუალედში ჩასმა</span>
+                </button>
               ) : (
-                <p className="text-[13px] text-on-surface-variant leading-relaxed break-words">
-                  {summary.visits === 0
-                    ? 'ამ დღეს განრიგი სრულად თავისუფალია — შეგიძლიათ დაამატოთ პირველი ვიზიტი.'
-                    : 'დღის განრიგი მჭიდროდ არის დაგეგმილი — ახალი ვიზიტი შეგიძლიათ დაამატოთ დღის დასაწყისში ან ბოლოს.'}
-                </p>
+                <button
+                  type="button"
+                  onClick={onOpenNewBooking}
+                  className="w-full h-10 px-3 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>{ka.nav.addBooking}</span>
+                </button>
               )}
-            </div>
-
-            {summary.bestGap ? (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenGapBooking(selectedDate, summary.bestGap!.suggestedStartMinutes)
-                }
-                className="w-full h-10 px-3 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
-              >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span>შუალედში ჩასმა</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenNewBooking}
-                className="w-full h-10 px-3 rounded-xl bg-fits-container text-on-fits-container border border-fits/25 hover:opacity-90 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
-              >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span>{ka.nav.addBooking}</span>
-              </button>
-            )}
-          </section>
+            </section>
+          )}
         </aside>
       </div>
     </div>

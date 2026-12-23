@@ -947,6 +947,9 @@ export function formatGeminiErrorKa(status: number | null, detail?: string): str
       'შეამოწმეთ გასაღების კონფიგურაცია.'
     );
   }
+  if (status === 408 || /timeout|aborted|დრო ამოიწურა/i.test(cleanDetail)) {
+    return 'მოთხოვნის დრო ამოიწურა (15 წმ) — სცადეთ კიდევ ერთხელ.';
+  }
   if (status === 400 || status === 401 || status === 403) {
     return `Gemini API გასაღები არასწორია ან წვდომა აკრძალულია (HTTP ${status})${suffix}`;
   }

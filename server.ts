@@ -2,11 +2,14 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+  GEMINI_REQUEST_TIMEOUT_MS,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
   RawGeminiHistoryMessage,
+  SanitizedGeminiContent,
+  fetchWithTimeout,
+  isTimeoutError,
   resolveGeminiModelChain,
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
@@ -21,7 +24,7 @@ const GMP_SOLUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 
-function getGeminiClient(): GoogleGenAI {
+function getServerGeminiApiKey(): string | null {
   const apiKey =
     (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ? process.env.GEMINI_API_KEY
@@ -29,13 +32,94 @@ function getGeminiClient(): GoogleGenAI {
     (process.env.VITE_GEMINI_API_KEY && process.env.VITE_GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ? process.env.VITE_GEMINI_API_KEY
       : '');
-  if (!apiKey) {
-    throw new Error('MISSING_GEMINI_API_KEY');
+  const trimmed = apiKey.trim();
+  return trimmed || null;
+}
+
+interface ServerGeminiRestResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+    finishReason?: string;
+  }>;
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+async function callServerGeminiGenerateContent(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction: string;
+  contents: SanitizedGeminiContent[];
+  temperature: number;
+  responseMimeType?: string;
+}): Promise<
+  | { ok: true; text: string }
+  | { ok: false; status: number | null; code: string; model: string; detail: string }
+> {
+  const { apiKey, model, systemInstruction, contents, temperature, responseMimeType } = params;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'aistudio-build',
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          generationConfig: {
+            temperature,
+            ...(responseMimeType ? { responseMimeType } : {}),
+          },
+        }),
+      },
+      GEMINI_REQUEST_TIMEOUT_MS
+    );
+  } catch (err: unknown) {
+    const timedOut = isTimeoutError(err);
+    return {
+      ok: false,
+      status: timedOut ? 408 : null,
+      code: timedOut ? 'TIMEOUT' : 'NETWORK',
+      model,
+      detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+    };
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+
+  const rawBody = (await response.json().catch(() => null)) as ServerGeminiRestResponse | null;
+  if (!response.ok) {
+    const detail =
+      rawBody?.error?.message ||
+      rawBody?.error?.status ||
+      response.statusText ||
+      'უცნობი API შეცდომა';
+    return {
+      ok: false,
+      status: response.status,
+      code: `HTTP ${response.status}`,
+      model,
+      detail,
+    };
+  }
+
+  const text = (rawBody?.candidates?.[0]?.content?.parts || [])
+    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+
+  return { ok: true, text };
 }
 
 function getMapsApiKey(): string | null {
@@ -339,10 +423,8 @@ app.post('/api/parse-notes', async (req, res) => {
     return res.status(400).json({ error: 'გთხოვთ შეიყვანოთ ტექსტი დამუშავებამდე.' });
   }
 
-  let ai: GoogleGenAI;
-  try {
-    ai = getGeminiClient();
-  } catch {
+  const apiKey = getServerGeminiApiKey();
+  if (!apiKey) {
     return res.status(503).json({
       error: 'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე (Settings > Secrets).',
     });
@@ -364,17 +446,19 @@ app.post('/api/parse-notes', async (req, res) => {
 
   const fallbackResult = await runWithGeminiModelFallback(
     async (model) => {
+      const rest = await callServerGeminiGenerateContent({
+        apiKey,
+        model,
+        systemInstruction,
+        contents: [{ role: 'user', parts: [{ text: trimmed }] }],
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+      });
+      if (!rest.ok) {
+        return rest;
+      }
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts: [{ text: trimmed }] }],
-          config: {
-            systemInstruction,
-            temperature: 0.2,
-            responseMimeType: 'application/json',
-          },
-        });
-        const raw = (response.text || '[]')
+        const raw = (rest.text || '[]')
           .replace(/^```json\s*/i, '')
           .replace(/^```\s*/i, '')
           .replace(/```\s*$/i, '')
@@ -384,15 +468,19 @@ app.post('/api/parse-notes', async (req, res) => {
           return {
             ok: false as const,
             status: 502,
+            code: 'HTTP 502',
+            model,
             detail: 'AI-მ არასწორი ფორმატის პასუხი დააბრუნა.',
           };
         }
-        return { ok: true as const, data: parsed };
-      } catch (err: unknown) {
+        return { ok: true as const, model, data: parsed };
+      } catch {
         return {
           ok: false as const,
-          status: extractGeminiSdkErrorStatus(err),
-          detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+          status: 502,
+          code: 'HTTP 502',
+          model,
+          detail: 'AI-მ არასწორი JSON პასუხი დააბრუნა.',
         };
       }
     },
@@ -400,6 +488,7 @@ app.post('/api/parse-notes', async (req, res) => {
     {
       retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
       logPrefix: 'ParseNotesServer',
+      apiKey,
     }
   );
 
@@ -412,7 +501,12 @@ app.post('/api/parse-notes', async (req, res) => {
       ? fallbackResult.status
       : 502;
   return res.status(httpStatus).json({
-    error: `Gemini API შეცდომა: ${fallbackResult.detail}`,
+    error:
+      fallbackResult.code === 'TIMEOUT' || httpStatus === 408
+        ? 'მოთხოვნის დრო ამოიწურა (15 წმ). გთხოვთ სცადოთ კიდევ ერთხელ.'
+        : httpStatus === 402
+          ? 'Gemini API-ის კრედიტები ამოიწურა (HTTP 402). შეამოწმეთ API გასაღები და ბალანსი AI Studio-ში (Settings > Secrets).'
+          : `Gemini API შეცდომა: ${fallbackResult.detail}`,
   });
 });
 
@@ -441,19 +535,6 @@ function parseJsonObjectLenient(rawText: string): Record<string, unknown> | null
   }
 }
 
-function extractGeminiSdkErrorStatus(err: unknown): number | null {
-  if (typeof err === 'object' && err !== null && 'status' in err) {
-    const candidate = Number((err as { status?: unknown }).status);
-    if (Number.isFinite(candidate) && candidate >= 400 && candidate <= 599) {
-      return candidate;
-    }
-  }
-  const msg = err instanceof Error ? err.message : String(err || '');
-  const match = msg.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
-  if (match) return Number(match[1]);
-  return null;
-}
-
 /**
  * Server-side Gemini AI Assistant for EkoNails ("ეკოს AI ასისტენტი").
  * Receives real live app schedule/clients/services/analytics snapshot and returns
@@ -472,10 +553,8 @@ app.post('/api/assistant/chat', async (req, res) => {
     return res.status(400).json({ error: 'გთხოვთ დაწეროთ ან უკარნახოთ შეკითხვა.' });
   }
 
-  let ai: GoogleGenAI;
-  try {
-    ai = getGeminiClient();
-  } catch {
+  const apiKey = getServerGeminiApiKey();
+  if (!apiKey) {
     return res.status(503).json({
       error: 'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე.',
     });
@@ -512,50 +591,48 @@ ${contextJson}`;
 
   const fallbackResult = await runWithGeminiModelFallback(
     async (model) => {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: sanitizedContents,
-          config: {
-            systemInstruction,
-            temperature: 0.3,
-            responseMimeType: 'application/json',
-          },
-        });
-        const raw = (response.text || '').trim();
-        const parsed = parseJsonObjectLenient(raw);
-        const replyText =
-          typeof parsed?.reply === 'string' && parsed.reply.trim()
-            ? parsed.reply.trim()
-            : raw && !raw.startsWith('{')
-              ? raw
-              : '';
-        if (!replyText) {
-          return {
-            ok: false as const,
-            status: 502,
-            detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
-          };
-        }
-        return {
-          ok: true as const,
-          data: {
-            reply: replyText,
-            actions: Array.isArray(parsed?.actions) ? parsed.actions.slice(0, 3) : [],
-          },
-        };
-      } catch (err: unknown) {
+      const rest = await callServerGeminiGenerateContent({
+        apiKey,
+        model,
+        systemInstruction,
+        contents: sanitizedContents,
+        temperature: 0.3,
+        responseMimeType: 'application/json',
+      });
+      if (!rest.ok) {
+        return rest;
+      }
+      const raw = rest.text;
+      const parsed = parseJsonObjectLenient(raw);
+      const replyText =
+        typeof parsed?.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim()
+          : raw && !raw.startsWith('{')
+            ? raw
+            : '';
+      if (!replyText) {
         return {
           ok: false as const,
-          status: extractGeminiSdkErrorStatus(err),
-          detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+          status: 502,
+          code: 'HTTP 502',
+          model,
+          detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
         };
       }
+      return {
+        ok: true as const,
+        model,
+        data: {
+          reply: replyText,
+          actions: Array.isArray(parsed?.actions) ? parsed.actions.slice(0, 3) : [],
+        },
+      };
     },
     resolveGeminiModelChain(preferredModel),
     {
       retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
       logPrefix: 'AdminAiServer',
+      apiKey,
     }
   );
 
@@ -568,7 +645,12 @@ ${contextJson}`;
       ? fallbackResult.status
       : 503;
   return res.status(httpStatus).json({
-    error: `AI ასისტენტი დროებით გადატვირთულია (HTTP ${httpStatus}). სცადეთ რამდენიმე წამში.`,
+    error:
+      fallbackResult.code === 'TIMEOUT' || httpStatus === 408
+        ? 'AI ასისტენტმა 15 წამში პასუხი ვერ დააბრუნა. სცადეთ კიდევ ერთხელ.'
+        : httpStatus === 402
+          ? 'Gemini API-ის კრედიტები ამოიწურა (HTTP 402). გთხოვთ შეამოწმოთ ბალანსი ან API გასაღები AI Studio-ში (Settings > Secrets).'
+          : `AI ასისტენტი დროებით გადატვირთულია (HTTP ${httpStatus}). სცადეთ რამდენიმე წამში.`,
   });
 });
 
@@ -576,7 +658,7 @@ ${contextJson}`;
  * Server-side Public Website AI Consultant ("✨ ეკოს კონსულტანტი").
  * Strictly isolated from all private admin data: only receives public services,
  * published posts, working hours, price visibility flag, and admin's public AI rules.
- * Uses sanitized contents and fallback chain: gemini-3.8-flash -> gemini-2.5-flash -> gemini-2.5-flash-lite.
+ * Uses sanitized contents and fallback chain: gemini-3.8-flash -> gemini-3.5-flash-lite (+ live auto-discovery).
  */
 app.post('/api/public-ai/chat', async (req, res) => {
   const { message, history, publicContext, preferredModel } = req.body as {
@@ -616,10 +698,8 @@ app.post('/api/public-ai/chat', async (req, res) => {
     return res.status(400).json({ error: 'გთხოვთ დაწეროთ შეკითხვა.' });
   }
 
-  let ai: GoogleGenAI;
-  try {
-    ai = getGeminiClient();
-  } catch {
+  const apiKey = getServerGeminiApiKey();
+  if (!apiKey) {
     return res.status(503).json({
       error: 'AI კონსულტანტი დროებით მიუწვდომელია (სერვერის გასაღები არ არის მითითებული).',
       diagnostic: {
@@ -709,76 +789,53 @@ app.post('/api/public-ai/chat', async (req, res) => {
     .filter(Boolean)
     .join('\n\n');
 
-  const MODEL_TIMEOUT_MS = 15_000;
-
   const fallbackResult = await runWithGeminiModelFallback(
     async (model) => {
-      let timerId: ReturnType<typeof setTimeout> | null = null;
-      try {
-        const response = await Promise.race([
-          ai.models.generateContent({
-            model,
-            contents: sanitizedContents,
-            config: {
-              systemInstruction,
-              temperature: 0.35,
-              responseMimeType: 'application/json',
-            },
-          }),
-          new Promise<never>((_, reject) => {
-            timerId = setTimeout(() => {
-              const err = new Error('მოთხოვნის დრო ამოიწურა (15 წმ)');
-              err.name = 'TimeoutError';
-              reject(err);
-            }, MODEL_TIMEOUT_MS);
-          }),
-        ]);
-        const raw = (response.text || '').trim();
-        const parsed = parseJsonObjectLenient(raw);
-        const replyText =
-          typeof parsed?.reply === 'string' && parsed.reply.trim()
-            ? parsed.reply.trim()
-            : raw && !raw.startsWith('{')
-              ? raw
-              : '';
-        if (!replyText) {
-          return {
-            ok: false as const,
-            status: 502,
-            code: 'HTTP 502',
-            model,
-            detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
-          };
-        }
-        return {
-          ok: true as const,
-          model,
-          data: {
-            reply: replyText,
-            bookingDraft:
-              allowChatBooking && parsed?.bookingDraft && typeof parsed.bookingDraft === 'object'
-                ? (parsed.bookingDraft as Record<string, unknown>)
-                : null,
-          },
-        };
-      } catch (err: unknown) {
-        const isTimeout = err instanceof Error && err.name === 'TimeoutError';
-        const status = isTimeout ? 408 : extractGeminiSdkErrorStatus(err);
+      const rest = await callServerGeminiGenerateContent({
+        apiKey,
+        model,
+        systemInstruction,
+        contents: sanitizedContents,
+        temperature: 0.35,
+        responseMimeType: 'application/json',
+      });
+      if (!rest.ok) {
+        return rest;
+      }
+      const raw = rest.text;
+      const parsed = parseJsonObjectLenient(raw);
+      const replyText =
+        typeof parsed?.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim()
+          : raw && !raw.startsWith('{')
+            ? raw
+            : '';
+      if (!replyText) {
         return {
           ok: false as const,
-          status,
-          code: isTimeout ? 'TIMEOUT' : status ? `HTTP ${status}` : 'NETWORK',
+          status: 502,
+          code: 'HTTP 502',
           model,
-          detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+          detail: 'მოდელმა ცარიელი პასუხი დააბრუნა',
         };
-      } finally {
-        if (timerId) clearTimeout(timerId);
       }
+      return {
+        ok: true as const,
+        model,
+        data: {
+          reply: replyText,
+          bookingDraft:
+            allowChatBooking && parsed?.bookingDraft && typeof parsed.bookingDraft === 'object'
+              ? (parsed.bookingDraft as Record<string, unknown>)
+              : null,
+        },
+      };
     },
     resolveGeminiModelChain(preferredModel),
     {
       retryDelayMs: 250,
       logPrefix: 'PublicAiServer',
+      apiKey,
     }
   );
 
@@ -792,6 +849,56 @@ app.post('/api/public-ai/chat', async (req, res) => {
       : 503;
   const diagCode = fallbackResult.code || `HTTP ${httpStatus}`;
   const diagReason = String(fallbackResult.detail || 'უცნობი შეცდომა').replace(/\s+/g, ' ').trim().slice(0, 180);
+
+  if (httpStatus === 402 || httpStatus === 429) {
+    console.info(`[PublicAiServer] Gemini upstream quota/billing limit (${diagCode}), serving catalog fallback:`, {
+      code: diagCode,
+      status: httpStatus,
+      model: fallbackResult.model,
+    });
+
+    const lowerMsg = trimmed.toLowerCase();
+    const asksServicesOrPrice =
+      /მომსახურებ|სერვის|ფას|ღირს|მანიკურ|პედიკურ|გელ|დაგრძელ|momsaxureb|servis|fas|girs|manikur|pedikur|gel/i.test(
+        lowerMsg
+      );
+    const asksHoursOrVisit =
+      /საათ|დრო|გრაფიკ|გამოძახებ|მუშაობ|უბან|მისამართ|saat|dro|grafik|gamodzax|mushaob|uban/i.test(
+        lowerMsg
+      );
+    const asksBooking =
+      /ჩაწერ|შეკვეთ|ვიზიტ|დაჯავშნ|ზარ|chawer|shekvet|vizit|dajavshn/i.test(lowerMsg);
+
+    const topServicesText = safeServices
+      .slice(0, 6)
+      .map((s) => {
+        const pricePart =
+          showPrices && typeof s.priceGel === 'number' && s.priceGel > 0 ? ` — ${s.priceGel} ₾` : '';
+        return `• ${s.name}${pricePart}`;
+      })
+      .join('\n');
+
+    let fallbackReply = '';
+    if (asksServicesOrPrice && topServicesText) {
+      const priceNote = showPrices
+        ? 'სრული ჩამონათვალი იხილეთ საიტის „მომსახურებები“ სექციაში.'
+        : 'ზუსტ ფასს ეკო ინდივიდუალურად დაგიდასტურებთ დაკავშირებისას.';
+      fallbackReply = `ეკოNail გთავაზობთ მანიკურსა და პედიკურს ბინაზე გამოძახებით:\n${topServicesText}\n\n${priceNote} ჩასაწერად ისარგებლეთ „ონლაინ ჩაწერა“ სექციით ან მოგვწერეთ „ეკოსთან ჩატი“ ტაბიდან.`;
+    } else if (asksHoursOrVisit) {
+      fallbackReply = `ეკოNail მუშაობს გამოძახებით თბილისსა და რეგიონებში — სამუშაო საათებია ${workingHours}. სასურველი პროცედურისა და დროის შესარჩევად გამოიყენეთ საიტის „ონლაინ ჩაწერა“ სექცია ან პირდაპირ მიწერეთ ეკოს „ეკოსთან ჩატი“ ტაბიდან.`;
+    } else if (asksBooking) {
+      fallbackReply = `ჩაწერისთვის შეგიძლიათ აირჩიოთ სასურველი პროცედურა და თავისუფალი დრო საიტის „ონლაინ ჩაწერა“ სექციაში, ან პირდაპირ მოგვწეროთ თქვენი სახელი, ნომერი და სასურველი დრო „ეკოსთან ჩატი“ ტაბში (სამუშაო საათები: ${workingHours}).`;
+    } else {
+      fallbackReply = `გამარჯობა! ეკოNail გთავაზობთ მანიკურსა და პედიკურს გამოძახებით (სამუშაო საათები: ${workingHours}). პროცედურების ასარჩევად და ჩასაწერად ისარგებლეთ „ონლაინ ჩაწერა“ სექციით, ხოლო პირდაპირი კონსულტაციისთვის გადადით „ეკოსთან ჩატი“ ტაბზე.`;
+    }
+
+    return res.status(200).json({
+      reply: fallbackReply,
+      bookingDraft: null,
+      degraded: true,
+    });
+  }
+
   console.error('[PublicAiServer] All models failed:', {
     code: diagCode,
     status: httpStatus,

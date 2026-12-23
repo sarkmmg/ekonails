@@ -269,7 +269,7 @@ export function buildClientDeletionKeys(client: {
   const phoneKey = normalizePhoneKey(client.phone);
   if (phoneKey) keys.add(`phone:${phoneKey}`);
 
-  const nameKey = normalizeClientNameKey(client.name);
+  const nameKey = normalizeClientNameKey(client.name || '');
   if (nameKey) keys.add(`name:${nameKey}`);
 
   const cleanEmail = (client.email || '').trim().toLowerCase();

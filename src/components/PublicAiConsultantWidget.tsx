@@ -34,7 +34,6 @@ import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
 import {
   markDirectChatReadCloud,
   sendDirectChatMessageCloud,
-  setDirectChatModeCloud,
   subscribeCustomerDirectChatThread,
   subscribeDirectChatMessages,
 } from '../services/directChats';
@@ -44,6 +43,7 @@ import {
   formatAdminDiagnosticLine,
   sendPublicAiConsultantMessage,
 } from '../services/publicAiConsultant';
+import { CustomSelect } from './CustomSelect';
 import { EkoLogo } from './EkoLogo';
 import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
@@ -100,6 +100,10 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   const [isLoading, setIsLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [errorDiagnostic, setErrorDiagnostic] = useState<PublicAiDiagnosticInfo | null>(null);
+  const [lastFailedAiRequest, setLastFailedAiRequest] = useState<{
+    text: string;
+    history: PublicAiMessage[];
+  } | null>(null);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [emojiCategoryIdx, setEmojiCategoryIdx] = useState(0);
 
@@ -289,18 +293,6 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setActiveTab('direct');
     setDirectError(null);
     setIsEmojiOpen(false);
-    if (firebaseUser?.uid && (!directThread || directThread.mode !== 'admin')) {
-      void setDirectChatModeCloud({
-        chatId: firebaseUser.uid,
-        mode: 'admin',
-        customerName: resolvedCustomerName,
-        customerEmail: resolvedCustomerEmail,
-        customerPhone: resolvedCustomerPhone,
-        actorRole: 'customer',
-      }).catch(() => {
-        // Non-blocking: sending a message will also persist mode: 'admin'
-      });
-    }
     window.setTimeout(() => inputRef.current?.focus(), 60);
   };
 
@@ -318,6 +310,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setEditDraft(null);
     setErrorText(null);
     setErrorDiagnostic(null);
+    setLastFailedAiRequest(null);
     setInputValue('');
   };
 
@@ -373,6 +366,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
     setErrorText(null);
     setErrorDiagnostic(null);
+    setLastFailedAiRequest(null);
     setIsEmojiOpen(false);
     if (overrideText === undefined) {
       setInputValue('');
@@ -385,14 +379,15 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       createdAt: new Date().toISOString(),
     };
 
-    const nextHistory = [...messages, userMsg];
+    const prevHistory = messages;
+    const nextHistory = [...prevHistory, userMsg];
     setMessages(nextHistory);
     setIsLoading(true);
 
     try {
       const response = await sendPublicAiConsultantMessage({
         message: clean,
-        history: messages,
+        history: prevHistory,
         services,
         posts,
         siteSettings,
@@ -411,11 +406,73 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      console.error('[PublicAiConsultantWidget] AI request failed:', err);
+      setLastFailedAiRequest({ text: clean, history: prevHistory });
       if (err instanceof PublicAiConsultantError) {
+        if (err.diagnostic.status === 402 || err.diagnostic.status === 429) {
+          console.info('[PublicAiConsultantWidget] AI service limited:', err.diagnostic);
+        } else {
+          console.error('[PublicAiConsultantWidget] AI request failed:', err);
+        }
         setErrorText(err.message);
         setErrorDiagnostic(err.diagnostic);
       } else {
+        console.error('[PublicAiConsultantWidget] AI request failed:', err);
+        const rawMsg =
+          err instanceof Error
+            ? err.message
+            : 'კავშირი დროებით შეწყდა. გთხოვთ სცადოთ კიდევ ერთხელ.';
+        setErrorText(rawMsg);
+        setErrorDiagnostic({
+          code: 'UNKNOWN',
+          status: null,
+          reason: rawMsg,
+        });
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRetryLastAiMessage = async () => {
+    if (!lastFailedAiRequest || isLoading) return;
+    const { text, history: prevHistory } = lastFailedAiRequest;
+    setErrorText(null);
+    setErrorDiagnostic(null);
+    setIsLoading(true);
+
+    try {
+      const response = await sendPublicAiConsultantMessage({
+        message: text,
+        history: prevHistory,
+        services,
+        posts,
+        siteSettings,
+        publicAiConfig,
+        workingHours: workingHoursLabel,
+        visitorPrefill,
+        preferredModel: geminiModel,
+      });
+
+      const assistantMsg: PublicAiMessage = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        text: response.reply,
+        bookingDraft: response.bookingDraft,
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      setLastFailedAiRequest(null);
+    } catch (err) {
+      if (err instanceof PublicAiConsultantError) {
+        if (err.diagnostic.status === 402 || err.diagnostic.status === 429) {
+          console.info('[PublicAiConsultantWidget] AI retry limited:', err.diagnostic);
+        } else {
+          console.error('[PublicAiConsultantWidget] AI retry failed:', err);
+        }
+        setErrorText(err.message);
+        setErrorDiagnostic(err.diagnostic);
+      } else {
+        console.error('[PublicAiConsultantWidget] AI retry failed:', err);
         const rawMsg =
           err instanceof Error
             ? err.message
@@ -793,10 +850,12 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                             <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                               პროცედურა
                             </label>
-                            <select
+                            <CustomSelect
+                              variant="public"
+                              size="xs"
+                              ariaLabel="პროცედურა"
                               value={editDraft.serviceId || 'unknown'}
-                              onChange={(e) => {
-                                const val = e.target.value;
+                              onChange={(val) => {
                                 const found = services.find((s) => s.id === val);
                                 setEditDraft({
                                   ...editDraft,
@@ -805,17 +864,16 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                   servicePrice: found ? found.price : 0,
                                 });
                               }}
-                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
-                            >
-                              <option value="unknown">ჯერ არ ვიცი</option>
-                              {services.map((svc) => (
-                                <option key={svc.id} value={svc.id}>
-                                  {siteSettings.showPricesOnPublicSite
+                              options={[
+                                { value: 'unknown', label: 'ჯერ არ ვიცი' },
+                                ...services.map((svc) => ({
+                                  value: svc.id,
+                                  label: siteSettings.showPricesOnPublicSite
                                     ? `${svc.name} (${svc.price} ₾)`
-                                    : svc.name}
-                                </option>
-                              ))}
-                            </select>
+                                    : svc.name,
+                                })),
+                              ]}
+                            />
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div>
@@ -1048,8 +1106,34 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
             )}
 
             {errorText && (
-              <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-200 space-y-1">
+              <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-200 space-y-2">
                 <div>{errorText}</div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {lastFailedAiRequest && !isLoading && errorDiagnostic?.status !== 402 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryLastAiMessage()}
+                      data-testid="public-ai-retry-btn"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#9E2A4A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#84203C] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3 shrink-0" />
+                      <span>ხელახლა ცდა</span>
+                    </button>
+                  )}
+                  {(errorDiagnostic?.status === 402 ||
+                    errorDiagnostic?.status === 401 ||
+                    errorDiagnostic?.status === 403 ||
+                    errorDiagnostic?.status === 503) && (
+                    <button
+                      type="button"
+                      onClick={handleSelectDirectTab}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                    >
+                      <MessageCircle className="h-3 w-3 shrink-0" />
+                      <span>მიწერეთ ეკოს პირდაპირ</span>
+                    </button>
+                  )}
+                </div>
                 {isAdmin && errorDiagnostic && (
                   <div className="rounded-lg bg-rose-100/80 dark:bg-rose-900/50 px-2 py-1 font-mono text-[10px] leading-snug text-rose-900 dark:text-rose-100 break-words">
                     დიაგნოსტიკა: {formatAdminDiagnosticLine(errorDiagnostic)}
@@ -1136,6 +1220,27 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 : 'rounded-bl-md border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA]'
                             }`}
                           >
+                            {msg.attachments && msg.attachments.length > 0 && (
+                              <div className="mb-1.5 space-y-1.5">
+                                {msg.attachments.map((att) =>
+                                  att.kind === 'image' && att.dataUrl ? (
+                                    <img
+                                      key={att.id}
+                                      src={att.dataUrl}
+                                      alt={att.name || 'ფოტო'}
+                                      className="max-h-48 w-full rounded-xl object-cover"
+                                    />
+                                  ) : (
+                                    <div
+                                      key={att.id}
+                                      className="rounded-lg bg-black/10 dark:bg-white/10 px-2 py-1 text-[11px] font-medium truncate"
+                                    >
+                                      📎 {att.name || 'ფაილი'}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            )}
                             {msg.text && (
                               <p className="whitespace-pre-line break-words">{msg.text}</p>
                             )}
@@ -1170,7 +1275,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
             {isEmojiOpen && (
               <div
                 ref={emojiPopoverRef}
-                className="absolute bottom-full left-3 right-3 mb-2 rounded-2xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-2.5 shadow-xl"
+                className="absolute bottom-full left-3 right-3 z-[9999] mb-2 rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] p-2.5 shadow-2xl"
               >
                 <div className="mb-2 flex items-center gap-1 border-b border-[#EFE9E5] dark:border-[#2C2420] pb-1.5">
                   {MESSENGER_EMOJI_CATEGORIES.map((cat, idx) => (

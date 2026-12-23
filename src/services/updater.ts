@@ -2,6 +2,7 @@ import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { UpdateCheckResult } from '../types';
 import { LOCAL_CHANGELOG } from '../data/changelog';
 import {
+  normalizeReleaseTitle,
   normalizeVersion,
   parseReleaseNotes,
   ReleaseEntry,
@@ -79,7 +80,7 @@ function mapGitHubReleaseToEntry(release: GitHubReleaseApiItem): ReleaseEntry {
   return {
     version,
     tagName: rawTag.startsWith('v') ? rawTag : `v${version}`,
-    name: release.name?.trim() || `ეკოNail v${version}`,
+    name: normalizeReleaseTitle(release.name, version),
     publishedAt: release.published_at || '',
     body,
     parsed: parseReleaseNotes(body),
@@ -94,12 +95,25 @@ function mapGitHubReleaseToEntry(release: GitHubReleaseApiItem): ReleaseEntry {
   };
 }
 
+function normalizeReleaseEntry(entry: ReleaseEntry): ReleaseEntry {
+  const version = normalizeVersion(entry.version || '1.0.0');
+  const body = typeof entry.body === 'string' ? entry.body : '';
+  return {
+    ...entry,
+    version,
+    tagName: entry.tagName?.startsWith('v') ? entry.tagName : `v${version}`,
+    name: normalizeReleaseTitle(entry.name, version),
+    body,
+    parsed: parseReleaseNotes(body),
+  };
+}
+
 function readCachedReleases(): ReleaseEntry[] {
   try {
     const raw = localStorage.getItem(CACHED_RELEASES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as ReleaseEntry[];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(normalizeReleaseEntry) : [];
   } catch {
     return [];
   }
@@ -116,12 +130,14 @@ function writeCachedReleases(releases: ReleaseEntry[]): void {
 function mergeReleasesWithLocal(remote: ReleaseEntry[]): ReleaseEntry[] {
   const map = new Map<string, ReleaseEntry>();
   for (const item of remote) {
-    map.set(normalizeVersion(item.version), item);
+    const normalized = normalizeReleaseEntry(item);
+    map.set(normalizeVersion(normalized.version), normalized);
   }
   for (const localItem of LOCAL_CHANGELOG) {
-    const key = normalizeVersion(localItem.version);
+    const normalizedLocal = normalizeReleaseEntry(localItem);
+    const key = normalizeVersion(normalizedLocal.version);
     if (!map.has(key)) {
-      map.set(key, localItem);
+      map.set(key, normalizedLocal);
     }
   }
   return Array.from(map.values()).sort((a, b) => compareSemver(b.version, a.version));

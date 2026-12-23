@@ -6,6 +6,9 @@ import {
   GEMINI_MODEL_AUTO,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
   appendPartsToLastUserContent,
+  clearDiscoveredGeminiModelCache,
+  isGeminiModelUnavailable,
+  pickBestDiscoveredGeminiModel,
   resolveGeminiModelChain,
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
@@ -13,11 +16,10 @@ import {
   shouldFallbackGeminiAttempt,
 } from './geminiFallback';
 
-test('uses gemini-3.8-flash -> gemini-2.5-flash -> gemini-2.5-flash-lite fallback chain and 1000ms default pause', () => {
+test('uses gemini-3.8-flash -> gemini-3.5-flash-lite fallback chain and 1000ms default pause', () => {
   assert.deepEqual([...GEMINI_FALLBACK_MODELS], [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
   assert.equal(DEFAULT_GEMINI_FALLBACK_DELAY_MS, 1000);
   assert.ok(GEORGIAN_TRANSLIT_SYSTEM_RULE.includes('gamarjoba'));
@@ -27,39 +29,43 @@ test('uses gemini-3.8-flash -> gemini-2.5-flash -> gemini-2.5-flash-lite fallbac
 test('resolveGeminiModelChain prioritizes selected/custom model, deduplicates, and blocks retired legacy models', () => {
   assert.deepEqual(resolveGeminiModelChain(GEMINI_MODEL_AUTO), [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
   assert.deepEqual(resolveGeminiModelChain(''), [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
-  assert.deepEqual(resolveGeminiModelChain('gemini-2.5-flash'), [
-    'gemini-2.5-flash',
+  assert.deepEqual(resolveGeminiModelChain('gemini-3.5-flash-lite'), [
+    'gemini-3.5-flash-lite',
     'gemini-3.8-flash',
-    'gemini-2.5-flash-lite',
   ]);
   assert.deepEqual(resolveGeminiModelChain('gemini-4-flash'), [
     'gemini-4-flash',
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
-  const retiredLegacy = `${'gemini-'}${'2'}.${'0'}-flash`;
-  assert.equal(sanitizeGeminiModelSelection(retiredLegacy), GEMINI_MODEL_AUTO);
-  assert.deepEqual(resolveGeminiModelChain(retiredLegacy), [
+
+  const retiredV20 = `${'gemini-'}${'2'}.${'0'}-flash`;
+  const retiredV25 = `${'gemini-'}${'2'}.${'5'}-flash`;
+  const retiredV25Lite = `${'gemini-'}${'2'}.${'5'}-flash-lite`;
+  assert.equal(sanitizeGeminiModelSelection(retiredV20), GEMINI_MODEL_AUTO);
+  assert.equal(sanitizeGeminiModelSelection(retiredV25), GEMINI_MODEL_AUTO);
+  assert.equal(sanitizeGeminiModelSelection(retiredV25Lite), GEMINI_MODEL_AUTO);
+  assert.deepEqual(resolveGeminiModelChain(retiredV25), [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
   assert.equal(sanitizeGeminiModelSelection('bad model with spaces!'), GEMINI_MODEL_AUTO);
 });
 
-test('shouldFallbackGeminiAttempt returns true for 503, 429, 404, 5xx, and network errors, false for 400/401/403', () => {
+test('shouldFallbackGeminiAttempt returns true for 503, 429, 402, 404, no-longer-available, 5xx, and network errors, false for 400/401/403', () => {
   assert.equal(shouldFallbackGeminiAttempt(503), true);
   assert.equal(shouldFallbackGeminiAttempt(429), true);
+  assert.equal(shouldFallbackGeminiAttempt(402), true);
   assert.equal(shouldFallbackGeminiAttempt(404), true);
+  assert.equal(shouldFallbackGeminiAttempt(400, 'This model is no longer available'), true);
+  assert.equal(isGeminiModelUnavailable(404), true);
+  assert.equal(isGeminiModelUnavailable(400, 'Model is no longer available'), true);
   assert.equal(shouldFallbackGeminiAttempt(500), true);
   assert.equal(shouldFallbackGeminiAttempt(null), true);
   assert.equal(shouldFallbackGeminiAttempt(400), false);
@@ -67,7 +73,7 @@ test('shouldFallbackGeminiAttempt returns true for 503, 429, 404, 5xx, and netwo
   assert.equal(shouldFallbackGeminiAttempt(403), false);
 });
 
-test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', async () => {
+test('falls back silently on HTTP 503 -> succeeds on 2nd model', async () => {
   const attempted: string[] = [];
   const res = await runWithGeminiModelFallback(
     async (model) => {
@@ -75,9 +81,6 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
       if (model === 'gemini-3.8-flash') {
         return { ok: false, status: 503, detail: 'Model overloaded' };
       }
-      if (model === 'gemini-2.5-flash') {
-        return { ok: false, status: 429, detail: 'RESOURCE_EXHAUSTED' };
-      }
       return { ok: true, data: `ok:${model}` };
     },
     GEMINI_FALLBACK_MODELS,
@@ -86,43 +89,63 @@ test('falls back silently on HTTP 503 -> HTTP 429 -> succeeds on 3rd model', asy
 
   assert.deepEqual(attempted, [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
   assert.deepEqual(res, {
     ok: true,
-    data: 'ok:gemini-2.5-flash-lite',
-    model: 'gemini-2.5-flash-lite',
+    data: 'ok:gemini-3.5-flash-lite',
+    model: 'gemini-3.5-flash-lite',
   });
 });
 
-test('falls back through all models on HTTP 404 and transient thrown network errors until one succeeds', async () => {
+test('auto-discovers active model once when all listed models return HTTP 404 or no longer available', async () => {
+  clearDiscoveredGeminiModelCache();
   const attempted: string[] = [];
+  let discoveryCalls = 0;
+
   const res = await runWithGeminiModelFallback(
     async (model) => {
       attempted.push(model);
       if (model === 'gemini-3.8-flash') {
-        throw new Error('Failed to fetch');
+        return { ok: false, status: 404, detail: 'Model not found' };
       }
-      if (model === 'gemini-2.5-flash') {
-        return { ok: false, status: 404, detail: 'not found' };
+      if (model === 'gemini-3.5-flash-lite') {
+        return { ok: false, status: 404, detail: 'This model is no longer available' };
       }
       return { ok: true, data: `ok:${model}` };
     },
     GEMINI_FALLBACK_MODELS,
-    { retryDelayMs: 0 }
+    {
+      retryDelayMs: 0,
+      discoverModel: async (exclude) => {
+        discoveryCalls += 1;
+        assert.ok(exclude.has('gemini-3.8-flash'));
+        assert.ok(exclude.has('gemini-3.5-flash-lite'));
+        return 'gemini-3-flash-preview';
+      },
+    }
   );
 
+  assert.equal(discoveryCalls, 1);
   assert.deepEqual(attempted, [
     'gemini-3.8-flash',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash-lite',
+    'gemini-3-flash-preview',
   ]);
   assert.deepEqual(res, {
     ok: true,
-    data: 'ok:gemini-2.5-flash-lite',
-    model: 'gemini-2.5-flash-lite',
+    data: 'ok:gemini-3-flash-preview',
+    model: 'gemini-3-flash-preview',
   });
+});
+
+test('pickBestDiscoveredGeminiModel prefers flash generateContent models and skips embeddings', () => {
+  const best = pickBestDiscoveredGeminiModel([
+    { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+    { name: 'models/gemini-3-pro', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+  ]);
+  assert.equal(best, 'gemini-3-flash-preview');
 });
 
 test('stops immediately on auth errors (401/403) without pointless retries', async () => {
@@ -146,7 +169,7 @@ test('stops immediately on auth errors (401/403) without pointless retries', asy
   });
 });
 
-test('returns last failure only after all 3 models fail on 503', async () => {
+test('returns last failure only after all listed models fail on 503', async () => {
   const attempted: string[] = [];
   const res = await runWithGeminiModelFallback(
     async (model) => {
@@ -157,12 +180,12 @@ test('returns last failure only after all 3 models fail on 503', async () => {
     { retryDelayMs: 0 }
   );
 
-  assert.equal(attempted.length, 3);
+  assert.equal(attempted.length, 2);
   assert.deepEqual(res, {
     ok: false,
     status: 503,
-    detail: '503 for gemini-2.5-flash-lite',
-    model: 'gemini-2.5-flash-lite',
+    detail: '503 for gemini-3.5-flash-lite',
+    model: 'gemini-3.5-flash-lite',
     code: 'HTTP 503',
   });
 });

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   convertInsertedLatinDelta,
+  convertLatinCharToGeorgian,
   convertLatinTextToGeorgian,
-  mapLatinCharToGeorgian,
   resolveLatinCharFromKeyboardEvent,
 } from './georgianKeyboard';
 
@@ -59,21 +59,21 @@ test('resolveLatinCharFromKeyboardEvent preserves exact Shift case for T->ტ, t
   const lowerT = resolveLatinCharFromKeyboardEvent({ key: 't', code: 'KeyT', shiftKey: false });
   assert.equal(shiftT, 'T');
   assert.equal(lowerT, 't');
-  assert.equal(mapLatinCharToGeorgian(shiftT!), 'ტ');
-  assert.equal(mapLatinCharToGeorgian(lowerT!), 'თ');
+  assert.equal(convertLatinCharToGeorgian(shiftT!), 'ტ');
+  assert.equal(convertLatinCharToGeorgian(lowerT!), 'თ');
 
   // Even when a browser reports lowercase key with shiftKey=true on KeyW, preserve uppercase W -> ჭ
   const shiftW = resolveLatinCharFromKeyboardEvent({ key: 'w', code: 'KeyW', shiftKey: true });
   assert.equal(shiftW, 'W');
-  assert.equal(mapLatinCharToGeorgian(shiftW!), 'ჭ');
+  assert.equal(convertLatinCharToGeorgian(shiftW!), 'ჭ');
 
   // Non-shifted KeyS -> ს, shifted KeyS -> შ
   assert.equal(
-    mapLatinCharToGeorgian(resolveLatinCharFromKeyboardEvent({ key: 's', code: 'KeyS', shiftKey: false })!),
+    convertLatinCharToGeorgian(resolveLatinCharFromKeyboardEvent({ key: 's', code: 'KeyS', shiftKey: false })!),
     'ს'
   );
   assert.equal(
-    mapLatinCharToGeorgian(resolveLatinCharFromKeyboardEvent({ key: 'S', code: 'KeyS', shiftKey: true })!),
+    convertLatinCharToGeorgian(resolveLatinCharFromKeyboardEvent({ key: 'S', code: 'KeyS', shiftKey: true })!),
     'შ'
   );
 });

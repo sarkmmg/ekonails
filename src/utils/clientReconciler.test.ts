@@ -165,12 +165,13 @@ test('deletedClientKeys prevents client resurrection by reconcileClientsFromAppo
   const remainingClients = baseClients.filter((c) => c.id !== vika.id);
   const apts = createDefaultAppointments('uid-1');
 
+  const deletedKeySet = new Set(deletedKeys);
   const reconciled = reconcileClientsFromAppointments(
     remainingClients,
     apts,
     'uid-1',
     '2026-12-21',
-    deletedKeys
+    deletedKeySet
   );
   assert.equal(
     reconciled.clients.some((c) => c.id === 'cli-vika' || c.name === 'ვიკა'),
@@ -194,7 +195,7 @@ test('deletedClientKeys prevents client resurrection by reconcileClientsFromAppo
     ],
     'uid-1',
     {},
-    deletedKeys
+    deletedKeySet
   );
   assert.equal(
     merged.some((c) => c.customerUid === 'cust-uid-vika' || c.name === 'ვიკა'),

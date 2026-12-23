@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import {
   ArrowRight,
   Calendar,
+  Clock,
   LogIn,
   LogOut,
   Moon,
@@ -19,6 +20,7 @@ import {
   createStarterPortfolioItems,
   createStarterPublicPosts,
   getDefaultServiceThumbnail,
+  resolveServiceDescription,
   resolveServiceThumbnail,
 } from '../data/publicStarterData';
 import { createDefaultServices } from '../data/sampleData';
@@ -49,6 +51,7 @@ import {
   resolvePublicWorkingHours,
 } from '../utils/publicAvailability';
 import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfileModal';
+import { CustomSelect } from './CustomSelect';
 import { EkoLogo } from './EkoLogo';
 import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 import { PublicSmartOrdersSection } from './PublicSmartOrdersSection';
@@ -585,7 +588,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   return (
     <div className="min-h-screen bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors duration-200 selection:bg-rose-200 selection:text-rose-950 dark:selection:bg-[#9E2A4A]/50 dark:selection:text-white">
       {/* Sticky Top Navigation Bar (Centered Symmetric 3-Zone Header, Zero Overflow at 100% Zoom) */}
-      <header className="sticky top-0 z-40 w-full border-b border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6]/92 dark:bg-[#110E0D]/92 backdrop-blur-md">
+      <header className="sticky top-0 z-40 w-full border-b border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6]/92 dark:bg-[#110E0D]/92 backdrop-blur-md transition-colors duration-200">
         <div className="mx-auto box-border flex h-14 sm:h-16 w-full max-w-7xl items-center justify-between gap-2 lg:gap-3 xl:gap-5 px-4 sm:px-6">
           {/* Left: Brand Emblem & Single-Line Wordmark */}
           <button
@@ -926,7 +929,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       </section>
 
       {/* Section 3: Services (& Prices when enabled) */}
-      <section id="services" className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#161211] py-16 lg:py-20">
+      <section id="services" className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#161211] py-16 lg:py-20 transition-colors duration-200">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9E2A4A] dark:text-[#E598AC]">
             {siteSettings.showPricesOnPublicSite ? 'ფასების კატალოგი' : 'ჩვენი სერვისები'}
@@ -938,45 +941,63 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             აირჩიეთ სასურველი პროცედურა — ან ჩაწერისას მიუთითეთ „ჯერ არ ვიცი“ და ერთად შევარჩიოთ.
           </p>
 
-          <div className="mt-8 divide-y divide-[#EFE9E5] dark:divide-[#2C2420] overflow-hidden rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#1B1614]">
+          <div className="mt-8 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
             {visibleServices.map((svc) => {
               const inCartQty = cartItems
                 .filter((it) => it.serviceId === svc.id)
                 .reduce((sum, it) => sum + it.quantity, 0);
+              const description = resolveServiceDescription(svc);
               return (
-                <div
+                <article
                   key={svc.id}
-                  className="flex flex-col justify-between gap-3.5 px-4 py-4 transition-colors hover:bg-white dark:hover:bg-[#251F1C] sm:flex-row sm:items-center sm:px-6"
+                  className={`flex flex-col justify-between gap-3 rounded-2xl border p-3 sm:p-4 transition-all duration-200 ${
+                    inCartQty > 0
+                      ? 'border-[#9E2A4A]/60 dark:border-[#E598AC]/60 bg-[#FDF5F7] dark:bg-[#24181B] shadow-sm'
+                      : 'border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#1B1614] hover:border-[#D3C4BC] dark:hover:border-[#4A3B35] hover:bg-white dark:hover:bg-[#221C19]'
+                  }`}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <img
-                      src={resolveServiceThumbnail(svc)}
-                      alt={svc.name}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const fallback = getDefaultServiceThumbnail(svc.id, svc.name);
-                        if (e.currentTarget.src !== fallback) {
-                          e.currentTarget.src = fallback;
-                        }
-                      }}
-                      className="h-14 w-14 shrink-0 rounded-xl border border-[#E5D8D2] dark:border-[#3A302B] bg-[#F1EAE6] dark:bg-[#251F1C] object-cover shadow-xs"
-                    />
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA] sm:text-base">{svc.name}</h3>
-                      <p className="mt-0.5 text-xs text-[#756A6F] dark:text-[#C2B3AA]">
-                        ხანგრძლივობა: დაახლოებით {svc.durationMinutes} წთ
-                      </p>
+                  <div className="space-y-2.5 min-w-0">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <img
+                        src={resolveServiceThumbnail(svc)}
+                        alt={svc.name}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const fallback = getDefaultServiceThumbnail(svc.id, svc.name);
+                          if (e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
+                        className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-xl border border-[#E5D8D2] dark:border-[#3A302B] bg-[#F1EAE6] dark:bg-[#251F1C] object-cover shadow-xs"
+                      />
+                      <h3 className="min-w-0 text-[13px] sm:text-sm font-bold leading-snug text-[#1E1B1E] dark:text-[#F5EFEA] line-clamp-2">
+                        {svc.name}
+                      </h3>
                     </div>
+
+                    <p className="text-[11px] sm:text-xs leading-relaxed text-[#756A6F] dark:text-[#C2B3AA] line-clamp-2">
+                      {description}
+                    </p>
                   </div>
-                  <div className="flex items-center justify-between gap-4 pl-[70px] sm:justify-end sm:pl-0">
-                    {siteSettings.showPricesOnPublicSite && (
-                      <span className="text-base font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">{svc.price} ₾</span>
-                    )}
+
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 tabular-nums">
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#EFE9E5] dark:bg-[#251F1C] px-2 py-0.5 text-[11px] font-semibold text-[#574E52] dark:text-[#C2B3AA]">
+                        <Clock className="h-3 w-3 shrink-0 opacity-75" />
+                        <span>{svc.durationMinutes} წთ</span>
+                      </span>
+                      {siteSettings.showPricesOnPublicSite && (
+                        <span className="inline-flex items-center rounded-lg bg-[#F8E7EC] dark:bg-[#3A202B] px-2 py-0.5 text-xs sm:text-[13px] font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">
+                          {svc.price} ₾
+                        </span>
+                      )}
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => handleSelectServiceToCart(svc)}
-                      className={`min-h-[40px] rounded-xl border px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`w-full min-h-[36px] sm:min-h-[38px] rounded-xl border px-2.5 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors cursor-pointer ${
                         inCartQty > 0
                           ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white hover:bg-[#84203C]'
                           : 'border-[#D9CFC9] dark:border-[#3E342F] bg-white dark:bg-[#251F1C] text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9]'
@@ -985,7 +1006,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       {inCartQty > 0 ? `✓ არჩეულია (×${inCartQty})` : 'არჩევა'}
                     </button>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
@@ -1191,21 +1212,22 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
                         ქალაქი
                       </label>
-                      <select
+                      <CustomSelect
+                        variant="public"
+                        size="xs"
+                        ariaLabel="ქალაქი"
+                        triggerClassName="rounded-xl py-2"
                         value={signupCity}
-                        onChange={(e) => {
-                          setSignupCity(e.target.value);
-                          const dist = GEORGIA_DISTRICTS.find((d) => d.city === e.target.value);
+                        onChange={(nextCity) => {
+                          setSignupCity(nextCity);
+                          const dist = GEORGIA_DISTRICTS.find((d) => d.city === nextCity);
                           setSignupDistrict(dist?.name || '');
                         }}
-                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3 py-2 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
-                      >
-                        {GEORGIA_CITIES.map((c) => (
-                          <option key={c.name} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={GEORGIA_CITIES.map((c) => ({
+                          value: c.name,
+                          label: c.name,
+                        }))}
+                      />
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">

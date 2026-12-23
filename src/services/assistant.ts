@@ -14,8 +14,11 @@ import {
 import { extractDataUrlParts } from '../utils/chatAttachments';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+  GEMINI_REQUEST_TIMEOUT_MS,
   GeminiContentPart,
   appendPartsToLastUserContent,
+  fetchWithTimeout,
+  isTimeoutError,
   loadStoredGeminiModel,
   resolveGeminiModelChain,
   runWithGeminiModelFallback,
@@ -52,7 +55,7 @@ async function callGeminiDirectRest(params: {
   attachments?: ChatAttachment[];
 }): Promise<
   | { ok: true; data: AssistantChatResponse }
-  | { ok: false; status: number | null; detail: string }
+  | { ok: false; status: number | null; detail: string; code?: string }
 > {
   const { apiKey, model, message, history, context, attachments = [] } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -91,24 +94,30 @@ async function callGeminiDirectRest(params: {
 
   let response: Response;
   try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: buildAssistantSystemPrompt(context) }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: buildAssistantSystemPrompt(context) }],
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+      GEMINI_REQUEST_TIMEOUT_MS
+    );
   } catch (err) {
+    const timedOut = isTimeoutError(err);
     return {
       ok: false,
-      status: null,
+      status: timedOut ? 408 : null,
+      code: timedOut ? 'TIMEOUT' : 'NETWORK',
       detail: err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა',
     };
   }
@@ -182,6 +191,7 @@ export async function sendAssistantMessage(params: {
     {
       retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
       logPrefix: 'AdminAiDirect',
+      apiKey: clientApiKey,
     }
   );
 

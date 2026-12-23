@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Camera,
@@ -215,7 +216,42 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   const inputId = useId();
   const [open, setOpen] = useState(false);
   const [remoteItems, setRemoteItems] = useState<PlaceSuggestion[]>([]);
+  const [menuRect, setMenuRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputWrapRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLUListElement | null>(null);
+
+  const computeRect = useCallback(() => {
+    const anchor = inputWrapRef.current || containerRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 8;
+    const gap = 6;
+    const preferredMaxH = 224;
+    const width = Math.min(Math.max(rect.width, 200), Math.max(180, vw - margin * 2));
+    let left = rect.left;
+    if (left + width > vw - margin) {
+      left = Math.max(margin, vw - margin - width);
+    }
+    if (left < margin) left = margin;
+
+    const spaceBelow = vh - rect.bottom - margin - gap;
+    const spaceAbove = rect.top - margin - gap;
+    let top = rect.bottom + gap;
+    let maxHeight = Math.min(preferredMaxH, Math.max(110, spaceBelow));
+    if (spaceBelow < 160 && spaceAbove > spaceBelow) {
+      maxHeight = Math.min(preferredMaxH, Math.max(110, spaceAbove));
+      top = Math.max(margin, rect.top - gap - maxHeight);
+    }
+    setMenuRect({ top, left, width, maxHeight });
+  }, []);
 
   useEffect(() => {
     if (!open || !remoteFetcher || value.trim().length < 2) {
@@ -228,15 +264,32 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
     return () => window.clearTimeout(timer);
   }, [value, open, remoteFetcher]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    computeRect();
+  }, [open, computeRect]);
+
   useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    if (!open) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
+    const handleReposition = () => computeRect();
+    document.addEventListener('mousedown', handleOutside, true);
+    document.addEventListener('touchstart', handleOutside, true);
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside, true);
+      document.removeEventListener('touchstart', handleOutside, true);
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+    };
+  }, [open, computeRect]);
 
   const merged: PlaceSuggestion[] = [];
   const seen = new Set<string>();
@@ -253,7 +306,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
       <label htmlFor={inputId} className="block text-xs font-semibold text-on-surface-variant mb-1.5">
         {label} {required && <span className="text-conflict">*</span>}
       </label>
-      <div className="relative">
+      <div ref={inputWrapRef} className="relative">
         <input
           id={inputId}
           type="text"
@@ -269,49 +322,65 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
         />
       </div>
 
-      {open && merged.length > 0 && (
-        <ul
-          role="listbox"
-          className="absolute left-0 right-0 mt-1.5 max-h-52 overflow-y-auto rounded-xl bg-surface-card border border-outline shadow-lg z-40 divide-y divide-outline/60"
-        >
-          {merged.slice(0, 8).map((item) => (
-            <li key={`${item.source}-${item.id}-${item.mainText}`}>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  onSelect(item);
-                  setOpen(false);
-                }}
-                className="w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-surface-variant transition-colors"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <MapPin className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-on-surface truncate">
-                      {item.mainText}
-                    </div>
-                    {item.secondaryText && (
-                      <div className="text-[11px] text-on-surface-variant truncate">
-                        {item.secondaryText}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
-                    item.source === 'live'
-                      ? 'bg-fits-container text-on-fits-container'
-                      : 'bg-surface-variant text-on-surface-variant'
-                  }`}
+      {open &&
+        merged.length > 0 &&
+        menuRect &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <ul
+            ref={menuRef}
+            role="listbox"
+            data-eko-portal-menu="true"
+            style={{
+              position: 'fixed',
+              top: `${menuRect.top}px`,
+              left: `${menuRect.left}px`,
+              width: `${menuRect.width}px`,
+              maxHeight: `${menuRect.maxHeight}px`,
+            }}
+            className="z-[9999] overflow-y-auto rounded-2xl bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] border border-[#DCD2CA] dark:border-[#3D3430] shadow-2xl divide-y divide-[#ECE3DC] dark:divide-[#2E2723]"
+          >
+            {merged.slice(0, 8).map((item) => (
+              <li key={`${item.source}-${item.id}-${item.mainText}`}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onSelect(item);
+                    setOpen(false);
+                  }}
+                  className="w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] transition-colors cursor-pointer"
                 >
-                  {item.source === 'live' ? ka.booking.placesSourceLive : ka.booking.placesSourceOffline}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 text-[#8F4A3B] dark:text-[#E8A08E] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[#261D19] dark:text-[#F5EFEA] truncate">
+                        {item.mainText}
+                      </div>
+                      {item.secondaryText && (
+                        <div className="text-[11px] text-[#7D6E67] dark:text-[#B3A49C] truncate">
+                          {item.secondaryText}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                      item.source === 'live'
+                        ? 'bg-[#E3F4EA] dark:bg-[#193326] text-[#1D6B42] dark:text-[#7ADBA6]'
+                        : 'bg-[#F0E8E2] dark:bg-[#2D2521] text-[#6B5D56] dark:text-[#C4B5AD]'
+                    }`}
+                  >
+                    {item.source === 'live'
+                      ? ka.booking.placesSourceLive
+                      : ka.booking.placesSourceOffline}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>,
+          document.body
+        )}
     </div>
   );
 };

@@ -32,6 +32,8 @@ import {
   Home,
   LocateFixed,
   Loader2,
+  Mail,
+  Send,
 } from 'lucide-react';
 import { SUPER_ADMIN_EMAIL, sanitizeAdminEmailsList } from '../utils/cmsUtils';
 import {
@@ -53,6 +55,7 @@ import {
 import { ka } from '../locales/ka';
 import { getActiveCar } from '../utils/scheduling';
 import { formatBackupDateKa } from '../utils/backupUtils';
+import { CustomSelect } from './CustomSelect';
 import { getPlatformUpdatePolicy, isNativePlatformSafe } from '../utils/platform';
 import {
   extractHomeBaseFromSettings,
@@ -73,6 +76,7 @@ import {
 import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
 import { TouchTimePicker } from './TouchDateTimePickers';
 import { getCurrentAppVersion, LATEST_RELEASE_URL } from '../services/updater';
+import { sendTestCustomerEmail } from '../services/emailNotifications';
 import { NumericInput } from './CommonUI';
 import { ServicesSettingsView } from './ServicesSettingsView';
 
@@ -102,6 +106,7 @@ interface SettingsHubViewProps {
   onUpdateRecurringInterval: (minDays: number, maxDays: number) => void;
   onUpdateWorkingHours: (workStartTime: string, workEndTime: string) => void;
   onUpdateWaAvatarConfig: (waAvatarApiUrl: string, waAvatarApiKey: string) => void;
+  onUpdateEmailNotifications?: (enabled: boolean) => void;
   onChangeBackupFrequency: (frequency: BackupFrequency) => void;
   onBackupNowDrive: () => void;
   onRestoreDrive: () => void;
@@ -171,6 +176,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onUpdateRecurringInterval,
   onUpdateWorkingHours,
   onUpdateWaAvatarConfig,
+  onUpdateEmailNotifications,
   onChangeBackupFrequency,
   onBackupNowDrive,
   onRestoreDrive,
@@ -237,6 +243,20 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [editingWaAvatar, setEditingWaAvatar] = useState(false);
   const [draftWaAvatarUrl, setDraftWaAvatarUrl] = useState(settings.waAvatarApiUrl || '');
   const [draftWaAvatarKey, setDraftWaAvatarKey] = useState(settings.waAvatarApiKey || '');
+
+  const currentEmailNotifyEnabled = settings.emailNotificationsEnabled !== false;
+  const [editingEmailNotify, setEditingEmailNotify] = useState(false);
+  const [draftEmailNotifyEnabled, setDraftEmailNotifyEnabled] = useState<boolean>(
+    currentEmailNotifyEnabled
+  );
+  const [testEmailTarget, setTestEmailTarget] = useState<string>(
+    userEmail || SUPER_ADMIN_EMAIL
+  );
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [testEmailFeedback, setTestEmailFeedback] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
   const [editingAdmins, setEditingAdmins] = useState(false);
   const [draftAdminEmails, setDraftAdminEmails] = useState<string[]>(adminEmails);
@@ -622,6 +642,42 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     setEditingWaAvatar(false);
   };
 
+  const handleStartEditEmailNotify = () => {
+    setDraftEmailNotifyEnabled(settings.emailNotificationsEnabled !== false);
+    setTestEmailFeedback(null);
+    setEditingEmailNotify(true);
+  };
+
+  const handleSaveEmailNotify = () => {
+    onUpdateEmailNotifications?.(draftEmailNotifyEnabled);
+    setEditingEmailNotify(false);
+  };
+
+  const handleCancelEmailNotify = () => {
+    setDraftEmailNotifyEnabled(settings.emailNotificationsEnabled !== false);
+    setEditingEmailNotify(false);
+  };
+
+  const handleSendTestEmail = async () => {
+    const target = (testEmailTarget || userEmail || SUPER_ADMIN_EMAIL).trim();
+    setSendingTestEmail(true);
+    setTestEmailFeedback(null);
+    try {
+      const res = await sendTestCustomerEmail({
+        to: target,
+        apiBaseUrl: settings.waAvatarApiUrl,
+        apiKey: settings.waAvatarApiKey,
+      });
+      if (res.ok) {
+        setTestEmailFeedback({ type: 'ok', text: res.message });
+      } else {
+        setTestEmailFeedback({ type: 'error', text: res.error });
+      }
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
+
   const handleAddDraftAdminEmail = () => {
     const clean = newAdminEmailInput.trim().toLowerCase();
     if (!clean || !clean.includes('@') || clean === SUPER_ADMIN_EMAIL) return;
@@ -700,7 +756,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
   const geminiModelDisplayLabel =
     normalizedGeminiModel === GEMINI_MODEL_AUTO
-      ? 'ავტომატური (gemini-3.8-flash ➔ 2.5-flash)'
+      ? 'ავტომატური (gemini-3.8-flash ➔ 3.5-flash-lite)'
       : normalizedGeminiModel;
   const activeGeminiChainLabel = resolveGeminiModelChain(normalizedGeminiModel).join(' ➔ ');
 
@@ -1827,25 +1883,31 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                       >
                         აირჩიეთ Gemini მოდელი
                       </label>
-                      <select
+                      <CustomSelect
                         id="settings-gemini-model-select"
+                        ariaLabel="აირჩიეთ Gemini მოდელი"
+                        size="sm"
+                        triggerClassName="h-10 bg-surface-card"
                         value={draftGeminiPreset}
-                        onChange={(e) => {
-                          setDraftGeminiPreset(e.target.value);
+                        onChange={(val) => {
+                          setDraftGeminiPreset(val);
                           setGeminiModelError(null);
                         }}
-                        className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-xs sm:text-sm text-on-surface focus:outline-none focus:border-primary-deep"
-                      >
-                        <option value={GEMINI_MODEL_AUTO}>
-                          ავტომატური (gemini-3.8-flash ➔ 2.5-flash)
-                        </option>
-                        {GEMINI_FALLBACK_MODELS.map((modelId) => (
-                          <option key={modelId} value={modelId}>
-                            {modelId}
-                          </option>
-                        ))}
-                        <option value="__custom__">სხვა მოდელი (ხელით შეყვანა)</option>
-                      </select>
+                        options={[
+                          {
+                            value: GEMINI_MODEL_AUTO,
+                            label: 'ავტომატური (gemini-3.8-flash ➔ 3.5-flash-lite)',
+                          },
+                          ...GEMINI_FALLBACK_MODELS.map((modelId) => ({
+                            value: modelId,
+                            label: modelId,
+                          })),
+                          {
+                            value: '__custom__',
+                            label: 'სხვა მოდელი (ხელით შეყვანა)',
+                          },
+                        ]}
+                      />
                     </div>
 
                     {draftGeminiPreset === '__custom__' && (
@@ -2028,6 +2090,153 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Compact Read-Only Card: Customer Email Notifications (Brevo) */}
+            <div
+              data-testid="email-notifications-settings-card"
+              data-readonly={editingEmailNotify ? 'false' : 'true'}
+              className="rounded-2xl bg-surface-variant/45 border border-outline/80 p-3.5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-on-surface font-bold text-xs sm:text-[13px] min-w-0">
+                  <Mail className="w-4 h-4 text-primary-deep shrink-0" />
+                  <span className="truncate">📧 იმეილ შეტყობინებები (Brevo)</span>
+                </div>
+                {!editingEmailNotify && (
+                  <button
+                    type="button"
+                    data-testid="email-notify-edit-btn"
+                    onClick={handleStartEditEmailNotify}
+                    className="h-7 px-2.5 rounded-lg bg-surface-card border border-outline/80 hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    <Pencil className="w-3 h-3 shrink-0" />
+                    <span>{ka.common.edit}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-card/85 border border-outline/60 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-bold text-on-surface">
+                      ავტომატური იმეილ შეტყობინებები
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
+                        (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                          ? 'bg-fits-container text-on-fits-container'
+                          : 'bg-surface-variant text-on-surface-variant'
+                      }`}
+                    >
+                      {(editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                        ? 'ჩართულია'
+                        : 'გამორთულია'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-on-surface-variant leading-snug mt-0.5">
+                    მომხმარებელს ავტომატურად ეგზავნება ქართული წერილი ჩაწერის, გადატანის ან გაუქმებისას.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={
+                    editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled
+                  }
+                  aria-label="იმეილ შეტყობინებების ჩართვა ან გამორთვა"
+                  disabled={!editingEmailNotify}
+                  onClick={() => setDraftEmailNotifyEnabled((prev) => !prev)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                    (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                      ? 'bg-[#9E5242]'
+                      : 'bg-outline'
+                  } ${editingEmailNotify ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'}`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                        ? 'translate-x-6'
+                        : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {editingEmailNotify && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="email-notify-save-btn"
+                    onClick={handleSaveEmailNotify}
+                    className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>{ka.common.save}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="email-notify-cancel-btn"
+                    onClick={handleCancelEmailNotify}
+                    className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5 shrink-0" />
+                    <span>{ka.common.cancel}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Test Email Action */}
+              <div className="space-y-2 pt-1 border-t border-outline/60">
+                <div>
+                  <label
+                    htmlFor="settings-test-email-to"
+                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                  >
+                    სატესტო მიმღების ელ.ფოსტა
+                  </label>
+                  <input
+                    id="settings-test-email-to"
+                    type="email"
+                    data-no-ka="true"
+                    value={testEmailTarget}
+                    onChange={(e) => setTestEmailTarget(e.target.value)}
+                    placeholder={userEmail || SUPER_ADMIN_EMAIL}
+                    className="w-full h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="email-notify-test-btn"
+                  disabled={sendingTestEmail}
+                  onClick={() => void handleSendTestEmail()}
+                  className="w-full h-9 px-3 rounded-xl bg-surface-card hover:bg-primary-container hover:text-primary-deep border border-outline text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {sendingTestEmail ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {sendingTestEmail ? 'იგზავნება...' : '✉️ ტესტ წერილის გაგზავნა'}
+                  </span>
+                </button>
+
+                {testEmailFeedback && (
+                  <p
+                    role="status"
+                    className={`rounded-xl px-3 py-2 text-[11.5px] font-medium leading-snug border ${
+                      testEmailFeedback.type === 'ok'
+                        ? 'bg-fits-container/70 border-fits/30 text-on-fits-container'
+                        : 'bg-conflict-container/70 border-conflict/30 text-on-conflict-container'
+                    }`}
+                  >
+                    {testEmailFeedback.text}
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Compact Read-Only Card: Administrators (Multi-Admin Management) */}

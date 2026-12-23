@@ -53,6 +53,9 @@ function buildFriendlyUserMessage(status: number | null, code: string): string {
   if (code === 'TIMEOUT' || status === 408) {
     return 'AI კონსულტანტმა 15 წამში პასუხი ვერ დააბრუნა. გთხოვთ სცადოთ კიდევ ერთხელ.';
   }
+  if (status === 402) {
+    return 'AI კონსულტანტი დროებით მიუწვდომელია (სერვისის ლიმიტი ამოიწურა). შეგიძლიათ გადახვიდეთ „ეკოსთან ჩატი“ ტაბზე და პირდაპირ მიწეროთ ეკოს.';
+  }
   if (status === 429) {
     return 'AI კონსულტანტი ამ წუთას გადატვირთულია. გთხოვთ სცადოთ რამდენიმე წამში.';
   }
@@ -413,6 +416,7 @@ async function callStaticDirectFallback(params: {
   }, resolveGeminiModelChain(payload.preferredModel), {
     retryDelayMs: 250,
     logPrefix: 'PublicAiDirect',
+    apiKey,
   });
 
   if (result.ok) return result.data;
@@ -423,7 +427,11 @@ async function callStaticDirectFallback(params: {
     model: result.model,
     reason: summarizeDiagnosticReason(result.detail),
   };
-  console.error('[PublicAiConsultant] Direct Gemini fallback failed:', diag);
+  if (diag.status === 402 || diag.status === 429) {
+    console.info('[PublicAiConsultant] Direct Gemini fallback limited:', diag);
+  } else {
+    console.error('[PublicAiConsultant] Direct Gemini fallback failed:', diag);
+  }
   throw new PublicAiConsultantError(buildFriendlyUserMessage(diag.status, diag.code), diag);
 }
 
@@ -502,7 +510,11 @@ export async function sendPublicAiConsultantMessage(params: {
             json?.diagnostic?.reason || json?.error || res.statusText
           ),
         };
-        console.error('[PublicAiConsultant] Server route error:', diag);
+        if (diag.status === 402 || diag.status === 429) {
+          console.info('[PublicAiConsultant] Server route limited:', diag);
+        } else {
+          console.error('[PublicAiConsultant] Server route error:', diag);
+        }
         throw new PublicAiConsultantError(
           buildFriendlyUserMessage(diag.status, diag.code),
           diag

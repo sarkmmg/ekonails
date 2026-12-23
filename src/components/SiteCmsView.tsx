@@ -53,6 +53,7 @@ import {
 import { generateAiPostDraft } from '../services/aiPostStudio';
 import { AdminEditPublicBookingInput } from '../services/publicSiteFirebase';
 import { detectTelegramChats, sendTelegramTestMessage } from '../services/telegram';
+import { CustomSelect } from './CustomSelect';
 import { createStarterPortfolioItems } from '../data/publicStarterData';
 import { normalizePhoneKey } from '../utils/phoneMatch';
 import { ClientAvatar } from './CommonUI';
@@ -1251,17 +1252,17 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
                   კატეგორია *
                 </label>
-                <select
+                <CustomSelect
+                  ariaLabel="კატეგორია"
+                  size="sm"
+                  triggerClassName="bg-surface-card"
                   value={portfolioCategory}
-                  onChange={(e) => setPortfolioCategory(e.target.value as PublicPortfolioCategory)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-rose-500 dark:border-slate-700 dark:bg-slate-800"
-                >
-                  {PORTFOLIO_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setPortfolioCategory(val as PublicPortfolioCategory)}
+                  options={PORTFOLIO_CATEGORIES.map((c) => ({
+                    value: c.id,
+                    label: c.label,
+                  }))}
+                />
               </div>
 
               <div>

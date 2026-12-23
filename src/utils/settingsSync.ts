@@ -123,6 +123,8 @@ export function normalizeUserSettings(
     rawWaUrl === undefined || bothBlank ? defaults.waAvatarApiUrl || '' : rawWaUrl;
   const waAvatarApiKey =
     rawWaKey === undefined || bothBlank ? defaults.waAvatarApiKey || '' : rawWaKey;
+  const emailNotificationsEnabled =
+    typeof raw.emailNotificationsEnabled === 'boolean' ? raw.emailNotificationsEnabled : true;
 
   const daysOff = normalizeDaysOffList(raw.daysOff, defaults.daysOff || DEFAULT_DAYS_OFF);
 
@@ -180,6 +182,7 @@ export function normalizeUserSettings(
     homeLng,
     includeReturnTripHome,
     daysOff,
+    emailNotificationsEnabled,
     ...(customGeminiApiKey ? { customGeminiApiKey } : {}),
     ...(waAvatarApiUrl ? { waAvatarApiUrl } : { waAvatarApiUrl: '' }),
     ...(waAvatarApiKey ? { waAvatarApiKey } : { waAvatarApiKey: '' }),

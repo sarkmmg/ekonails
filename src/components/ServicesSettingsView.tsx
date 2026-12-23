@@ -15,7 +15,11 @@ import { ServiceItem } from '../types';
 import { ka } from '../locales/ka';
 import { NumericInput } from './CommonUI';
 import { compressCmsImageFile, convertExternalImageUrl } from '../utils/cmsUtils';
-import { getDefaultServiceThumbnail, resolveServiceThumbnail } from '../data/publicStarterData';
+import {
+  getDefaultServiceThumbnail,
+  resolveServiceDescription,
+  resolveServiceThumbnail,
+} from '../data/publicStarterData';
 
 interface ServicesSettingsViewProps {
   services: ServiceItem[];
@@ -381,7 +385,7 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
   );
 
   return (
-    <div className={embeddedDesktop ? 'space-y-3.5' : 'space-y-4 max-w-2xl mx-auto'}>
+    <div className={embeddedDesktop ? 'space-y-3.5' : 'space-y-4 max-w-4xl mx-auto'}>
       <div className="flex items-center justify-between gap-2">
         {embeddedDesktop ? (
           <div className="min-w-0">
@@ -417,29 +421,32 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
         </div>
       </div>
 
-      <div className="space-y-3">
-        {newDraft &&
-          renderEditForm(newDraft, setNewDraft, handleSaveNew, handleCancelNew, true)}
+      {newDraft &&
+        renderEditForm(newDraft, setNewDraft, handleSaveNew, handleCancelNew, true)}
 
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
         {services.map((srv) => {
           const isEditing = editingId === srv.id && editDraft !== null;
           if (isEditing && editDraft) {
             return (
-              <React.Fragment key={srv.id}>
+              <div key={srv.id} className="col-span-full">
                 {renderEditForm(editDraft, setEditDraft, handleSaveEdit, handleCancelEdit, false)}
-              </React.Fragment>
+              </div>
             );
           }
 
           const isConfirmingDelete = confirmDeleteId === srv.id;
+          const description = resolveServiceDescription(srv);
 
           return (
-            <div
+            <article
               key={srv.id}
-              className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+              className={`rounded-2xl bg-surface-card border border-outline p-3 sm:p-3.5 flex flex-col justify-between gap-2.5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] transition-colors hover:border-primary/40 ${
+                isConfirmingDelete ? 'col-span-full' : ''
+              }`}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="space-y-2 min-w-0">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <img
                     src={resolveServiceThumbnail(srv)}
                     alt={srv.name || ka.services.nameLabel}
@@ -451,45 +458,53 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
                         e.currentTarget.src = fallback;
                       }
                     }}
-                    className="w-14 h-14 rounded-xl object-cover border border-outline/80 bg-surface-variant shrink-0"
+                    className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover border border-outline/80 bg-surface-variant shrink-0"
                   />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="text-[15px] font-bold text-on-surface leading-snug">
-                      {srv.name || ka.services.nameLabel}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface font-semibold">
-                        <Clock className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                        <span>
-                          {srv.durationMinutes} {ka.units.min}
-                        </span>
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant font-semibold">
-                        ±{srv.bufferMinutes} {ka.units.min}
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-primary-container text-primary-deep font-bold">
-                        {srv.price} {ka.units.gel}
-                      </span>
-                    </div>
-                  </div>
+                  <h3 className="min-w-0 text-[13px] sm:text-sm font-bold text-on-surface leading-snug line-clamp-2">
+                    {srv.name || ka.services.nameLabel}
+                  </h3>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <p className="text-[11px] sm:text-xs text-on-surface-variant leading-relaxed line-clamp-2">
+                  {description}
+                </p>
+              </div>
+
+              <div className="space-y-2 pt-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] tabular-nums">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface font-semibold">
+                    <Clock className="w-3 h-3 text-on-surface-variant shrink-0" />
+                    <span>
+                      {srv.durationMinutes} {ka.units.min}
+                    </span>
+                    {srv.bufferMinutes > 0 && (
+                      <span className="text-[10px] text-on-surface-variant font-medium">
+                        ±{srv.bufferMinutes}
+                      </span>
+                    )}
+                  </span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-primary-container text-primary-deep font-bold text-xs">
+                    {srv.price} {ka.units.gel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-1 border-t border-outline/60">
                   <button
                     type="button"
                     onClick={() => handleStartEdit(srv)}
                     aria-label={ka.services.editServiceAria(srv.name || ka.services.nameLabel)}
-                    className="w-9 h-9 rounded-xl bg-surface-variant hover:bg-primary-container hover:text-primary-deep text-on-surface flex items-center justify-center transition-colors cursor-pointer"
+                    className="flex-1 h-8 px-2 rounded-xl bg-surface-variant hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
                   >
-                    <Pencil className="w-4 h-4" />
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">რედაქტირება</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleRequestDelete(srv.id)}
                     aria-label={ka.services.deleteServiceAria(srv.name || ka.services.nameLabel)}
-                    className="w-9 h-9 rounded-xl bg-conflict-container/75 hover:bg-conflict-container text-conflict flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-xl bg-conflict-container/75 hover:bg-conflict-container text-conflict flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -524,7 +539,7 @@ export const ServicesSettingsView: React.FC<ServicesSettingsViewProps> = ({
                   </div>
                 </div>
               )}
-            </div>
+            </article>
           );
         })}
       </div>

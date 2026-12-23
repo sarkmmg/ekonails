@@ -14,6 +14,8 @@ import { ka } from '../locales/ka';
 import {
   formatGeorgianReleaseDate,
   hasAnyReleaseNotes,
+  humanizeReleaseLineToGeorgian,
+  normalizeReleaseTitle,
   normalizeVersion,
   ParsedReleaseNotes,
   ReleaseEntry,
@@ -23,8 +25,27 @@ interface ReleaseNotesSectionsProps {
   parsed: ParsedReleaseNotes;
 }
 
+function sanitizeNotesList(items: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of items) {
+    const clean = humanizeReleaseLineToGeorgian(raw);
+    if (clean && !out.includes(clean)) {
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export const ReleaseNotesSections: React.FC<ReleaseNotesSectionsProps> = ({ parsed }) => {
-  if (!hasAnyReleaseNotes(parsed)) {
+  const localizedParsed: ParsedReleaseNotes = {
+    added: sanitizeNotesList(parsed.added),
+    changed: sanitizeNotesList(parsed.changed),
+    fixed: sanitizeNotesList(parsed.fixed),
+    uncategorized: sanitizeNotesList(parsed.uncategorized),
+    technicalLinks: parsed.technicalLinks,
+  };
+
+  if (!hasAnyReleaseNotes(localizedParsed)) {
     return (
       <p className="text-sm text-on-surface-variant leading-relaxed py-2">
         {ka.changelog.emptyNotes}
@@ -34,14 +55,14 @@ export const ReleaseNotesSections: React.FC<ReleaseNotesSectionsProps> = ({ pars
 
   return (
     <div className="space-y-4">
-      {parsed.added.length > 0 && (
+      {localizedParsed.added.length > 0 && (
         <section className="space-y-2">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-fits-container text-on-fits-container border border-fits/25">
             <span aria-hidden="true">✨</span>
             <span>{ka.changelog.catAdded}</span>
           </div>
           <ul className="space-y-1.5 pl-1">
-            {parsed.added.map((item, idx) => (
+            {localizedParsed.added.map((item, idx) => (
               <li
                 key={`add-${idx}`}
                 className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
@@ -54,14 +75,14 @@ export const ReleaseNotesSections: React.FC<ReleaseNotesSectionsProps> = ({ pars
         </section>
       )}
 
-      {parsed.changed.length > 0 && (
+      {localizedParsed.changed.length > 0 && (
         <section className="space-y-2">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-tight-container text-on-tight-container border border-tight/25">
             <span aria-hidden="true">🔄</span>
             <span>{ka.changelog.catChanged}</span>
           </div>
           <ul className="space-y-1.5 pl-1">
-            {parsed.changed.map((item, idx) => (
+            {localizedParsed.changed.map((item, idx) => (
               <li
                 key={`chg-${idx}`}
                 className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
@@ -74,14 +95,14 @@ export const ReleaseNotesSections: React.FC<ReleaseNotesSectionsProps> = ({ pars
         </section>
       )}
 
-      {parsed.fixed.length > 0 && (
+      {localizedParsed.fixed.length > 0 && (
         <section className="space-y-2">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-conflict-container text-on-conflict-container border border-conflict/25">
             <span aria-hidden="true">🐛</span>
             <span>{ka.changelog.catFixed}</span>
           </div>
           <ul className="space-y-1.5 pl-1">
-            {parsed.fixed.map((item, idx) => (
+            {localizedParsed.fixed.map((item, idx) => (
               <li
                 key={`fix-${idx}`}
                 className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
@@ -94,15 +115,17 @@ export const ReleaseNotesSections: React.FC<ReleaseNotesSectionsProps> = ({ pars
         </section>
       )}
 
-      {parsed.uncategorized.length > 0 && (
+      {localizedParsed.uncategorized.length > 0 && (
         <section className="space-y-2">
-          {(parsed.added.length > 0 || parsed.changed.length > 0 || parsed.fixed.length > 0) && (
+          {(localizedParsed.added.length > 0 ||
+            localizedParsed.changed.length > 0 ||
+            localizedParsed.fixed.length > 0) && (
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-surface-variant text-on-surface-variant border border-outline">
               <span>{ka.changelog.catGeneral}</span>
             </div>
           )}
           <ul className="space-y-1.5 pl-1">
-            {parsed.uncategorized.map((item, idx) => (
+            {localizedParsed.uncategorized.map((item, idx) => (
               <li
                 key={`gen-${idx}`}
                 className="flex items-start gap-2.5 text-sm text-on-surface leading-relaxed"
@@ -466,7 +489,7 @@ export const ChangelogHistoryView: React.FC<ChangelogHistoryViewProps> = ({
                     )}
                   </div>
                   <h2 className="text-[15px] font-bold text-on-surface leading-snug">
-                    {release.name}
+                    {normalizeReleaseTitle(release.name, release.version)}
                   </h2>
                 </div>
 

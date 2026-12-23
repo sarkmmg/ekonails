@@ -25,6 +25,9 @@ type CategoryKey = 'added' | 'changed' | 'fixed';
 const TECHNICAL_ARTIFACT_REGEX =
   /(\bdist\.zip\b|\.apk\b|@capgo\/capacitor-updater|ota web bundle|android apk:|sha-?256|checksum|full changelog:\s*https?:\/\/)/i;
 
+const GITHUB_AUTO_NOISE_REGEX =
+  /^(?:what'?s\s+changed|new\s+contributors|full\s+changelog)\b|made\s+their\s+first\s+contribution\s+in\b/i;
+
 const ADDED_HEADING_REGEX =
   /^(?:✨|🎉|🚀|\+)?\s*(?:ახალი(?:\s+ფუნქციები)?|დაემატა|სიახლე(?:ები)?|added|new(?:\s+features?)?|features?|feat)(?=$|[\s:–—\-.,!(])/iu;
 
@@ -43,14 +46,113 @@ const INLINE_CHANGED_REGEX =
 const INLINE_FIXED_REGEX =
   /^(?:🐛\s*|(?:fix|fixed|bug|bugfix|hotfix|გასწორდა|ბაგი|ხარვეზი)(?:\([^)]+\))?\s*[:\-–—]\s*)/i;
 
+const HAS_GEORGIAN_REGEX = /[\u10A0-\u10FF]/;
+
+const BRAND_LATIN_REGEX = /\bekonails?\b/gi;
+
 function stripMarkdownDecorators(text: string): string {
   return text
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+by\s+@[a-zA-Z0-9_-]+\s+in\s+https?:\/\/\S+/gi, '')
+    .replace(/\s+in\s+https?:\/\/\S+/gi, '')
+    .replace(/\s*\(#\d+\)\s*$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Normalizes any release title so `EkoNails` / `EkoNail` is always rendered as `ეკოNail`
+ * and every version title stays clean and branded in Georgian.
+ */
+export function normalizeReleaseTitle(
+  rawName: string | null | undefined,
+  version: string
+): string {
+  const cleanVer = normalizeVersion(version);
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) {
+    return `ეკოNail v${cleanVer}`;
+  }
+
+  let normalized = trimmed.replace(BRAND_LATIN_REGEX, 'ეკოNail');
+
+  // If title is only a bare version/tag like "v1.0.35" or "Release v1.0.35", brand it as "ეკოNail v1.0.35"
+  if (/^(?:release\s+)?v?\d+\.\d+(?:\.\d+)?$/i.test(normalized)) {
+    return `ეკოNail v${cleanVer}`;
+  }
+
+  // Strip English boilerplate like "Release - "
+  normalized = normalized.replace(/^release\s*[:\-–—]?\s*/i, '').trim();
+
+  // If the remaining title has no Georgian characters at all (e.g. purely English GitHub title), fallback cleanly
+  if (!HAS_GEORGIAN_REGEX.test(normalized)) {
+    return `ეკოNail v${cleanVer}`;
+  }
+
+  return normalized;
+}
+
+/**
+ * Converts English or technical GitHub commit notes (e.g. `Update android-release.yml`,
+ * `Add files via upload`, `Rename ...`, `Merge pull request ...`) into natural Georgian,
+ * while preserving authentic Georgian notes and normalizing `EkoNails` → `ეკოNail`.
+ */
+export function humanizeReleaseLineToGeorgian(line: string): string {
+  const cleaned = stripMarkdownDecorators(line).replace(BRAND_LATIN_REGEX, 'ეკოNail').trim();
+  if (!cleaned) return '';
+
+  // Already Georgian: return as-is with normalized brand name
+  if (HAS_GEORGIAN_REGEX.test(cleaned)) {
+    return cleaned;
+  }
+
+  const lower = cleaned.toLowerCase();
+
+  // CI / workflow / build / Android release pipeline commits
+  if (
+    /android-release\.yml|\.ya?ml\b|\bworkflow\b|\bgithub\s*actions\b|\bgradle\b|\bcapacitor\b|\bapk\b|\bota\b|\bci\b|\bbuild\b|\brelease\b/.test(
+      lower
+    )
+  ) {
+    return 'აპლიკაციის აწყობისა და განახლების სისტემის გაუმჯობესება';
+  }
+
+  // Bug fixes / stability patches
+  if (/\b(?:fix(?:es|ed)?|bug(?:fix)?|hotfix|crash|error|issue|patch|repair|resolve[ds]?)\b/.test(lower)) {
+    return 'ხარვეზების გასწორება და სტაბილურობის გაუმჯობესება';
+  }
+
+  // UI / visual / theme / responsive updates
+  if (
+    /\b(?:ui|ux|css|tailwind|theme|dark\s*mode|light\s*mode|design|layout|style|styling|icon|favicon|responsive|modal|dropdown|card|grid)\b/.test(
+      lower
+    )
+  ) {
+    return 'დიზაინისა და ვიზუალური ინტერფეისის განახლება';
+  }
+
+  // Performance & caching optimizations
+  if (/\b(?:perf|performance|optimiz\w*|cache|faster|speed)\b/.test(lower)) {
+    return 'აპლიკაციის სისწრაფისა და წარმადობის ოპტიმიზაცია';
+  }
+
+  // Security, auth, Firestore/Firebase sync
+  if (/\b(?:auth|login|security|firestore|firebase|rules|sync|oauth)\b/.test(lower)) {
+    return 'უსაფრთხოებისა და მონაცემთა სინქრონიზაციის გაუმჯობესება';
+  }
+
+  // Generic technical commits ("Add files via upload", "Rename ...", "Create ...", "Delete ...", "Merge ...", etc.)
+  return 'აპლიკაციის ოპტიმიზაცია და ვიზუალური განახლება';
+}
+
+function pushUnique(target: string[], value: string): void {
+  if (!value) return;
+  if (!target.includes(value)) {
+    target.push(value);
+  }
 }
 
 function detectHeadingCategory(line: string): CategoryKey | null {
@@ -85,7 +187,8 @@ function isHeadingLine(rawLine: string): boolean {
 
 /**
  * Parse a GitHub release markdown body (Georgian or English) into structured categories:
- * added (✨), changed (🔄), fixed (🐛), or uncategorized bullets, while separating technical file links.
+ * added (✨), changed (🔄), fixed (🐛), or uncategorized bullets, while separating technical file links
+ * and translating technical English commit lines into clean Georgian.
  */
 export function parseReleaseNotes(body: string | null | undefined): ParsedReleaseNotes {
   const result: ParsedReleaseNotes = {
@@ -106,8 +209,8 @@ export function parseReleaseNotes(body: string | null | undefined): ParsedReleas
     if (!trimmed) continue;
     if (/^[-*_]{3,}$/.test(trimmed)) continue;
 
-    // Skip top-level release title headings like "## EkoNails v2.4.2"
-    if (/^#{1,2}\s+ekonails\b/i.test(trimmed)) {
+    // Skip top-level release title headings like "## EkoNails v2.4.2" or "## ეკოNail v1.0.35"
+    if (/^#{1,2}\s+(?:ekonails?|ეკოnail)\b/i.test(trimmed)) {
       continue;
     }
 
@@ -115,6 +218,12 @@ export function parseReleaseNotes(body: string | null | undefined): ParsedReleas
     if (TECHNICAL_ARTIFACT_REGEX.test(trimmed)) {
       const cleanedTech = stripMarkdownDecorators(trimmed.replace(/^[-*•]\s+/, ''));
       if (cleanedTech) result.technicalLinks.push(cleanedTech);
+      continue;
+    }
+
+    // Skip GitHub auto-generated contributor / section noise
+    const headingStripped = trimmed.replace(/^#{1,6}\s*/, '').replace(/^[-*•]\s+/, '').trim();
+    if (GITHUB_AUTO_NOISE_REGEX.test(headingStripped)) {
       continue;
     }
 
@@ -149,17 +258,17 @@ export function parseReleaseNotes(body: string | null | undefined): ParsedReleas
       itemText = itemText.replace(INLINE_FIXED_REGEX, '').trim();
     }
 
-    const cleanedItem = stripMarkdownDecorators(itemText);
-    if (!cleanedItem) continue;
+    const localizedItem = humanizeReleaseLineToGeorgian(itemText);
+    if (!localizedItem) continue;
 
     if (targetCategory === 'added') {
-      result.added.push(cleanedItem);
+      pushUnique(result.added, localizedItem);
     } else if (targetCategory === 'changed') {
-      result.changed.push(cleanedItem);
+      pushUnique(result.changed, localizedItem);
     } else if (targetCategory === 'fixed') {
-      result.fixed.push(cleanedItem);
+      pushUnique(result.fixed, localizedItem);
     } else {
-      result.uncategorized.push(cleanedItem);
+      pushUnique(result.uncategorized, localizedItem);
     }
   }
 

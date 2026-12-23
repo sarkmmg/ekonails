@@ -49,6 +49,7 @@ import {
   ClientAvatar,
   LocationAutocompleteInput,
 } from './CommonUI';
+import { CustomSelect } from './CustomSelect';
 
 interface ClientDetailInspectorProps {
   entry: EnrichedDirectoryClient | null;
@@ -833,19 +834,19 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                   <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
                     სტატუსი
                   </label>
-                  <select
+                  <CustomSelect
+                    ariaLabel="სტატუსი"
+                    size="sm"
+                    triggerClassName="h-10 bg-surface-card"
                     value={draft.status}
-                    onChange={(e) =>
-                      setDraft((p) => ({ ...p, status: e.target.value as ClientStatus }))
+                    onChange={(val) =>
+                      setDraft((p) => ({ ...p, status: val as ClientStatus }))
                     }
-                    className={inputBaseClass}
-                  >
-                    {CLIENT_STATUS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={CLIENT_STATUS_OPTIONS.map((opt) => ({
+                      value: opt.value,
+                      label: opt.label,
+                    }))}
+                  />
                 </div>
               ) : (
                 <div>

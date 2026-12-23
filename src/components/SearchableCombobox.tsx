@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Loader2, Plus, Search, X } from 'lucide-react';
 import { matchGeorgianOrTranslitRank } from '../utils/georgianKeyboard';
 
@@ -36,10 +37,18 @@ export interface SearchableComboboxProps<T = unknown> {
   remoteOptions?: ComboboxOption<T>[];
 }
 
+interface MenuRect {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
 /**
  * Reusable live typeahead `<SearchableCombobox />`.
  * Matches instantly in BOTH Georgian Unicode and Latin transliteration,
  * supports avatars/subtitles, keyboard navigation, and custom new entries.
+ * Renders its popup via React Portal with 100% solid opaque light/dark backgrounds and `z-[9999]`.
  */
 export function SearchableCombobox<T = unknown>({
   value,
@@ -63,18 +72,66 @@ export function SearchableCombobox<T = unknown>({
 }: SearchableComboboxProps<T>) {
   const [open, setOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const [menuRect, setMenuRect] = useState<MenuRect | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const computeMenuRect = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 8;
+    const gap = 6;
+    const preferredMaxH = 264;
+
+    const width = Math.min(Math.max(rect.width, 200), Math.max(180, vw - margin * 2));
+    let left = rect.left;
+    if (left + width > vw - margin) {
+      left = Math.max(margin, vw - margin - width);
+    }
+    if (left < margin) left = margin;
+
+    const spaceBelow = vh - rect.bottom - margin - gap;
+    const spaceAbove = rect.top - margin - gap;
+    let top = rect.bottom + gap;
+    let maxHeight = Math.min(preferredMaxH, Math.max(120, spaceBelow));
+
+    if (spaceBelow < 180 && spaceAbove > spaceBelow) {
+      maxHeight = Math.min(preferredMaxH, Math.max(120, spaceAbove));
+      top = Math.max(margin, rect.top - gap - maxHeight);
+    }
+
+    setMenuRect({ top, left, width, maxHeight });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    computeMenuRect();
+  }, [open, computeMenuRect]);
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [open]);
+    const onReposition = () => computeMenuRect();
+    document.addEventListener('mousedown', onPointerDown, true);
+    document.addEventListener('touchstart', onPointerDown, true);
+    window.addEventListener('scroll', onReposition, true);
+    window.addEventListener('resize', onReposition);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true);
+      document.removeEventListener('touchstart', onPointerDown, true);
+      window.removeEventListener('scroll', onReposition, true);
+      window.removeEventListener('resize', onReposition);
+    };
+  }, [open, computeMenuRect]);
 
   const filteredOptions = useMemo(() => {
     const q = value.trim();
@@ -150,13 +207,13 @@ export function SearchableCombobox<T = unknown>({
   const isPublic = variant === 'public';
   const inputTheme = isPublic
     ? 'bg-[#FCF7F8] dark:bg-[#1B1216] border-[#E8D5DB] dark:border-[#4A2E38] text-[#2A181F] dark:text-[#FAF2F4] focus:border-[#6B1D3A]'
-    : 'bg-surface-container-low border-outline-variant/80 text-on-surface focus:border-primary';
-  const menuTheme = isPublic
-    ? 'bg-white dark:bg-[#23191D] border-[#E8D5DB] dark:border-[#4A2E38] text-[#2A181F] dark:text-[#FAF2F4]'
-    : 'bg-surface-container-lowest border-outline-variant text-on-surface';
+    : 'bg-surface-card border-outline text-on-surface focus:border-primary-deep';
   const activeRowTheme = isPublic
-    ? 'bg-[#F8EAEF] dark:bg-[#3A202B]'
-    : 'bg-primary/10';
+    ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#741A33] dark:text-[#F4B6C9]'
+    : 'bg-[#F4E6E1] dark:bg-[#302622] text-[#261D19] dark:text-[#F5EFEA]';
+  const idleRowTheme = isPublic
+    ? 'hover:bg-[#F7F1F3] dark:hover:bg-[#2B2220] text-[#261D19] dark:text-[#F5EFEA]'
+    : 'hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] text-[#261D19] dark:text-[#F5EFEA]';
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
@@ -189,7 +246,7 @@ export function SearchableCombobox<T = unknown>({
                 setOpen(true);
               }}
               aria-label="გასუფთავება"
-              className="w-7 h-7 rounded-lg flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-surface-container-high cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-surface-variant cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -200,69 +257,95 @@ export function SearchableCombobox<T = unknown>({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => setOpen((prev) => !prev)}
             aria-label="სიის გახსნა"
-            className="w-7 h-7 rounded-lg flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer"
+            className="w-7 h-7 rounded-lg flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer"
           >
             <ChevronDown className={`w-4 h-4 transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </div>
 
-      {open && !disabled && (
-        <div
-          className={`absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto rounded-2xl border shadow-2xl z-[75] py-1.5 ${menuTheme}`}
-        >
-          {filteredOptions.length === 0 ? (
-            <div className="px-3.5 py-3 text-xs opacity-70">{emptyText}</div>
-          ) : (
-            filteredOptions.map((opt, idx) => {
-              const isSelected = opt.label.trim().toLowerCase() === value.trim().toLowerCase();
-              const isHighlighted = idx === highlightIndex;
-              return (
-                <button
-                  key={`${opt.id}-${idx}`}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => setHighlightIndex(idx)}
-                  onClick={() => handlePick(opt)}
-                  className={`w-full px-3 py-2.5 text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                    isHighlighted ? activeRowTheme : 'hover:bg-surface-container-high/70'
-                  }`}
-                >
-                  {opt.leading && <div className="shrink-0">{opt.leading}</div>}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold truncate">{opt.label}</div>
-                    {opt.subtitle && (
-                      <div className="text-[11px] opacity-70 truncate">{opt.subtitle}</div>
+      {open &&
+        !disabled &&
+        menuRect &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            data-eko-portal-menu="true"
+            style={{
+              position: 'fixed',
+              top: `${menuRect.top}px`,
+              left: `${menuRect.left}px`,
+              width: `${menuRect.width}px`,
+              maxHeight: `${menuRect.maxHeight}px`,
+            }}
+            className="z-[9999] overflow-y-auto rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl py-1.5"
+          >
+            {filteredOptions.length === 0 ? (
+              <div className="px-3.5 py-3 text-xs text-[#7D6E67] dark:text-[#B3A49C]">
+                {emptyText}
+              </div>
+            ) : (
+              filteredOptions.map((opt, idx) => {
+                const isSelected = opt.label.trim().toLowerCase() === value.trim().toLowerCase();
+                const isHighlighted = idx === highlightIndex;
+                return (
+                  <button
+                    key={`${opt.id}-${idx}`}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setHighlightIndex(idx)}
+                    onClick={() => handlePick(opt)}
+                    className={`w-full px-3 py-2.5 text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      isHighlighted ? activeRowTheme : idleRowTheme
+                    }`}
+                  >
+                    {opt.leading && <div className="shrink-0">{opt.leading}</div>}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold truncate">{opt.label}</div>
+                      {opt.subtitle && (
+                        <div className="text-[11px] text-[#7D6E67] dark:text-[#B3A49C] truncate">
+                          {opt.subtitle}
+                        </div>
+                      )}
+                    </div>
+                    {opt.badge && (
+                      <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EFE7E1] dark:bg-[#2F2724] text-[#5E4F48] dark:text-[#D5C6BE]">
+                        {opt.badge}
+                      </span>
                     )}
-                  </div>
-                  {opt.badge && (
-                    <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface-container-high opacity-85">
-                      {opt.badge}
-                    </span>
-                  )}
-                  {isSelected && <Check className="w-4 h-4 shrink-0 text-primary" />}
-                </button>
-              );
-            })
-          )}
+                    {isSelected && (
+                      <Check
+                        className={`w-4 h-4 shrink-0 ${
+                          isPublic
+                            ? 'text-[#9E2A4A] dark:text-[#F4B6C9]'
+                            : 'text-[#8F4A3B] dark:text-[#E8A08E]'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })
+            )}
 
-          {allowCustom && value.trim().length >= 2 && !exactMatchExists && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setOpen(false)}
-              className="w-full mt-1 pt-2 px-3 py-2 border-t border-outline-variant/40 text-left flex items-center gap-2 text-xs font-bold text-primary hover:bg-primary/10 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {customActionLabel
-                  ? customActionLabel(value.trim())
-                  : `გამოყენება: „${value.trim()}“`}
-              </span>
-            </button>
-          )}
-        </div>
-      )}
+            {allowCustom && value.trim().length >= 2 && !exactMatchExists && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setOpen(false)}
+                className="w-full mt-1 pt-2 px-3 py-2 border-t border-[#E6DCD4] dark:border-[#342C28] text-left flex items-center gap-2 text-xs font-bold text-[#8F4A3B] dark:text-[#E8A08E] hover:bg-[#F5EFEA] dark:hover:bg-[#2A2421] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {customActionLabel
+                    ? customActionLabel(value.trim())
+                    : `გამოყენება: „${value.trim()}“`}
+                </span>
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

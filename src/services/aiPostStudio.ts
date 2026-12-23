@@ -1,6 +1,9 @@
 import { AiPostMode } from '../types';
 import { formatGeminiErrorKa, resolveGeminiClientApiKey } from '../utils/assistantContext';
 import {
+  GEMINI_REQUEST_TIMEOUT_MS,
+  fetchWithTimeout,
+  isTimeoutError,
   loadStoredGeminiModel,
   resolveGeminiModelChain,
   runWithGeminiModelFallback,
@@ -106,22 +109,28 @@ export async function generateAiPostDraft(params: {
 
     let response: Response;
     try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            temperature: params.mode === 'fix_syntax' ? 0.15 : 0.6,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      response = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: params.mode === 'fix_syntax' ? 0.15 : 0.6,
+              responseMimeType: 'application/json',
+            },
+          }),
+        },
+        GEMINI_REQUEST_TIMEOUT_MS
+      );
     } catch (err) {
+      const timedOut = isTimeoutError(err);
       return {
         ok: false as const,
-        status: null,
+        status: timedOut ? 408 : null,
+        code: timedOut ? 'TIMEOUT' : 'NETWORK',
         detail: err instanceof Error ? err.message : 'ქსელის შეცდომა',
       };
     }
@@ -154,7 +163,7 @@ export async function generateAiPostDraft(params: {
     }
 
     return { ok: true as const, data: parsed };
-  }, modelChain, { logPrefix: 'AiPostStudio' });
+  }, modelChain, { logPrefix: 'AiPostStudio', apiKey });
 
   if (result.ok) {
     return result.data;

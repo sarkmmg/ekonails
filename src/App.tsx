@@ -125,9 +125,12 @@ import {
 import { loadStoredGeminiModel } from './utils/geminiFallback';
 import {
   loadLocalLastTelegramStatus,
-  notifyOrderEmail,
   notifyTelegramEvent,
 } from './services/telegram';
+import {
+  CustomerEmailEventType,
+  notifyCustomerBookingEmail,
+} from './services/emailNotifications';
 import {
   DEFAULT_TELEGRAM_CONFIG,
   SUPER_ADMIN_EMAIL,
@@ -526,6 +529,11 @@ function EkoNailsWorkspace() {
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantError, setAssistantError] = useState<string | null>(null);
+  const [lastFailedAssistantRequest, setLastFailedAssistantRequest] = useState<{
+    text: string;
+    attachments: ChatAttachment[];
+    history: AssistantMessage[];
+  } | null>(null);
   const [assistantPrefill, setAssistantPrefill] = useState<{ text: string; nonce: number } | null>(
     null
   );
@@ -1411,6 +1419,10 @@ function EkoNailsWorkspace() {
                   loaded.settings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
                 waAvatarApiKey:
                   loaded.settings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+                emailNotificationsEnabled:
+                  typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
+                    ? settingsRef.current.emailNotificationsEnabled
+                    : true,
                 ...(hasLoadedHome
                   ? {}
                   : {
@@ -1505,6 +1517,10 @@ function EkoNailsWorkspace() {
                   }),
               waAvatarApiKey:
                 liveSettings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+              emailNotificationsEnabled:
+                typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
+                  ? settingsRef.current.emailNotificationsEnabled
+                  : true,
             };
             setSettings(mergedLive);
             setAdminCloudSettingsLoaded(true);
@@ -1677,19 +1693,28 @@ function EkoNailsWorkspace() {
     });
   };
 
-  const handleSignInGoogle = async () => {
+  const handleSignInGoogle = async (opts?: {
+    requestCalendarScope?: boolean;
+    requestDriveScope?: boolean;
+  }): Promise<boolean> => {
     setIsSigningIn(true);
     try {
-      const { user, redirected } = await signInWithGoogle(false, false);
+      const { user, redirected } = await signInWithGoogle(
+        opts?.requestCalendarScope ?? false,
+        opts?.requestDriveScope ?? false
+      );
       if (redirected) {
         showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
-        return;
+        return false;
       }
       if (user) {
         showToast(`${ka.settings.googleConnected}: ${user.email || ''}`);
+        return true;
       }
+      return false;
     } catch (err) {
       showToast(formatFirebaseAuthError(err), 'error');
+      return false;
     } finally {
       setIsSigningIn(false);
     }
@@ -1800,6 +1825,106 @@ function EkoNailsWorkspace() {
     });
     showToast('WhatsApp ავატარის პარამეტრები შენახულია');
   };
+
+  const handleUpdateEmailNotifications = (emailNotificationsEnabled: boolean) => {
+    persistSettingsChange({
+      ...settingsRef.current,
+      emailNotificationsEnabled,
+    });
+    showToast(
+      emailNotificationsEnabled
+        ? '📧 იმეილ შეტყობინებები ჩართულია'
+        : '📧 იმეილ შეტყობინებები გამორთულია',
+      'info'
+    );
+  };
+
+  const resolveCustomerEmailForNotification = useCallback(
+    (lookup: {
+      explicitEmail?: string;
+      clientId?: string;
+      userId?: string;
+      phone?: string;
+    }): string => {
+      const direct = String(lookup.explicitEmail || '').trim();
+      if (direct && direct.includes('@')) return direct;
+
+      if (lookup.clientId) {
+        const byId = clientsRef.current.find((c) => c.id === lookup.clientId);
+        if (byId?.email && byId.email.includes('@')) return byId.email.trim();
+      }
+
+      if (lookup.userId && lookup.userId !== 'guest') {
+        const byUid = customerProfilesRef.current.find((p) => p.uid === lookup.userId);
+        if (byUid?.email && byUid.email.includes('@')) return byUid.email.trim();
+      }
+
+      const phoneKey = normalizePhoneKey(lookup.phone || '');
+      if (phoneKey) {
+        const byClientPhone = clientsRef.current.find(
+          (c) => normalizePhoneKey(c.phone) === phoneKey && c.email && c.email.includes('@')
+        );
+        if (byClientPhone?.email) return byClientPhone.email.trim();
+
+        const byProfilePhone = customerProfilesRef.current.find(
+          (p) => normalizePhoneKey(p.phone) === phoneKey && p.email && p.email.includes('@')
+        );
+        if (byProfilePhone?.email) return byProfilePhone.email.trim();
+      }
+
+      return '';
+    },
+    []
+  );
+
+  const dispatchAppointmentEmail = useCallback(
+    (
+      apt: Appointment,
+      event: CustomerEmailEventType,
+      extra?: {
+        explicitEmail?: string;
+        previousDate?: string;
+        previousTime?: string;
+        adminComment?: string;
+      }
+    ) => {
+      const to = resolveCustomerEmailForNotification({
+        explicitEmail: extra?.explicitEmail,
+        clientId: apt.clientId,
+        phone: apt.clientPhone,
+      });
+      if (!to) return;
+
+      const address = [apt.city, apt.district, apt.street, apt.apartment]
+        .map((part) => String(part || '').trim())
+        .filter(Boolean)
+        .join(', ');
+      const serviceLabel =
+        apt.serviceNames && apt.serviceNames.length > 0
+          ? apt.serviceNames.join(', ')
+          : 'მანიკური / პედიკური';
+      const timeLabel = isTimeUnknown(apt)
+        ? 'დრო დასაზუსტებელია'
+        : minutesToTime(apt.startMinutes);
+
+      notifyCustomerBookingEmail({
+        enabled: settingsRef.current.emailNotificationsEnabled !== false,
+        apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+        apiKey: settingsRef.current.waAvatarApiKey || '',
+        to,
+        name: apt.clientName,
+        event,
+        date: apt.date,
+        time: timeLabel,
+        service: serviceLabel,
+        address,
+        previousDate: extra?.previousDate,
+        previousTime: extra?.previousTime,
+        adminComment: extra?.adminComment,
+      });
+    },
+    [resolveCustomerEmailForNotification]
+  );
 
   const handleSaveHomeBase = async (home: HomeBaseConfig) => {
     persistSettingsChange({
@@ -2749,6 +2874,10 @@ function EkoNailsWorkspace() {
       options?: { updatedClient?: Client; toastOverride?: string }
     ) => {
       const uid = firebaseUser?.uid;
+      const prevAppointmentsSnapshot = appointmentsRef.current;
+      const prevApt = payload.isEdit
+        ? prevAppointmentsSnapshot.find((a) => a.id === payload.appointment.id)
+        : undefined;
       let savedApt: Appointment = {
         ...payload.appointment,
         ownerId: uid || payload.appointment.ownerId,
@@ -2860,6 +2989,72 @@ function EkoNailsWorkspace() {
         void saveAppointmentCloud(uid, savedApt, !payload.isEdit).catch(console.error);
       }
 
+      // Automatic silent customer email notifications (never blocks booking save)
+      const explicitClientEmail = options?.updatedClient?.email || payload.newClient?.email || '';
+      if (!payload.isEdit) {
+        dispatchAppointmentEmail(savedApt, 'confirmed', {
+          explicitEmail: explicitClientEmail,
+        });
+      } else {
+        const scheduleOrDetailsChanged =
+          !prevApt ||
+          prevApt.date !== savedApt.date ||
+          prevApt.startMinutes !== savedApt.startMinutes ||
+          Boolean(prevApt.timeUnknown) !== Boolean(savedApt.timeUnknown) ||
+          prevApt.serviceNames.join('|') !== savedApt.serviceNames.join('|') ||
+          prevApt.street !== savedApt.street ||
+          prevApt.district !== savedApt.district;
+        if (scheduleOrDetailsChanged) {
+          dispatchAppointmentEmail(savedApt, 'rescheduled', {
+            explicitEmail: explicitClientEmail,
+            previousDate: prevApt?.date,
+            previousTime: prevApt
+              ? isTimeUnknown(prevApt)
+                ? 'დრო დასაზუსტებელია'
+                : minutesToTime(prevApt.startMinutes)
+              : undefined,
+          });
+        }
+      }
+
+      if (payload.cascadeShifts && payload.cascadeShifts.length > 0) {
+        payload.cascadeShifts.forEach((shift) => {
+          const orig = prevAppointmentsSnapshot.find((a) => a.id === shift.appointmentId);
+          if (!orig) return;
+          dispatchAppointmentEmail(
+            { ...orig, startMinutes: shift.newStartMinutes },
+            'rescheduled',
+            {
+              previousDate: orig.date,
+              previousTime: isTimeUnknown(orig)
+                ? 'დრო დასაზუსტებელია'
+                : minutesToTime(orig.startMinutes),
+            }
+          );
+        });
+      }
+
+      if (payload.moveNextToDate) {
+        const orig = prevAppointmentsSnapshot.find(
+          (a) => a.id === payload.moveNextToDate!.appointmentId
+        );
+        if (orig) {
+          dispatchAppointmentEmail({ ...orig, date: payload.moveNextToDate.newDate }, 'rescheduled', {
+            previousDate: orig.date,
+            previousTime: isTimeUnknown(orig)
+              ? 'დრო დასაზუსტებელია'
+              : minutesToTime(orig.startMinutes),
+          });
+        }
+      }
+
+      if (payload.unscheduleNextId) {
+        const removed = prevAppointmentsSnapshot.find((a) => a.id === payload.unscheduleNextId);
+        if (removed) {
+          dispatchAppointmentEmail(removed, 'cancelled');
+        }
+      }
+
       setSelectedDate(savedApt.date);
       setIsBookingOpen(false);
       setEditingAppointment(null);
@@ -2872,7 +3067,7 @@ function EkoNailsWorkspace() {
         );
       }
     },
-    [firebaseUser, settings.autoReminders, settings.ownerId, showToast]
+    [dispatchAppointmentEmail, firebaseUser, settings.autoReminders, settings.ownerId, showToast]
   );
 
   const proceedBookingSave = useCallback(
@@ -2966,6 +3161,7 @@ function EkoNailsWorkspace() {
         if (firebaseUser) {
           void deleteAppointmentCloud(firebaseUser.uid, apt.id).catch(console.error);
         }
+        dispatchAppointmentEmail(apt, 'cancelled');
         showToast('ვიზიტი წაიშალა', 'info');
       },
     });
@@ -3573,30 +3769,18 @@ function EkoNailsWorkspace() {
     ]
   );
 
-  const handleSendAssistantMessage = useCallback(
-    async (rawText: string, attachedFiles?: ChatAttachment[]) => {
-      const text = rawText.trim();
-      const safeAttachments = attachedFiles || [];
+  const executeAssistantRequest = useCallback(
+    async (params: {
+      text: string;
+      safeAttachments: ChatAttachment[];
+      prevHistory: AssistantMessage[];
+    }) => {
+      const { text, safeAttachments, prevHistory } = params;
       const firstImageUrl = safeAttachments.find((a) => a.kind === 'image' && a.dataUrl)?.dataUrl;
-      if (!text && safeAttachments.length === 0) return;
 
-      const userMsg: AssistantMessage = {
-        id: `msg-u-${Date.now()}`,
-        role: 'user',
-        text:
-          text ||
-          (firstImageUrl
-            ? 'მიმაგრებული ფოტო'
-            : `მიმაგრებული ფაილი (${safeAttachments.map((a) => a.name).join(', ')})`),
-        imagePreviewUrl: firstImageUrl,
-        attachments: safeAttachments.length > 0 ? safeAttachments : undefined,
-        createdAt: new Date().toISOString(),
-      };
-
-      const prevHistory = assistantMessages;
-      setAssistantMessages((prev) => [...prev, userMsg]);
       setAssistantLoading(true);
       setAssistantError(null);
+      setLastFailedAssistantRequest(null);
 
       try {
         const now = new Date();
@@ -3656,6 +3840,11 @@ function EkoNailsWorkspace() {
           handleExecuteAssistantAction(res.action);
         }
       } catch (err) {
+        setLastFailedAssistantRequest({
+          text,
+          attachments: safeAttachments,
+          history: prevHistory,
+        });
         setAssistantError(
           err instanceof Error ? err.message : 'AI ასისტენტთან დაკავშირება ვერ მოხერხდა.'
         );
@@ -3663,8 +3852,49 @@ function EkoNailsWorkspace() {
         setAssistantLoading(false);
       }
     },
-    [assistantMessages, handleExecuteAssistantAction]
+    [handleExecuteAssistantAction]
   );
+
+  const handleSendAssistantMessage = useCallback(
+    async (rawText: string, attachedFiles?: ChatAttachment[]) => {
+      const text = rawText.trim();
+      const safeAttachments = attachedFiles || [];
+      const firstImageUrl = safeAttachments.find((a) => a.kind === 'image' && a.dataUrl)?.dataUrl;
+      if (!text && safeAttachments.length === 0) return;
+
+      const userMsg: AssistantMessage = {
+        id: `msg-u-${Date.now()}`,
+        role: 'user',
+        text:
+          text ||
+          (firstImageUrl
+            ? 'მიმაგრებული ფოტო'
+            : `მიმაგრებული ფაილი (${safeAttachments.map((a) => a.name).join(', ')})`),
+        imagePreviewUrl: firstImageUrl,
+        attachments: safeAttachments.length > 0 ? safeAttachments : undefined,
+        createdAt: new Date().toISOString(),
+      };
+
+      const prevHistory = assistantMessages;
+      setAssistantMessages((prev) => [...prev, userMsg]);
+
+      await executeAssistantRequest({
+        text,
+        safeAttachments,
+        prevHistory,
+      });
+    },
+    [assistantMessages, executeAssistantRequest]
+  );
+
+  const handleRetryAssistantMessage = useCallback(async () => {
+    if (!lastFailedAssistantRequest || assistantLoading) return;
+    await executeAssistantRequest({
+      text: lastFailedAssistantRequest.text,
+      safeAttachments: lastFailedAssistantRequest.attachments,
+      prevHistory: lastFailedAssistantRequest.history,
+    });
+  }, [lastFailedAssistantRequest, assistantLoading, executeAssistantRequest]);
 
   const handleApproveAssistantCmsDraft = useCallback(
     async (messageId: string, draft: AiCmsDraft) => {
@@ -4600,6 +4830,20 @@ function EkoNailsWorkspace() {
       },
       onStatus: handleTelegramDeliveryStatus,
     });
+
+    notifyCustomerBookingEmail({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      to: created.userEmail,
+      name: created.customerName,
+      event: 'booking_created',
+      date: created.date,
+      time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
+      service: created.serviceName,
+      address: [created.city, created.district, created.address].filter(Boolean).join(', '),
+      adminComment: created.note,
+    });
   };
 
   const handleSubmitAiChatBooking = async (draft: PublicAiBookingDraft) => {
@@ -4658,6 +4902,20 @@ function EkoNailsWorkspace() {
       },
       onStatus: handleTelegramDeliveryStatus,
     });
+
+    notifyCustomerBookingEmail({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      to: created.userEmail,
+      name: created.customerName,
+      event: 'booking_created',
+      date: draft.date ? created.date : 'დასაზუსტებელია',
+      time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
+      service: created.serviceName,
+      address: [created.city, created.district, created.address].filter(Boolean).join(', '),
+      adminComment: combinedNote,
+    });
   };
 
   const handleCancelPublicBooking = async (booking: PublicBooking) => {
@@ -4677,6 +4935,23 @@ function EkoNailsWorkspace() {
         note: booking.note,
       },
       onStatus: handleTelegramDeliveryStatus,
+    });
+
+    notifyCustomerBookingEmail({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      to: resolveCustomerEmailForNotification({
+        explicitEmail: booking.userEmail,
+        userId: booking.userId,
+        phone: booking.customerPhone,
+      }),
+      name: booking.customerName,
+      event: 'cancelled',
+      date: booking.date,
+      time: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
+      service: booking.serviceName,
+      address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
     });
   };
 
@@ -4807,15 +5082,22 @@ function EkoNailsWorkspace() {
     }
 
     // Silent email notification hook (never blocks confirmation)
-    void notifyOrderEmail({
+    notifyCustomerBookingEmail({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: booking.userEmail || matchedProfile?.email || '',
+      to: resolveCustomerEmailForNotification({
+        explicitEmail: booking.userEmail || matchedProfile?.email,
+        clientId: matchedClient.id,
+        userId: booking.userId,
+        phone: booking.customerPhone,
+      }),
       name: booking.customerName,
-      status: 'confirmed',
+      event: 'confirmed',
       date: booking.date,
       time: isUnknownTime ? 'დრო დასაზუსტებელია' : booking.time,
       service: booking.serviceName,
+      address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
       adminComment: booking.adminComment || '',
     });
 
@@ -4832,15 +5114,21 @@ function EkoNailsWorkspace() {
       booking.userId && booking.userId !== 'guest'
         ? customerProfiles.find((p) => p.uid === booking.userId)
         : undefined;
-    void notifyOrderEmail({
+    notifyCustomerBookingEmail({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: booking.userEmail || matchedProfile?.email || '',
+      to: resolveCustomerEmailForNotification({
+        explicitEmail: booking.userEmail || matchedProfile?.email,
+        userId: booking.userId,
+        phone: booking.customerPhone,
+      }),
       name: booking.customerName,
-      status: 'rejected',
+      event: 'cancelled',
       date: booking.date,
       time: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
       service: booking.serviceName,
+      address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
       adminComment: cleanReason,
     });
     showToast(`„${booking.customerName}“-ის შეკვეთა უარყოფილია`, 'info');
@@ -4855,15 +5143,25 @@ function EkoNailsWorkspace() {
       booking.userId && booking.userId !== 'guest'
         ? customerProfiles.find((p) => p.uid === booking.userId)
         : undefined;
-    void notifyOrderEmail({
+    const nextEvent: CustomerEmailEventType =
+      patch.status === 'cancelled' || patch.status === 'rejected' ? 'cancelled' : 'rescheduled';
+    notifyCustomerBookingEmail({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: booking.userEmail || matchedProfile?.email || '',
+      to: resolveCustomerEmailForNotification({
+        explicitEmail: booking.userEmail || matchedProfile?.email,
+        userId: booking.userId,
+        phone: booking.customerPhone,
+      }),
       name: booking.customerName,
-      status: patch.status,
+      event: nextEvent,
       date: patch.date,
       time: patch.timeUnknown || !patch.time ? 'დრო დასაზუსტებელია' : patch.time,
       service: patch.serviceName,
+      address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
+      previousDate: booking.date,
+      previousTime: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
       adminComment: patch.adminComment,
     });
     showToast(`✓ „${booking.customerName}“-ის შეკვეთა დაკორექტირდა`);
@@ -5185,6 +5483,7 @@ function EkoNailsWorkspace() {
                 onUpdateRecurringInterval={handleUpdateRecurringInterval}
                 onUpdateWorkingHours={handleUpdateWorkingHours}
                 onUpdateWaAvatarConfig={handleUpdateWaAvatarConfig}
+                onUpdateEmailNotifications={handleUpdateEmailNotifications}
                 onChangeBackupFrequency={handleChangeBackupFrequency}
                 onBackupNowDrive={() => void handleBackupNowDrive()}
                 onRestoreDrive={() => void handleRestoreDrive()}
@@ -5435,9 +5734,11 @@ function EkoNailsWorkspace() {
         onlineCustomerUids={onlineCustomerUids}
         onUnreadCustomersCountChange={handleUnreadCustomersCountChange}
         onSendMessage={handleSendAssistantMessage}
+        onRetryLastMessage={lastFailedAssistantRequest ? handleRetryAssistantMessage : undefined}
         onClearChat={() => {
           setAssistantMessages([]);
           setAssistantError(null);
+          setLastFailedAssistantRequest(null);
         }}
         onExecuteAction={handleExecuteAssistantAction}
         onApproveCmsDraft={handleApproveAssistantCmsDraft}

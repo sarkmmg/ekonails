@@ -21,6 +21,7 @@ import {
   Minus,
   Paperclip,
   Pencil,
+  RotateCcw,
   Send,
   Settings,
   Smile,
@@ -50,6 +51,7 @@ import {
   extractFirstImageUrlFromText,
   getPortfolioCategoryLabel,
 } from '../utils/cmsUtils';
+import { CustomSelect } from './CustomSelect';
 import {
   MESSENGER_EMOJI_CATEGORIES,
   formatFileSizeKa,
@@ -87,6 +89,7 @@ export interface FloatingMessengerProps {
   onlineCustomerUids?: Set<string>;
   onUnreadCustomersCountChange?: (totalUnread: number, byUid: Record<string, number>) => void;
   onSendMessage: (text: string, attachments?: ChatAttachment[]) => Promise<void>;
+  onRetryLastMessage?: () => Promise<void> | void;
   onClearChat: () => void;
   onExecuteAction: (action: AssistantAction) => void;
   onApproveCmsDraft?: (messageId: string, draft: AiCmsDraft) => Promise<void>;
@@ -146,6 +149,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   onlineCustomerUids,
   onUnreadCustomersCountChange,
   onSendMessage,
+  onRetryLastMessage,
   onClearChat,
   onExecuteAction,
   onApproveCmsDraft,
@@ -915,19 +919,18 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                               className="w-full rounded-lg border border-outline bg-surface-variant px-2.5 py-1.5 text-xs font-bold text-on-surface"
                             />
                             {draft.kind === 'portfolio' && (
-                              <select
+                              <CustomSelect
+                                size="xs"
+                                ariaLabel="კატეგორია"
                                 value={draftEditCategory}
-                                onChange={(e) =>
-                                  setDraftEditCategory(e.target.value as PublicPortfolioCategory)
+                                onChange={(val) =>
+                                  setDraftEditCategory(val as PublicPortfolioCategory)
                                 }
-                                className="w-full rounded-lg border border-outline bg-surface-variant px-2.5 py-1.5 text-xs text-on-surface"
-                              >
-                                {PORTFOLIO_CATEGORIES.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.label}
-                                  </option>
-                                ))}
-                              </select>
+                                options={PORTFOLIO_CATEGORIES.map((c) => ({
+                                  value: c.id,
+                                  label: c.label,
+                                }))}
+                              />
                             )}
                             <textarea
                               rows={3}
@@ -1031,9 +1034,22 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
               )}
 
               {(error || localError) && (
-                <div className="p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-conflict" />
-                  <span className="break-words">{error || localError}</span>
+                <div className="p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-conflict" />
+                    <span className="break-words">{error || localError}</span>
+                  </div>
+                  {error && onRetryLastMessage && !isLoading && (
+                    <button
+                      type="button"
+                      onClick={() => void onRetryLastMessage()}
+                      data-testid="admin-ai-retry-btn"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-conflict px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-95 transition-all cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3 shrink-0" />
+                      <span>ხელახლა ცდა</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1259,7 +1275,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                 <div
                   ref={emojiPopoverRef}
                   data-testid="messenger-emoji-popover"
-                  className="absolute bottom-full left-2.5 right-2.5 mb-2 rounded-2xl border border-outline bg-surface-card shadow-xl p-3 space-y-2.5 z-30"
+                  className="absolute bottom-full left-2.5 right-2.5 mb-2 rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3 space-y-2.5 z-[9999]"
                 >
                   {MESSENGER_EMOJI_CATEGORIES.map((cat) => (
                     <div key={cat.id} className="space-y-1.5">

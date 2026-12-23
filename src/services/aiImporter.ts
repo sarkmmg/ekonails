@@ -2,6 +2,9 @@ import { ParsedNoteItem } from '../types';
 import { formatGeminiErrorKa, resolveGeminiClientApiKey } from '../utils/assistantContext';
 import { buildImporterSystemPrompt, parseGeminiImporterItems } from '../utils/importerParser';
 import {
+  GEMINI_REQUEST_TIMEOUT_MS,
+  fetchWithTimeout,
+  isTimeoutError,
   loadStoredGeminiModel,
   resolveGeminiModelChain,
   runWithGeminiModelFallback,
@@ -29,7 +32,7 @@ async function callImporterGeminiRest(params: {
   serviceCatalog: string[];
 }): Promise<
   | { ok: true; data: ParsedNoteItem[] }
-  | { ok: false; status: number | null; detail: string }
+  | { ok: false; status: number | null; detail: string; code?: string }
 > {
   const { apiKey, model, text, todayIso, serviceCatalog } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -38,29 +41,35 @@ async function callImporterGeminiRest(params: {
 
   let response: Response;
   try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: buildImporterSystemPrompt(todayIso, serviceCatalog) }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text }],
+    response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: buildImporterSystemPrompt(todayIso, serviceCatalog) }],
           },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+      GEMINI_REQUEST_TIMEOUT_MS
+    );
   } catch (err) {
+    const timedOut = isTimeoutError(err);
     return {
       ok: false,
-      status: null,
+      status: timedOut ? 408 : null,
+      code: timedOut ? 'TIMEOUT' : 'NETWORK',
       detail: err instanceof Error ? err.message : 'ინტერნეტთან კავშირი გაწყდა',
     };
   }
@@ -133,7 +142,7 @@ export async function parseNotesDirectWithGemini(params: {
         serviceCatalog,
       }),
     modelChain,
-    { logPrefix: 'AiImporterDirect' }
+    { logPrefix: 'AiImporterDirect', apiKey }
   );
 
   if (result.ok) {
