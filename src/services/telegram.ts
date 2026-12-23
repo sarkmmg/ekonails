@@ -53,15 +53,30 @@ export function saveLocalLastTelegramStatus(status: TelegramDeliveryStatus): voi
   }
 }
 
-function resolveTelegramApiBase(waAvatarApiUrl?: string): string {
+const TELEGRAM_MAX_ATTEMPTS = 3;
+const TELEGRAM_RETRY_DELAY_MS = 2_500;
+const TELEGRAM_TIMEOUT_MS = 20_000;
+
+function isLocalhostUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(url);
+}
+
+function isRunningOnPublicOrigin(): boolean {
+  if (typeof window === 'undefined' || !window.location?.hostname) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host !== 'localhost' && host !== '127.0.0.1' && host !== '0.0.0.0';
+}
+
+export function resolveTelegramApiBase(waAvatarApiUrl?: string): string {
+  const runningPublic = isRunningOnPublicOrigin();
   const cleaned = String(waAvatarApiUrl || '').trim().replace(/\/+$/, '');
-  if (cleaned && /^https?:\/\//i.test(cleaned)) {
+  if (cleaned && /^https?:\/\//i.test(cleaned) && !(runningPublic && isLocalhostUrl(cleaned))) {
     return cleaned;
   }
   const envUrl = String(import.meta.env.VITE_WA_AVATAR_API_URL || '')
     .trim()
     .replace(/\/+$/, '');
-  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+  if (envUrl && /^https?:\/\//i.test(envUrl) && !(runningPublic && isLocalhostUrl(envUrl))) {
     return envUrl;
   }
   return DEFAULT_BACKEND_API_URL;
@@ -75,29 +90,53 @@ function resolveTelegramApiKey(waAvatarApiKey?: string): string {
 }
 
 function isRetryableHttpStatus(status: number): boolean {
-  return status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
+  return (
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  );
 }
 
-async function postTelegramNotifyOnce(
-  endpoint: string,
-  apiKey: string,
-  payload: Record<string, unknown>
-): Promise<{
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+interface TelegramPostAttemptResult {
   ok: boolean;
   skipped: boolean;
+  sent?: number;
   httpStatus?: number;
   reason: string;
   retryable: boolean;
-}> {
+}
+
+async function postTelegramJsonOnce(
+  endpoint: string,
+  apiKey: string,
+  payload: Record<string, unknown>,
+  timeoutMs = TELEGRAM_TIMEOUT_MS
+): Promise<TelegramPostAttemptResult> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timerId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
-      keepalive: true,
       headers: {
         'Content-Type': 'application/json',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
 
     const json = (await res.json().catch(() => null)) as {
@@ -136,6 +175,7 @@ async function postTelegramNotifyOnce(
     return {
       ok: true,
       skipped: false,
+      sent: sentCount,
       httpStatus: res.status,
       reason:
         sentCount !== undefined
@@ -144,19 +184,61 @@ async function postTelegramNotifyOnce(
       retryable: false,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'ქსელური შეცდომა';
+    const rawMsg = err instanceof Error ? err.message : 'ქსელური შეცდომა';
+    const reason = timedOut
+      ? `მოთხოვნის დრო ამოიწურა (${Math.round(timeoutMs / 1000)} წმ)`
+      : `კავშირის შეცდომა: ${rawMsg}`;
     return {
       ok: false,
       skipped: false,
-      reason: `კავშირის შეცდომა: ${msg}`.slice(0, 240),
+      reason: reason.slice(0, 240),
       retryable: true,
     };
+  } finally {
+    clearTimeout(timerId);
   }
+}
+
+async function postTelegramWithRetry(
+  endpoint: string,
+  apiKey: string,
+  payload: Record<string, unknown>,
+  options?: {
+    maxAttempts?: number;
+    retryDelayMs?: number;
+    timeoutMs?: number;
+  }
+): Promise<TelegramPostAttemptResult> {
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? TELEGRAM_MAX_ATTEMPTS);
+  const retryDelayMs = Math.max(0, options?.retryDelayMs ?? TELEGRAM_RETRY_DELAY_MS);
+  const timeoutMs = Math.max(1000, options?.timeoutMs ?? TELEGRAM_TIMEOUT_MS);
+
+  let lastResult: TelegramPostAttemptResult = {
+    ok: false,
+    skipped: false,
+    reason: 'Telegram სერვერთან დაკავშირება ვერ მოხერხდა.',
+    retryable: true,
+  };
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    lastResult = await postTelegramJsonOnce(endpoint, apiKey, payload, timeoutMs);
+    if (lastResult.ok || !lastResult.retryable || attempt >= maxAttempts) {
+      return lastResult;
+    }
+    console.info(
+      `[Telegram] attempt ${attempt}/${maxAttempts} failed (${lastResult.reason}) -> retrying in ${retryDelayMs}ms`
+    );
+    await waitMs(retryDelayMs);
+  }
+
+  return lastResult;
 }
 
 /**
  * Reliable non-blocking Telegram notification to the Render backend (/telegram/notify)
- * with `keepalive: true`, automatic 1x cold-start retry, and diagnostic status logging.
+ * with automatic retry (up to 3 total attempts, 2.5s delay, 20s timeout per attempt).
+ * Always sends unconditionally — the Render backend reads botToken & chatIds via Admin SDK,
+ * even when public website visitors cannot read admin-only `config/telegram` in Firestore.
  */
 export async function notifyTelegramEvent(params: {
   event: TelegramEventKey;
@@ -182,11 +264,7 @@ export async function notifyTelegramEvent(params: {
     },
   };
 
-  let attempt = await postTelegramNotifyOnce(endpoint, apiKey, payload);
-  if (!attempt.ok && attempt.retryable) {
-    await new Promise((resolve) => window.setTimeout(resolve, 2200));
-    attempt = await postTelegramNotifyOnce(endpoint, apiKey, payload);
-  }
+  const attempt = await postTelegramWithRetry(endpoint, apiKey, payload);
 
   const status: TelegramDeliveryStatus = {
     ok: attempt.ok,
@@ -205,7 +283,7 @@ export async function notifyTelegramEvent(params: {
   }
 
   if (!status.ok) {
-    console.warn('[Telegram] notify failed:', status);
+    console.warn('[Telegram] notify failed after retries:', status);
   }
   return status;
 }
@@ -384,81 +462,59 @@ export async function sendTelegramTestMessage(params: {
     }
   }
 
-  try {
-    const res = await fetch(`${baseUrl}/telegram/test`, {
-      method: 'POST',
-      keepalive: true,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(apiKey ? { 'x-api-key': apiKey } : {}),
-      },
-      body: JSON.stringify({
-        botToken: params.config.botToken.trim(),
-        chatIds,
-        template: params.config.template,
-      }),
-    });
+  const attempt = await postTelegramWithRetry(`${baseUrl}/telegram/test`, apiKey, {
+    botToken: params.config.botToken.trim(),
+    chatIds,
+    template: params.config.template,
+  });
 
-    const json = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      sent?: number;
-      error?: string;
-      message?: string;
-    } | null;
-
-    if (!res.ok || json?.ok === false) {
-      const errorMsg =
-        json?.error ||
-        json?.message ||
-        `სატესტო შეტყობინება ვერ გაიგზავნა (HTTP ${res.status}).`;
-      const failStatus: TelegramDeliveryStatus = {
-        ok: false,
-        skipped: false,
-        event: 'test',
-        httpStatus: res.status,
-        reason: String(errorMsg).slice(0, 240),
-        timestamp: new Date().toISOString(),
-      };
-      saveLocalLastTelegramStatus(failStatus);
+  if (!attempt.ok) {
+    const errorMsg =
+      attempt.reason ||
+      (typeof attempt.httpStatus === 'number'
+        ? `სატესტო შეტყობინება ვერ გაიგზავნა (HTTP ${attempt.httpStatus}).`
+        : 'Telegram სერვერთან დაკავშირება ვერ მოხერხდა.');
+    const failStatus: TelegramDeliveryStatus = {
+      ok: false,
+      skipped: false,
+      event: 'test',
+      ...(typeof attempt.httpStatus === 'number' ? { httpStatus: attempt.httpStatus } : {}),
+      reason: String(errorMsg).slice(0, 240),
+      timestamp: new Date().toISOString(),
+    };
+    saveLocalLastTelegramStatus(failStatus);
+    try {
       params.onStatus?.(failStatus);
-      return {
-        ok: false,
-        error: errorMsg,
-      };
+    } catch {
+      // Non-blocking status callback
     }
-
-    const okMsg =
-      typeof json?.sent === 'number'
-        ? `სატესტო შეტყობინება წარმატებით გაიგზავნა (${json.sent} მიმღებთან).`
-        : 'სატესტო შეტყობინება წარმატებით გაიგზავნა Telegram-ში!';
-    const okStatus: TelegramDeliveryStatus = {
-      ok: true,
-      skipped: false,
-      event: 'test',
-      httpStatus: res.status,
-      reason: okMsg.slice(0, 240),
-      timestamp: new Date().toISOString(),
-    };
-    saveLocalLastTelegramStatus(okStatus);
-    params.onStatus?.(okStatus);
-
-    return {
-      ok: true,
-      message: okMsg,
-    };
-  } catch {
-    const netStatus: TelegramDeliveryStatus = {
-      ok: false,
-      skipped: false,
-      event: 'test',
-      reason: 'Telegram სერვერთან დაკავშირება ვერ მოხერხდა.',
-      timestamp: new Date().toISOString(),
-    };
-    saveLocalLastTelegramStatus(netStatus);
-    params.onStatus?.(netStatus);
     return {
       ok: false,
-      error: 'Telegram სერვერთან დაკავშირება ვერ მოხერხდა.',
+      error: errorMsg,
     };
   }
+
+  const okMsg =
+    typeof attempt.sent === 'number'
+      ? `სატესტო შეტყობინება წარმატებით გაიგზავნა (${attempt.sent} მიმღებთან).`
+      : 'სატესტო შეტყობინება წარმატებით გაიგზავნა Telegram-ში!';
+  const okStatus: TelegramDeliveryStatus = {
+    ok: true,
+    skipped: false,
+    event: 'test',
+    ...(typeof attempt.httpStatus === 'number' ? { httpStatus: attempt.httpStatus } : {}),
+    reason: okMsg.slice(0, 240),
+    timestamp: new Date().toISOString(),
+  };
+  saveLocalLastTelegramStatus(okStatus);
+  try {
+    params.onStatus?.(okStatus);
+  } catch {
+    // Non-blocking status callback
+  }
+
+  return {
+    ok: true,
+    message: okMsg,
+  };
 }

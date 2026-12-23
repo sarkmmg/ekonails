@@ -950,7 +950,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
               return (
                 <article
                   key={svc.id}
-                  className={`flex flex-col justify-between gap-3 rounded-2xl border p-3 sm:p-4 transition-all duration-200 ${
+                  className={`min-w-0 overflow-hidden flex flex-col justify-between gap-3 rounded-2xl border p-3 sm:p-4 transition-all duration-200 ${
                     inCartQty > 0
                       ? 'border-[#9E2A4A]/60 dark:border-[#E598AC]/60 bg-[#FDF5F7] dark:bg-[#24181B] shadow-sm'
                       : 'border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#1B1614] hover:border-[#D3C4BC] dark:hover:border-[#4A3B35] hover:bg-white dark:hover:bg-[#221C19]'
@@ -958,25 +958,27 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 >
                   <div className="space-y-2.5 min-w-0">
                     <div className="flex items-start gap-2.5 min-w-0">
-                      <img
-                        src={resolveServiceThumbnail(svc)}
-                        alt={svc.name}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          const fallback = getDefaultServiceThumbnail(svc.id, svc.name);
-                          if (e.currentTarget.src !== fallback) {
-                            e.currentTarget.src = fallback;
-                          }
-                        }}
-                        className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-xl border border-[#E5D8D2] dark:border-[#3A302B] bg-[#F1EAE6] dark:bg-[#251F1C] object-cover shadow-xs"
-                      />
-                      <h3 className="min-w-0 text-[13px] sm:text-sm font-bold leading-snug text-[#1E1B1E] dark:text-[#F5EFEA] line-clamp-2">
+                      <div className="w-14 h-14 shrink-0 overflow-hidden rounded-xl ring-1 ring-[#E5D8D2] dark:ring-[#3A302B] shadow-xs">
+                        <img
+                          src={resolveServiceThumbnail(svc)}
+                          alt={svc.name}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const fallback = getDefaultServiceThumbnail(svc.id, svc.name);
+                            if (e.currentTarget.src !== fallback) {
+                              e.currentTarget.src = fallback;
+                            }
+                          }}
+                          className="block w-14 h-14 object-cover object-center shrink-0 rounded-xl"
+                        />
+                      </div>
+                      <h3 className="flex-1 min-w-0 break-words [overflow-wrap:anywhere] text-[13px] sm:text-sm font-bold leading-tight text-[#1E1B1E] dark:text-[#F5EFEA] line-clamp-2">
                         {svc.name}
                       </h3>
                     </div>
 
-                    <p className="text-[11px] sm:text-xs leading-relaxed text-[#756A6F] dark:text-[#C2B3AA] line-clamp-2">
+                    <p className="min-w-0 break-words text-[11px] sm:text-xs leading-relaxed text-[#756A6F] dark:text-[#C2B3AA] line-clamp-2">
                       {description}
                     </p>
                   </div>

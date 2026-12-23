@@ -18,6 +18,7 @@ import {
   Car,
   Bot,
   Globe,
+  ExternalLink,
 } from 'lucide-react';
 import { SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
@@ -301,6 +302,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
     active: boolean;
     onClick: () => void;
     badgeCount?: number;
+    isExternal?: boolean;
   }> = [
     {
       key: 'schedule',
@@ -344,6 +346,28 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
       active: !isSettingsOpen && activeTab === 'site_cms',
       onClick: wrap(() => onSelectTab('site_cms')),
       badgeCount: counts.pendingSiteBookings || 0,
+    },
+    {
+      key: 'view_public_site',
+      label: 'საიტის ნახვა',
+      icon: Globe,
+      active: false,
+      isExternal: true,
+      onClick: wrap(() => {
+        const publicSiteUrl = 'https://ekonails.onrender.com';
+        if (isNativePlatformSafe()) {
+          const opened = window.open(publicSiteUrl, '_blank', 'noopener,noreferrer');
+          if (!opened) {
+            window.open(publicSiteUrl, '_system', 'noopener,noreferrer');
+          }
+          return;
+        }
+        if (onOpenPublicWebsite) {
+          onOpenPublicWebsite();
+        } else {
+          window.open(publicSiteUrl, '_blank', 'noopener,noreferrer');
+        }
+      }),
     },
   ];
 
@@ -471,6 +495,8 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
                   <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shrink-0">
                     {item.badgeCount}
                   </span>
+                ) : item.isExternal ? (
+                  <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
                 ) : null}
               </button>
             );

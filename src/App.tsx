@@ -545,6 +545,8 @@ function EkoNailsWorkspace() {
   // Public Website vs Private Admin App routing & Multi-Admin state
   const [webViewMode, setWebViewMode] = useState<'public' | 'admin'>('public');
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
+  const isAdminUserRef = useRef<boolean>(false);
+  isAdminUserRef.current = isAdminUser;
   const [adminAccessResolved, setAdminAccessResolved] = useState<boolean>(() => !isNativeApp);
   const [adminEmails, setAdminEmails] = useState<string[]>([]);
   const [publicPortfolio, setPublicPortfolio] = useState<PublicPortfolioItem[]>([]);
@@ -575,7 +577,7 @@ function EkoNailsWorkspace() {
   );
   const handleTelegramDeliveryStatus = useCallback((status: TelegramDeliveryStatus) => {
     setLastTelegramStatus(status);
-    if (getCurrentFirebaseUser()) {
+    if (getCurrentFirebaseUser() && isAdminUserRef.current) {
       void saveTelegramDeliveryStatusCloud(status);
     }
   }, []);
@@ -4794,7 +4796,7 @@ function EkoNailsWorkspace() {
     }
 
     const created = await createPublicBookingCloud({
-      id: `pbook-${Date.now()}`,
+      id: `pbook-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userId,
       userEmail,
       customerName,
@@ -4814,6 +4816,7 @@ function EkoNailsWorkspace() {
       isGuest: !firebaseUser,
     });
 
+    // Always notify Render backend in background (fire-and-forget) regardless of client Firestore config/telegram read permissions
     void notifyTelegramEvent({
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
@@ -4829,7 +4832,7 @@ function EkoNailsWorkspace() {
         note: created.note,
       },
       onStatus: handleTelegramDeliveryStatus,
-    });
+    }).catch(() => {});
 
     notifyCustomerBookingEmail({
       enabled: settingsRef.current.emailNotificationsEnabled !== false,
@@ -4866,7 +4869,7 @@ function EkoNailsWorkspace() {
     const combinedNote = [draft.note.trim(), dateTbdSuffix].filter(Boolean).join(' · ');
 
     const created = await createPublicBookingCloud({
-      id: `pbook-ai-${Date.now()}`,
+      id: `pbook-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userId: firebaseUser ? firebaseUser.uid : 'guest',
       userEmail: firebaseUser?.email || '',
       customerName: cleanName,
@@ -4886,6 +4889,7 @@ function EkoNailsWorkspace() {
     });
 
     const telegramNote = combinedNote ? `[AI ჩატიდან] ${combinedNote}` : '[AI ჩატიდან]';
+    // Always notify Render backend in background (fire-and-forget) regardless of client Firestore config/telegram read permissions
     void notifyTelegramEvent({
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
@@ -4901,7 +4905,7 @@ function EkoNailsWorkspace() {
         note: telegramNote,
       },
       onStatus: handleTelegramDeliveryStatus,
-    });
+    }).catch(() => {});
 
     notifyCustomerBookingEmail({
       enabled: settingsRef.current.emailNotificationsEnabled !== false,
@@ -5643,7 +5647,20 @@ function EkoNailsWorkspace() {
                 setAssistantPrefill({ text: promptText, nonce: Date.now() });
                 setIsAssistantOpen(true);
               }}
-              onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
+              onOpenPublicWebsite={
+                !isNativeApp
+                  ? () => setWebViewMode('public')
+                  : () => {
+                      const opened = window.open(
+                        'https://ekonails.onrender.com',
+                        '_blank',
+                        'noopener,noreferrer'
+                      );
+                      if (!opened) {
+                        window.open('https://ekonails.onrender.com', '_system', 'noopener,noreferrer');
+                      }
+                    }
+              }
             />
           ) : (
             <AnalyticsView appointments={appointments} settings={settings} />
