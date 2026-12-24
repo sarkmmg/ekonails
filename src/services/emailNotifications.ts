@@ -121,69 +121,86 @@ export function buildCustomerEmailTemplate(params: {
 
   let subject = 'ეკოNail — შეტყობინება ვიზიტის შესახებ';
   let badgeText = 'დადასტურებულია';
-  let badgeBg = '#EAF5EE';
-  let badgeColor = '#1E4A33';
+  let badgeBg = 'rgba(34,197,94,0.16)';
+  let badgeColor = '#86EFAC';
+  let badgeBorder = 'rgba(34,197,94,0.32)';
   let heading = 'თქვენი ვიზიტი დადასტურებულია';
   let intro = `გამარჯობა, ${safeName}! მოხარული ვართ გაცნობოთ, რომ თქვენი ვიზიტი წარმატებით დაიგეგმა.`;
 
   if (params.event === 'booking_created') {
     subject = `ეკოNail — ჩაწერის მოთხოვნა მიღებულია (${dateLabel})`;
     badgeText = 'მოთხოვნა მიღებულია';
-    badgeBg = '#F9EDE9';
-    badgeColor = '#8A4436';
+    badgeBg = 'rgba(217,119,87,0.18)';
+    badgeColor = '#F7B79F';
+    badgeBorder = 'rgba(217,119,87,0.35)';
     heading = 'თქვენი ჩაწერის მოთხოვნა მიღებულია';
     intro = `გამარჯობა, ${safeName}! მადლობა ჩაწერისთვის. თქვენი განაცხადი მიღებულია და მალე დაგიდასტურებთ ვიზიტის დეტალებს.`;
   } else if (params.event === 'confirmed') {
     subject = `ეკოNail — ვიზიტი დადასტურებულია (${dateLabel})`;
     badgeText = 'ვიზიტი დადასტურებულია';
-    badgeBg = '#EAF5EE';
-    badgeColor = '#1E4A33';
+    badgeBg = 'rgba(34,197,94,0.16)';
+    badgeColor = '#86EFAC';
+    badgeBorder = 'rgba(34,197,94,0.32)';
     heading = 'თქვენი ვიზიტი დადასტურებულია';
     intro = `გამარჯობა, ${safeName}! თქვენი ჩაწერა „ეკოNail“-ში წარმატებით დადასტურდა. გელოდებით შეთანხმებულ დროს!`;
   } else if (params.event === 'rescheduled') {
     subject = `ეკოNail — ვიზიტის დრო განახლდა (${dateLabel})`;
     badgeText = 'ვიზიტი განახლდა';
-    badgeBg = '#FDF3E6';
-    badgeColor = '#6B3C0A';
+    badgeBg = 'rgba(245,158,11,0.16)';
+    badgeColor = '#FCD34D';
+    badgeBorder = 'rgba(245,158,11,0.32)';
     heading = 'თქვენი ვიზიტის დეტალები შეიცვალა';
     intro = `გამარჯობა, ${safeName}! გაცნობებთ, რომ თქვენი ვიზიტის დრო ან დეტალები განახლდა. იხილეთ ახალი განრიგი ქვემოთ:`;
   } else if (params.event === 'cancelled') {
     subject = `ეკოNail — ვიზიტი გაუქმებულია (${dateLabel})`;
     badgeText = 'ვიზიტი გაუქმებულია';
-    badgeBg = '#FCECEC';
-    badgeColor = '#781D1D';
+    badgeBg = 'rgba(239,68,68,0.16)';
+    badgeColor = '#FCA5A5';
+    badgeBorder = 'rgba(239,68,68,0.32)';
     heading = 'თქვენი ვიზიტი გაუქმებულია';
     intro = `გამარჯობა, ${safeName}! გაცნობებთ, რომ ქვემოთ მითითებული ვიზიტი გაუქმებულია. სასურველ დროს შეგიძლიათ ხელახლა ჩაეწეროთ ჩვენს საიტზე.`;
   }
 
+  const renderDetailRow = (
+    label: string,
+    value: string,
+    options?: { strikethrough?: boolean }
+  ): string => {
+    const valueColor = options?.strikethrough ? '#a1a1aa' : '#f4f4f5';
+    const valueWeight = options?.strikethrough ? '500' : '600';
+    const textDecoration = options?.strikethrough ? 'text-decoration:line-through;' : '';
+    return `<tr>
+      <td style="width:100%;padding:10px 0;text-align:left;border-bottom:1px solid rgba(255,255,255,0.08);">
+        <div style="font-size:12px;color:#a1a1aa;margin-bottom:3px;line-height:1.35;">${escapeHtml(
+          label
+        )}</div>
+        <div style="font-size:15px;font-weight:${valueWeight};color:${valueColor};line-height:1.45;word-break:break-word;${textDecoration}">${escapeHtml(
+          value
+        )}</div>
+      </td>
+    </tr>`;
+  };
+
+  const prevScheduleValue = [
+    params.previousDate ? formatGeorgianDateLabel(params.previousDate) : '',
+    params.previousTime || '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   const prevScheduleRow =
-    params.event === 'rescheduled' && (params.previousDate || params.previousTime)
-      ? `<tr>
-          <td style="padding:8px 0;color:#756A6F;font-size:13px;border-bottom:1px solid #EFE9E5;">წინა დრო</td>
-          <td style="padding:8px 0;color:#8A7D82;font-size:13px;text-align:right;text-decoration:line-through;border-bottom:1px solid #EFE9E5;">${escapeHtml(
-            [
-              params.previousDate ? formatGeorgianDateLabel(params.previousDate) : '',
-              params.previousTime || '',
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          )}</td>
-        </tr>`
+    params.event === 'rescheduled' && prevScheduleValue
+      ? renderDetailRow('წინა დრო', prevScheduleValue, { strikethrough: true })
       : '';
 
-  const addressRow = addressLabel
-    ? `<tr>
-        <td style="padding:8px 0;color:#756A6F;font-size:13px;border-bottom:1px solid #EFE9E5;">მისამართი</td>
-        <td style="padding:8px 0;color:#1E1B1E;font-size:13px;font-weight:600;text-align:right;border-bottom:1px solid #EFE9E5;">${escapeHtml(
-          addressLabel
-        )}</td>
-      </tr>`
-    : '';
+  const addressRow = addressLabel ? renderDetailRow('მისამართი', addressLabel) : '';
 
   const commentBlock = commentLabel
-    ? `<div style="margin-top:16px;padding:12px 14px;background-color:#FAF8F6;border-left:3px solid #9E2A4A;border-radius:8px;">
-        <div style="font-size:12px;font-weight:700;color:#9E2A4A;margin-bottom:4px;">შენიშვნა:</div>
-        <div style="font-size:13px;line-height:1.55;color:#473E42;">${escapeHtml(commentLabel)}</div>
+    ? `<div style="margin-top:16px;padding:12px 14px;background-color:#241E21;border-left:3px solid #9E2A4A;border-radius:8px;text-align:left;">
+        <div style="font-size:12px;font-weight:700;color:#F4A7BC;margin-bottom:4px;">შენიშვნა:</div>
+        <div style="font-size:13.5px;line-height:1.55;color:#E4E4E7;word-break:break-word;">${escapeHtml(
+          commentLabel
+        )}</div>
       </div>`
     : '';
 
@@ -194,61 +211,46 @@ export function buildCustomerEmailTemplate(params: {
     <meta name="viewport" content="width=device-width,initial-scale=1.0" />
     <title>${escapeHtml(subject)}</title>
   </head>
-  <body style="margin:0;padding:0;background-color:#FAF8F6;font-family:'Noto Sans Georgian',Arial,Helvetica,sans-serif;color:#1E1B1E;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#FAF8F6;padding:24px 12px;">
+  <body style="margin:0;padding:0;background-color:#110F10;font-family:'Noto Sans Georgian',Arial,Helvetica,sans-serif;color:#f4f4f5;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#110F10;padding:16px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border:1px solid #EAE3DF;border-radius:18px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;background-color:#1B1719;border:1px solid rgba(255,255,255,0.09);border-radius:18px;overflow:hidden;">
             <tr>
-              <td style="background:linear-gradient(135deg,#9E2A4A 0%,#7C213B 100%);padding:22px 24px;text-align:left;">
+              <td style="background:linear-gradient(135deg,#9E2A4A 0%,#7C213B 100%);background-color:#8E2542;padding:20px;text-align:left;">
                 <div style="font-size:20px;font-weight:700;color:#FFFFFF;letter-spacing:0.2px;">ეკოNail</div>
                 <div style="font-size:12px;color:#F8DCE4;margin-top:3px;">მანიკური და პედიკური გამოძახებით</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:24px;">
-                <div style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:${badgeBg};color:${badgeColor};font-size:12px;font-weight:700;margin-bottom:14px;">
+              <td style="padding:20px;text-align:left;">
+                <div style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:${badgeBg};color:${badgeColor};border:1px solid ${badgeBorder};font-size:12px;font-weight:700;margin-bottom:14px;">
                   ${escapeHtml(badgeText)}
                 </div>
-                <h1 style="margin:0 0 10px 0;font-size:19px;line-height:1.35;color:#1E1B1E;font-weight:700;">
+                <h1 style="margin:0 0 10px 0;font-size:19px;line-height:1.35;color:#f4f4f5;font-weight:700;word-break:break-word;">
                   ${escapeHtml(heading)}
                 </h1>
-                <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#574E52;">
+                <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#d4d4d8;">
                   ${intro}
                 </p>
 
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #EFE9E5;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;border-top:1px solid rgba(255,255,255,0.08);">
                   ${prevScheduleRow}
-                  <tr>
-                    <td style="padding:8px 0;color:#756A6F;font-size:13px;border-bottom:1px solid #EFE9E5;">პროცედურა</td>
-                    <td style="padding:8px 0;color:#1E1B1E;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #EFE9E5;">${escapeHtml(
-                      serviceLabel
-                    )}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:8px 0;color:#756A6F;font-size:13px;border-bottom:1px solid #EFE9E5;">თარიღი</td>
-                    <td style="padding:8px 0;color:#1E1B1E;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #EFE9E5;">${escapeHtml(
-                      dateLabel
-                    )}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:8px 0;color:#756A6F;font-size:13px;border-bottom:1px solid #EFE9E5;">დრო</td>
-                    <td style="padding:8px 0;color:#9E2A4A;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #EFE9E5;">${escapeHtml(
-                      timeLabel
-                    )}</td>
-                  </tr>
+                  ${renderDetailRow('პროცედურა', serviceLabel)}
+                  ${renderDetailRow('თარიღი', dateLabel)}
+                  ${renderDetailRow('დრო', timeLabel)}
                   ${addressRow}
                 </table>
 
                 ${commentBlock}
 
-                <p style="margin:20px 0 0 0;font-size:12.5px;line-height:1.55;color:#756A6F;">
+                <p style="margin:18px 0 0 0;font-size:12.5px;line-height:1.55;color:#a1a1aa;">
                   კითხვების ან ცვლილებების შემთხვევაში შეგიძლიათ დაგვიკავშირდეთ ნებისმიერ დროს.
                 </p>
               </td>
             </tr>
             <tr>
-              <td style="background-color:#FAF8F6;border-top:1px solid #EFE9E5;padding:14px 24px;text-align:center;font-size:11.5px;color:#8A7D82;">
+              <td style="background-color:#151213;border-top:1px solid rgba(255,255,255,0.08);padding:14px 20px;text-align:center;font-size:11.5px;color:#a1a1aa;">
                 © ${new Date().getFullYear()} ეკოNail · მანიკური და პედიკური გამოძახებით
               </td>
             </tr>

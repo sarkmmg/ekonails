@@ -660,6 +660,8 @@ ${contextJson}`;
  * published posts, working hours, price visibility flag, and admin's public AI rules.
  * Uses sanitized contents and fallback chain: gemini-3.8-flash -> gemini-3.5-flash-lite (+ live auto-discovery).
  */
+let publicAiBillingCooldownUntil = 0;
+
 app.post('/api/public-ai/chat', async (req, res) => {
   const { message, history, publicContext, preferredModel } = req.body as {
     message?: string;
@@ -789,6 +791,51 @@ app.post('/api/public-ai/chat', async (req, res) => {
     .filter(Boolean)
     .join('\n\n');
 
+  const buildCatalogFallbackReply = () => {
+    const lowerMsg = trimmed.toLowerCase();
+    const asksServicesOrPrice =
+      /მომსახურებ|სერვის|ფას|ღირს|მანიკურ|პედიკურ|გელ|დაგრძელ|momsaxureb|servis|fas|girs|manikur|pedikur|gel/i.test(
+        lowerMsg
+      );
+    const asksHoursOrVisit =
+      /საათ|დრო|გრაფიკ|გამოძახებ|მუშაობ|უბან|მისამართ|saat|dro|grafik|gamodzax|mushaob|uban/i.test(
+        lowerMsg
+      );
+    const asksBooking =
+      /ჩაწერ|შეკვეთ|ვიზიტ|დაჯავშნ|ზარ|chawer|shekvet|vizit|dajavshn/i.test(lowerMsg);
+
+    const topServicesText = safeServices
+      .slice(0, 6)
+      .map((s) => {
+        const pricePart =
+          showPrices && typeof s.priceGel === 'number' && s.priceGel > 0 ? ` — ${s.priceGel} ₾` : '';
+        return `• ${s.name}${pricePart}`;
+      })
+      .join('\n');
+
+    if (asksServicesOrPrice && topServicesText) {
+      const priceNote = showPrices
+        ? 'სრული ჩამონათვალი იხილეთ საიტის „მომსახურებები“ სექციაში.'
+        : 'ზუსტ ფასს ეკო ინდივიდუალურად დაგიდასტურებთ დაკავშირებისას.';
+      return `ეკოNail გთავაზობთ მანიკურსა და პედიკურს ბინაზე გამოძახებით:\n${topServicesText}\n\n${priceNote} ჩასაწერად ისარგებლეთ „ონლაინ ჩაწერა“ სექციით ან მოგვწერეთ „ეკოსთან ჩატი“ ტაბიდან.`;
+    }
+    if (asksHoursOrVisit) {
+      return `ეკოNail მუშაობს გამოძახებით თბილისსა და რეგიონებში — სამუშაო საათებია ${workingHours}. სასურველი პროცედურისა და დროის შესარჩევად გამოიყენეთ საიტის „ონლაინ ჩაწერა“ სექცია ან პირდაპირ მიწერეთ ეკოს „ეკოსთან ჩატი“ ტაბიდან.`;
+    }
+    if (asksBooking) {
+      return `ჩაწერისთვის შეგიძლიათ აირჩიოთ სასურველი პროცედურა და თავისუფალი დრო საიტის „ონლაინ ჩაწერა“ სექციაში, ან პირდაპირ მოგვწეროთ თქვენი სახელი, ნომერი და სასურველი დრო „ეკოსთან ჩატი“ ტაბში (სამუშაო საათები: ${workingHours}).`;
+    }
+    return `გამარჯობა! ეკოNail გთავაზობთ მანიკურსა და პედიკურს გამოძახებით (სამუშაო საათები: ${workingHours}). პროცედურების ასარჩევად და ჩასაწერად ისარგებლეთ „ონლაინ ჩაწერა“ სექციით, ხოლო პირდაპირი კონსულტაციისთვის გადადით „ეკოსთან ჩატი“ ტაბზე.`;
+  };
+
+  if (Date.now() < publicAiBillingCooldownUntil) {
+    return res.status(200).json({
+      reply: buildCatalogFallbackReply(),
+      bookingDraft: null,
+      degraded: true,
+    });
+  }
+
   const fallbackResult = await runWithGeminiModelFallback(
     async (model) => {
       const rest = await callServerGeminiGenerateContent({
@@ -840,6 +887,7 @@ app.post('/api/public-ai/chat', async (req, res) => {
   );
 
   if (fallbackResult.ok) {
+    publicAiBillingCooldownUntil = 0;
     return res.json(fallbackResult.data);
   }
 
@@ -851,49 +899,11 @@ app.post('/api/public-ai/chat', async (req, res) => {
   const diagReason = String(fallbackResult.detail || 'უცნობი შეცდომა').replace(/\s+/g, ' ').trim().slice(0, 180);
 
   if (httpStatus === 402 || httpStatus === 429) {
-    console.info(`[PublicAiServer] Gemini upstream quota/billing limit (${diagCode}), serving catalog fallback:`, {
-      code: diagCode,
-      status: httpStatus,
-      model: fallbackResult.model,
-    });
-
-    const lowerMsg = trimmed.toLowerCase();
-    const asksServicesOrPrice =
-      /მომსახურებ|სერვის|ფას|ღირს|მანიკურ|პედიკურ|გელ|დაგრძელ|momsaxureb|servis|fas|girs|manikur|pedikur|gel/i.test(
-        lowerMsg
-      );
-    const asksHoursOrVisit =
-      /საათ|დრო|გრაფიკ|გამოძახებ|მუშაობ|უბან|მისამართ|saat|dro|grafik|gamodzax|mushaob|uban/i.test(
-        lowerMsg
-      );
-    const asksBooking =
-      /ჩაწერ|შეკვეთ|ვიზიტ|დაჯავშნ|ზარ|chawer|shekvet|vizit|dajavshn/i.test(lowerMsg);
-
-    const topServicesText = safeServices
-      .slice(0, 6)
-      .map((s) => {
-        const pricePart =
-          showPrices && typeof s.priceGel === 'number' && s.priceGel > 0 ? ` — ${s.priceGel} ₾` : '';
-        return `• ${s.name}${pricePart}`;
-      })
-      .join('\n');
-
-    let fallbackReply = '';
-    if (asksServicesOrPrice && topServicesText) {
-      const priceNote = showPrices
-        ? 'სრული ჩამონათვალი იხილეთ საიტის „მომსახურებები“ სექციაში.'
-        : 'ზუსტ ფასს ეკო ინდივიდუალურად დაგიდასტურებთ დაკავშირებისას.';
-      fallbackReply = `ეკოNail გთავაზობთ მანიკურსა და პედიკურს ბინაზე გამოძახებით:\n${topServicesText}\n\n${priceNote} ჩასაწერად ისარგებლეთ „ონლაინ ჩაწერა“ სექციით ან მოგვწერეთ „ეკოსთან ჩატი“ ტაბიდან.`;
-    } else if (asksHoursOrVisit) {
-      fallbackReply = `ეკოNail მუშაობს გამოძახებით თბილისსა და რეგიონებში — სამუშაო საათებია ${workingHours}. სასურველი პროცედურისა და დროის შესარჩევად გამოიყენეთ საიტის „ონლაინ ჩაწერა“ სექცია ან პირდაპირ მიწერეთ ეკოს „ეკოსთან ჩატი“ ტაბიდან.`;
-    } else if (asksBooking) {
-      fallbackReply = `ჩაწერისთვის შეგიძლიათ აირჩიოთ სასურველი პროცედურა და თავისუფალი დრო საიტის „ონლაინ ჩაწერა“ სექციაში, ან პირდაპირ მოგვწეროთ თქვენი სახელი, ნომერი და სასურველი დრო „ეკოსთან ჩატი“ ტაბში (სამუშაო საათები: ${workingHours}).`;
-    } else {
-      fallbackReply = `გამარჯობა! ეკოNail გთავაზობთ მანიკურსა და პედიკურს გამოძახებით (სამუშაო საათები: ${workingHours}). პროცედურების ასარჩევად და ჩასაწერად ისარგებლეთ „ონლაინ ჩაწერა“ სექციით, ხოლო პირდაპირი კონსულტაციისთვის გადადით „ეკოსთან ჩატი“ ტაბზე.`;
+    if (httpStatus === 402) {
+      publicAiBillingCooldownUntil = Date.now() + 60_000;
     }
-
     return res.status(200).json({
-      reply: fallbackReply,
+      reply: buildCatalogFallbackReply(),
       bookingDraft: null,
       degraded: true,
     });

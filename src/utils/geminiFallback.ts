@@ -167,7 +167,14 @@ export function isGeminiModelUnavailable(status: number | null, detail?: string)
   return /no longer available|not found|is not supported for generatecontent/i.test(text);
 }
 
+export function isGeminiBillingDepleted(status: number | null, detail?: string): boolean {
+  if (status !== 402) return false;
+  const text = String(detail || '');
+  return /prepayment|credits|billing/i.test(text);
+}
+
 export function shouldFallbackGeminiAttempt(status: number | null, detail?: string): boolean {
+  if (isGeminiBillingDepleted(status, detail)) return false;
   if (isGeminiModelUnavailable(status, detail)) return true;
   if (status === null || status === 0) return true; // transient network error
   if (status >= 500 && status <= 599) return true;
@@ -522,11 +529,14 @@ export async function runWithGeminiModelFallback<T>(
     const hasMoreModels = idx < effectiveModels.length - 1;
     const canFallback = shouldFallbackGeminiAttempt(result.status, result.detail);
 
-    const logFn = result.status === 402 || result.status === 429 ? console.info : console.error;
-    logFn(
-      `[${logPrefix}] model=${model} failed (${normalizedCode}): ${result.detail}` +
-        (canFallback && hasMoreModels ? ` -> trying next model` : '')
-    );
+    // Handled 402/429 upstream quota/billing limits are returned cleanly to callers
+    // without emitting error-pattern log lines on every request.
+    if (result.status !== 402 && result.status !== 429) {
+      console.error(
+        `[${logPrefix}] model=${model} failed (${normalizedCode}): ${result.detail}` +
+          (canFallback && hasMoreModels ? ` -> trying next model` : '')
+      );
+    }
 
     if (!canFallback) {
       return annotatedFailure;
@@ -588,11 +598,11 @@ export async function runWithGeminiModelFallback<T>(
             ? `HTTP ${retryResult.status}`
             : 'NETWORK');
 
-      const retryLogFn =
-        retryResult.status === 402 || retryResult.status === 429 ? console.info : console.error;
-      retryLogFn(
-        `[${logPrefix}] discovered model=${discoveredModel} failed (${normalizedCode}): ${retryResult.detail}`
-      );
+      if (retryResult.status !== 402 && retryResult.status !== 429) {
+        console.error(
+          `[${logPrefix}] discovered model=${discoveredModel} failed (${normalizedCode}): ${retryResult.detail}`
+        );
+      }
 
       return {
         ...retryResult,
