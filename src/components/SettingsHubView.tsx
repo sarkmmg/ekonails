@@ -806,7 +806,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
   const geminiModelDisplayLabel =
     normalizedGeminiModel === GEMINI_MODEL_AUTO
-      ? 'ავტომატური (gemini-3.8-flash ➔ 3.5-flash-lite)'
+      ? 'ავტომატური (gemini-3.5-flash-lite ➔ gemini-helium)'
       : normalizedGeminiModel;
   const activeGeminiChainLabel = resolveGeminiModelChain(normalizedGeminiModel).join(' ➔ ');
 
@@ -1946,7 +1946,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                         options={[
                           {
                             value: GEMINI_MODEL_AUTO,
-                            label: 'ავტომატური (gemini-3.8-flash ➔ 3.5-flash-lite)',
+                            label: 'ავტომატური (gemini-3.5-flash-lite ➔ gemini-helium)',
                           },
                           ...GEMINI_FALLBACK_MODELS.map((modelId) => ({
                             value: modelId,

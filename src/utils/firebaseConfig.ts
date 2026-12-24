@@ -58,7 +58,11 @@ export function resolveFirebaseConfig(
     const storageBucket = cleanEnvValue(env.VITE_FIREBASE_STORAGE_BUCKET) || undefined;
     const messagingSenderId = cleanEnvValue(env.VITE_FIREBASE_MESSAGING_SENDER_ID) || undefined;
     const appId = cleanEnvValue(env.VITE_FIREBASE_APP_ID);
-    const firestoreDatabaseId = cleanEnvValue(env.VITE_FIREBASE_DATABASE_ID) || '(default)';
+    const sameProjectAsFallback = !projectId || projectId === fallbackJson.projectId;
+    const firestoreDatabaseId =
+      cleanEnvValue(env.VITE_FIREBASE_DATABASE_ID) ||
+      (sameProjectAsFallback ? fallbackJson.firestoreDatabaseId : '') ||
+      '(default)';
 
     return {
       source: 'env',

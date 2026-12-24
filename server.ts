@@ -66,60 +66,79 @@ async function callServerGeminiGenerateContent(params: {
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(
-      endpoint,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents,
-          generationConfig: {
-            temperature,
-            ...(responseMimeType ? { responseMimeType } : {}),
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const startedAt = Date.now();
+    let response: Response;
+    try {
+      response = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'aistudio-build',
           },
-        }),
-      },
-      GEMINI_REQUEST_TIMEOUT_MS
-    );
-  } catch (err: unknown) {
-    const timedOut = isTimeoutError(err);
-    return {
-      ok: false,
-      status: timedOut ? 408 : null,
-      code: timedOut ? 'TIMEOUT' : 'NETWORK',
-      model,
-      detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
-    };
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            generationConfig: {
+              temperature,
+              ...(responseMimeType ? { responseMimeType } : {}),
+            },
+          }),
+        },
+        GEMINI_REQUEST_TIMEOUT_MS
+      );
+    } catch (err: unknown) {
+      const timedOut = isTimeoutError(err);
+      return {
+        ok: false,
+        status: timedOut ? 408 : null,
+        code: timedOut ? 'TIMEOUT' : 'NETWORK',
+        model,
+        detail: err instanceof Error ? err.message : 'უცნობი შეცდომა',
+      };
+    }
+
+    const rawBody = (await response.json().catch(() => null)) as ServerGeminiRestResponse | null;
+    if (!response.ok) {
+      const detail =
+        rawBody?.error?.message ||
+        rawBody?.error?.status ||
+        response.statusText ||
+        'უცნობი API შეცდომა';
+
+      // Fast transient 503 high-demand spikes typically recover immediately on retry
+      if (response.status === 503 && attempt < maxAttempts && Date.now() - startedAt < 6000) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        continue;
+      }
+
+      return {
+        ok: false,
+        status: response.status,
+        code: `HTTP ${response.status}`,
+        model,
+        detail,
+      };
+    }
+
+    const text = (rawBody?.candidates?.[0]?.content?.parts || [])
+      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+
+    return { ok: true, text };
   }
 
-  const rawBody = (await response.json().catch(() => null)) as ServerGeminiRestResponse | null;
-  if (!response.ok) {
-    const detail =
-      rawBody?.error?.message ||
-      rawBody?.error?.status ||
-      response.statusText ||
-      'უცნობი API შეცდომა';
-    return {
-      ok: false,
-      status: response.status,
-      code: `HTTP ${response.status}`,
-      model,
-      detail,
-    };
-  }
-
-  const text = (rawBody?.candidates?.[0]?.content?.parts || [])
-    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('')
-    .trim();
-
-  return { ok: true, text };
+  return {
+    ok: false,
+    status: 503,
+    code: 'HTTP 503',
+    model,
+    detail: 'სერვისი დროებით გადატვირთულია',
+  };
 }
 
 function getMapsApiKey(): string | null {
@@ -658,7 +677,7 @@ ${contextJson}`;
  * Server-side Public Website AI Consultant ("✨ ეკოს კონსულტანტი").
  * Strictly isolated from all private admin data: only receives public services,
  * published posts, working hours, price visibility flag, and admin's public AI rules.
- * Uses sanitized contents and fallback chain: gemini-3.8-flash -> gemini-3.5-flash-lite (+ live auto-discovery).
+ * Uses sanitized contents and fallback chain: gemini-3.5-flash-lite -> gemini-helium (+ live auto-discovery).
  */
 let publicAiBillingCooldownUntil = 0;
 
@@ -918,7 +937,7 @@ app.post('/api/public-ai/chat', async (req, res) => {
   return res.status(httpStatus).json({
     error:
       diagCode === 'TIMEOUT'
-        ? 'AI კონსულტანტმა 15 წამში პასუხი ვერ დააბრუნა. სცადეთ კიდევ ერთხელ.'
+        ? 'AI კონსულტანტმა დროულად პასუხი ვერ დააბრუნა. სცადეთ კიდევ ერთხელ.'
         : `AI კონსულტანტი დროებით გადატვირთულია (${diagCode}). სცადეთ რამდენიმე წამში.`,
     diagnostic: {
       code: diagCode,

@@ -1,6 +1,6 @@
 export const GEMINI_FALLBACK_MODELS = [
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+  'gemini-helium',
 ] as const;
 
 export const GEMINI_MODEL_AUTO = 'auto' as const;
@@ -14,7 +14,8 @@ export const GEMINI_MODEL_STORAGE_KEY = 'ekonails_gemini_model_v1';
 
 export const DEFAULT_GEMINI_FALLBACK_DELAY_MS = 1000;
 
-export const GEMINI_REQUEST_TIMEOUT_MS = 15_000;
+export const GEMINI_REQUEST_TIMEOUT_MS = 25_000;
+export const GEMINI_PROXY_TIMEOUT_MS = 45_000;
 
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
@@ -95,7 +96,7 @@ export function sanitizeGeminiModelSelection(raw: unknown): string {
 
 /**
  * Resolves the active ordered fallback chain for a given preferred Gemini model.
- * - `'auto'` / empty -> `GEMINI_FALLBACK_MODELS` (`['gemini-3.8-flash', 'gemini-3.5-flash-lite']`)
+ * - `'auto'` / empty -> `GEMINI_FALLBACK_MODELS` (`['gemini-3.5-flash-lite', 'gemini-helium']`)
  * - Specific or custom model -> tried first, followed by remaining models from `GEMINI_FALLBACK_MODELS`.
  */
 export function resolveGeminiModelChain(preferredModel?: string | null): string[] {

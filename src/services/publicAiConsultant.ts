@@ -9,6 +9,7 @@ import { getLocalIsoDate } from '../data/sampleData';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import {
   fetchWithTimeout,
+  GEMINI_PROXY_TIMEOUT_MS,
   GEMINI_REQUEST_TIMEOUT_MS,
   GEORGIAN_TRANSLIT_SYSTEM_RULE,
   isTimeoutError,
@@ -51,7 +52,7 @@ function summarizeDiagnosticReason(raw: string | undefined | null): string {
 
 function buildFriendlyUserMessage(status: number | null, code: string): string {
   if (code === 'TIMEOUT' || status === 408) {
-    return 'AI კონსულტანტმა 15 წამში პასუხი ვერ დააბრუნა. გთხოვთ სცადოთ კიდევ ერთხელ.';
+    return 'AI კონსულტანტმა დროულად პასუხი ვერ დააბრუნა. გთხოვთ სცადოთ კიდევ ერთხელ.';
   }
   if (status === 402) {
     return 'AI კონსულტანტი დროებით მიუწვდომელია (სერვისის ლიმიტი ამოიწურა). შეგიძლიათ გადახვიდეთ „ეკოსთან ჩატი“ ტაბზე და პირდაპირ მიწეროთ ეკოს.';
@@ -465,7 +466,7 @@ export async function sendPublicAiConsultantMessage(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      GEMINI_REQUEST_TIMEOUT_MS
+      GEMINI_PROXY_TIMEOUT_MS
     );
 
     const contentType = res.headers.get('content-type') || '';

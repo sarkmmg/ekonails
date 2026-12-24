@@ -136,7 +136,7 @@ function ensureFirebaseInit() {
     db = initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -148,7 +148,7 @@ function ensureFirebaseInit() {
       db = initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
         },
         databaseId
       );
