@@ -328,7 +328,6 @@ export interface AssistantMessage {
 }
 
 export type DirectChatSenderRole = 'admin' | 'customer';
-export type DirectChatMode = 'ai' | 'admin';
 
 export interface DirectChatThread {
   id: string; // customerUid
@@ -341,7 +340,6 @@ export interface DirectChatThread {
   lastMessageAt: string;
   unreadByAdmin: number;
   unreadByCustomer: number;
-  mode: DirectChatMode;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  Bot,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -14,7 +13,6 @@ import {
   Send,
   Smile,
   Sparkles,
-  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -208,7 +206,6 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
   const isPopupVisible = isOpen && !isMinimized;
   const unreadByCustomer = directThread?.unreadByCustomer || 0;
-  const isAdminTakeover = Boolean(firebaseUser && directThread?.mode === 'admin');
 
   // Auto-mark direct messages as read when customer views the direct chat tab
   useEffect(() => {
@@ -283,7 +280,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setIsMinimized(false);
     if (!publicAiConfig.enabled) {
       setActiveTab('direct');
-    } else if (unreadByCustomer > 0 || isAdminTakeover) {
+    } else if (unreadByCustomer > 0) {
       setActiveTab('direct');
     }
     window.setTimeout(() => inputRef.current?.focus(), 80);
@@ -349,14 +346,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     const clean = (overrideText ?? inputValue).trim();
     if (!clean) return;
 
-    // Direct chat tab OR Admin human-takeover active: route directly to Eko, AI stays 100% silent!
-    if (activeTab === 'direct' || isAdminTakeover) {
+    // Strict tab separation: only send to private direct chat when explicitly on the direct tab
+    if (activeTab === 'direct') {
       if (!firebaseUser?.uid) {
         onOpenAuthModal?.();
         return;
-      }
-      if (activeTab !== 'direct') {
-        setActiveTab('direct');
       }
       await handleSendDirectMessage(clean);
       return;
@@ -408,11 +402,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     } catch (err) {
       setLastFailedAiRequest({ text: clean, history: prevHistory });
       if (err instanceof PublicAiConsultantError) {
-        if (err.diagnostic.status === 402 || err.diagnostic.status === 429) {
-          console.info('[PublicAiConsultantWidget] AI service limited:', err.diagnostic);
-        } else {
-          console.error('[PublicAiConsultantWidget] AI request failed:', err);
-        }
+        console.error('[PublicAiConsultantWidget] AI request failed:', err, err.diagnostic);
         setErrorText(err.message);
         setErrorDiagnostic(err.diagnostic);
       } else {
@@ -658,9 +648,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                   <p className="truncate text-[11px] text-rose-100/90">
                     {activeTab === 'direct'
                       ? 'პირდაპირი კავშირი ოსტატთან'
-                      : isAdminTakeover
-                        ? 'ეკო ჩართულია · AI დაპაუზებულია'
-                        : 'ონლაინ კონსულტაცია და ჩაწერა'}
+                      : 'ონლაინ კონსულტაცია და ჩაწერა'}
                   </p>
                 </div>
               </div>
@@ -735,16 +723,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
               >
                 <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">ეკოსთან ჩატი</span>
-                {unreadByCustomer > 0 ? (
+                {unreadByCustomer > 0 && (
                   <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums">
                     {unreadByCustomer > 9 ? '9+' : unreadByCustomer}
                   </span>
-                ) : isAdminTakeover ? (
-                  <span
-                    className="h-2 w-2 rounded-full bg-emerald-400 shrink-0"
-                    title="ეკო ჩართულია"
-                  />
-                ) : null}
+                )}
               </button>
             </div>
           </div>
@@ -752,25 +735,6 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
           {/* Messages Body */}
           {activeTab === 'ai' ? (
           <div className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5">
-            {isAdminTakeover && (
-              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/45 px-3 py-2.5 text-xs text-emerald-900 dark:text-emerald-100 space-y-2">
-                <div className="flex items-start gap-2">
-                  <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                  <p className="leading-snug">
-                    <span className="font-bold">ეკო პირადად არის ჩართული დიალოგში</span> — AI
-                    დროებით დაპაუზებულია, რომ ორმაგი პასუხი არ მიიღოთ.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSelectDirectTab}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  <span>გადასვლა ეკოსთან ჩატში</span>
-                </button>
-              </div>
-            )}
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
               const draft = msg.bookingDraft;
@@ -1172,24 +1136,6 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                 </div>
               ) : (
                 <>
-                  {directThread && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3 py-2 text-[11px] text-[#574E52] dark:text-[#C2B3AA]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold">
-                        {directThread.mode === 'admin' ? (
-                          <>
-                            <UserCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <span>ეკო პირადად გპასუხობთ (AI დაპაუზებულია)</span>
-                          </>
-                        ) : (
-                          <>
-                            <Bot className="h-3.5 w-3.5 text-[#9E2A4A] dark:text-[#F4B6C9] shrink-0" />
-                            <span>AI კონსულტანტიც აქტიურია</span>
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  )}
-
                   {directMessages.length === 0 ? (
                     <div className="rounded-2xl border border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-4 text-center space-y-1.5">
                       <p className="text-xs font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
@@ -1335,7 +1281,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 placeholder={
-                  activeTab === 'direct' || isAdminTakeover
+                  activeTab === 'direct'
                     ? 'მიწერეთ ეკოს...'
                     : 'დაწერეთ შეკითხვა...'
                 }

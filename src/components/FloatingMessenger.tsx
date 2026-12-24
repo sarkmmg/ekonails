@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ArrowLeft,
   BarChart3,
-  Bot,
   Calendar,
   CalendarPlus,
   Check,
@@ -27,7 +26,6 @@ import {
   Smile,
   Sparkles,
   Trash2,
-  UserCheck,
   Users,
   X,
   XCircle,
@@ -61,7 +59,6 @@ import {
 import {
   markDirectChatReadCloud,
   sendDirectChatMessageCloud,
-  setDirectChatModeCloud,
   subscribeAdminDirectChats,
   subscribeDirectChatMessages,
 } from '../services/directChats';
@@ -182,7 +179,6 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   const [draftThreadMeta, setDraftThreadMeta] = useState<DirectChatThread | null>(null);
   const [directMessages, setDirectMessages] = useState<DirectChatMessage[]>([]);
   const [sendingDirect, setSendingDirect] = useState(false);
-  const [togglingMode, setTogglingMode] = useState(false);
 
   const recognitionHandleRef = useRef<{ stop: () => void } | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -248,7 +244,6 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       customerName: openDirectChatTarget.customerName || 'მომხმარებელი',
       customerEmail: openDirectChatTarget.customerEmail || '',
       customerPhone: openDirectChatTarget.customerPhone || '',
-      mode: 'admin',
       lastMessageText: '',
       lastMessageSenderRole: 'admin',
       lastMessageAt: '',
@@ -579,32 +574,6 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       setEditingDraftMsgId(null);
     } finally {
       setApprovingMsgId(null);
-    }
-  };
-
-  const handleToggleDirectChatMode = async () => {
-    if (!activeThread || togglingMode) return;
-    const nextMode = activeThread.mode === 'admin' ? 'ai' : 'admin';
-    setTogglingMode(true);
-    setLocalError(null);
-    try {
-      await setDirectChatModeCloud({
-        chatId: activeThread.id,
-        mode: nextMode,
-        customerName: activeThread.customerName,
-        customerEmail: activeThread.customerEmail,
-        customerPhone: activeThread.customerPhone,
-        actorRole: 'admin',
-      });
-      setDraftThreadMeta((prev) =>
-        prev && prev.id === activeThread.id ? { ...prev, mode: nextMode } : prev
-      );
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'ჩატის რეჟიმის შეცვლა ვერ მოხერხდა.'
-      );
-    } finally {
-      setTogglingMode(false);
     }
   };
 
@@ -1083,50 +1052,12 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[10px] text-on-surface-variant truncate">
-                          {activeThread.mode === 'admin' ? (
-                            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                              👤 ჩემზეა (AI დაპაუზებულია)
-                            </span>
-                          ) : (
-                            <span className="font-semibold text-primary-deep">
-                              🤖 AI კონსულტანტი აქტიურია
-                            </span>
-                          )}
+                          <span className="truncate">
+                            {activeThread.customerPhone || activeThread.customerEmail || 'პირდაპირი ჩატი'}
+                          </span>
                         </div>
                       </div>
                     </div>
-
-                    {/* Single Admin ⇄ AI Handoff Toggle */}
-                    <button
-                      type="button"
-                      disabled={togglingMode}
-                      onClick={() => void handleToggleDirectChatMode()}
-                      data-testid="admin-chat-mode-toggle"
-                      title={
-                        activeThread.mode === 'admin'
-                          ? 'გადართვა AI კონსულტანტზე'
-                          : 'ჩატის გადმობარება ადმინზე (AI გაჩუმდება)'
-                      }
-                      className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10.5px] font-bold border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                        activeThread.mode === 'admin'
-                          ? 'bg-surface-variant/80 hover:bg-surface-variant text-on-surface border-outline'
-                          : 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
-                      }`}
-                    >
-                      {togglingMode ? (
-                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                      ) : activeThread.mode === 'admin' ? (
-                        <>
-                          <Bot className="w-3 h-3 shrink-0" />
-                          <span>დაუბრუნე AI-ს</span>
-                        </>
-                      ) : (
-                        <>
-                          <UserCheck className="w-3 h-3 shrink-0" />
-                          <span>ჩემზეა</span>
-                        </>
-                      )}
-                    </button>
                   </div>
 
                   <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
@@ -1242,15 +1173,6 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                               {thread.lastMessageText || 'ახალი დიალოგი'}
                             </p>
                             <div className="flex items-center gap-1 shrink-0">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
-                                  thread.mode === 'admin'
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                    : 'bg-surface-variant text-on-surface-variant'
-                                }`}
-                              >
-                                {thread.mode === 'admin' ? '👤 ჩემზეა' : '🤖 AI'}
-                              </span>
                               {thread.unreadByAdmin > 0 && (
                                 <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
                                   {thread.unreadByAdmin}
