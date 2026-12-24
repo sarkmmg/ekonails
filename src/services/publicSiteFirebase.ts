@@ -1135,6 +1135,49 @@ export async function syncCustomerProfileWhatsAppAvatarCloud(
   }
 }
 
+export async function syncCustomerProfileEmailCloud(
+  uid: string,
+  email: string,
+  options?: { photoURL?: string; registeredVia?: 'email' | 'google' }
+): Promise<void> {
+  const { db } = getFirebaseInstances();
+  const cleanEmail = clampStr(String(email || '').trim().toLowerCase(), 160);
+  if (!db || !uid || !cleanEmail || !cleanEmail.includes('@')) return;
+
+  try {
+    const ref = doc(db, 'customer_profiles', uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const data = snap.data() as Record<string, unknown>;
+    const existingEmail = String(data.email || '').trim().toLowerCase();
+    const safePhotoUrl =
+      typeof options?.photoURL === 'string' &&
+      /^https:\/\/[^\s<>"]+$/i.test(options.photoURL.trim()) &&
+      options.photoURL.trim().length <= 500
+        ? options.photoURL.trim()
+        : '';
+    const existingPhoto = String(data.photoURL || '').trim();
+    const needsEmailUpdate = existingEmail !== cleanEmail;
+    const needsPhotoUpdate = Boolean(safePhotoUrl && !existingPhoto);
+    const needsProviderUpdate = Boolean(
+      options?.registeredVia && !data.registeredVia
+    );
+
+    if (!needsEmailUpdate && !needsPhotoUpdate && !needsProviderUpdate) return;
+
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (needsEmailUpdate) payload.email = cleanEmail;
+    if (needsPhotoUpdate) payload.photoURL = safePhotoUrl;
+    if (needsProviderUpdate) payload.registeredVia = options?.registeredVia;
+
+    await setDoc(ref, payload, { merge: true });
+  } catch (err) {
+    console.warn(`[CustomerProfile] email sync skipped for ${uid}:`, err);
+  }
+}
+
 export async function updateCustomerHiddenOrdersCloud(
   uid: string,
   patch: {
@@ -1304,10 +1347,12 @@ function mapPublicBookingDoc(id: string, data: Record<string, unknown>): PublicB
   const isGuest =
     typeof data.isGuest === 'boolean' ? data.isGuest : String(data.userId || '') === 'guest';
   const rawDuration = Number(data.durationMinutes);
+  const resolvedEmail = String(data.email || data.userEmail || '').trim().toLowerCase();
   return {
     id: String(data.id || id),
     userId: String(data.userId || ''),
-    userEmail: String(data.userEmail || ''),
+    userEmail: resolvedEmail,
+    email: resolvedEmail,
     customerName: String(data.customerName || ''),
     customerPhone: String(data.customerPhone || ''),
     serviceId: String(data.serviceId || ''),
@@ -1403,11 +1448,17 @@ export async function createPublicBookingCloud(
       ? Math.max(5, Math.min(600, Math.round(booking.durationMinutes)))
       : undefined;
 
+  const cleanEmail = clampStr(
+    String(booking.email || booking.userEmail || '').trim().toLowerCase(),
+    160
+  );
+
   const cleanBooking: PublicBooking = {
     ...booking,
     customerName: clampStr(booking.customerName.trim() || 'მომხმარებელი', 120),
     customerPhone: clampStr(normalizedPhone.formatted, 30),
-    userEmail: clampStr(booking.userEmail.trim().toLowerCase(), 160),
+    userEmail: cleanEmail,
+    email: cleanEmail,
     serviceId: clampStr(booking.serviceId, 128),
     serviceName: clampStr(booking.serviceName.trim() || 'ჯერ არ ვიცი', 140),
     servicePrice: Math.max(0, Math.min(10000, Number(booking.servicePrice) || 0)),

@@ -575,24 +575,33 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         </div>
 
                         {/* MOBILE Top Row (< md ONLY) */}
-                        <div className="flex md:hidden items-start justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="px-2.5 py-1 rounded-xl bg-primary-container text-on-primary-container text-sm font-bold tabular-nums">
+                        <div className="flex md:hidden flex-wrap items-center justify-between gap-2 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container text-xs font-bold tabular-nums whitespace-nowrap">
                               {timeDisplay}
                             </span>
                             {!durationUnknown && (
-                              <span className="text-xs font-semibold text-on-surface-variant tabular-nums">
+                              <span className="text-xs font-semibold text-on-surface-variant tabular-nums whitespace-nowrap">
                                 {formatDurationKa(apt.totalDurationMinutes)}
                               </span>
                             )}
+                            {priceUnknown ? (
+                              <span className="px-2.5 py-1 rounded-full bg-tight-container/80 text-on-tight-container text-xs font-medium whitespace-nowrap">
+                                💰 ფასი დასაზუსტ.
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full bg-primary-container/55 text-primary-deep text-xs font-bold tabular-nums whitespace-nowrap">
+                                {apt.price} {ka.units.gel}
+                              </span>
+                            )}
                             {apt.status === 'completed' && (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-fits">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-fits whitespace-nowrap">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 {ka.schedule.completedBadge}
                               </span>
                             )}
                             {apt.calendarEventId && (
-                              <span className="inline-flex items-center gap-1 text-xs font-medium text-on-surface-variant">
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-on-surface-variant whitespace-nowrap">
                                 <CalendarCheck2 className="w-3.5 h-3.5 text-fits" />
                                 {ka.schedule.calendarSynced}
                               </span>
@@ -600,15 +609,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {priceUnknown ? (
-                              <span className="px-2 py-0.5 rounded-lg bg-tight-container/80 text-on-tight-container text-[11px] font-bold mr-1">
-                                {TBD_BADGE_LABELS.price}
-                              </span>
-                            ) : (
-                              <span className="text-base font-bold text-primary-deep tabular-nums mr-1.5">
-                                {apt.price} {ka.units.gel}
-                              </span>
-                            )}
                             {apt.status === 'scheduled' && (
                               <button
                                 type="button"
@@ -919,34 +919,29 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             : 'border-tight/45 hover:border-primary/50'
                         }`}
                       >
-                        {/* Top Badges Row — clean wrap, never overflows */}
-                        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="px-2.5 py-1 rounded-xl bg-tight-container text-on-tight-container text-xs font-bold leading-snug whitespace-normal break-words">
-                              {TBD_BADGE_LABELS.time}
+                        {/* Top Badges Row — clean single-line wrapping pills, never overlaps */}
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-tight-container text-on-tight-container text-xs font-medium whitespace-nowrap">
+                            ⏰ დრო დასაზუსტ.
+                          </span>
+                          {priceUnknown ? (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-tight-container/75 text-on-tight-container text-xs font-medium whitespace-nowrap">
+                              💰 ფასი დასაზუსტ.
                             </span>
-                            <span className="text-xs font-semibold text-on-surface-variant break-words">
-                              {districtText}
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-primary-container/55 text-primary-deep text-xs font-bold tabular-nums whitespace-nowrap">
+                              {apt.price} {ka.units.gel}
                             </span>
-                            {apt.status === 'completed' && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-fits-container text-on-fits-container text-[11px] font-semibold">
-                                <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                {ka.schedule.completedBadge}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="min-w-0 max-w-full">
-                            {priceUnknown ? (
-                              <span className="inline-block px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface-variant text-[11px] font-semibold leading-snug whitespace-normal break-words">
-                                {TBD_BADGE_LABELS.price}
-                              </span>
-                            ) : (
-                              <span className="text-[15px] font-bold text-on-surface tabular-nums whitespace-nowrap">
-                                {apt.price} {ka.units.gel}
-                              </span>
-                            )}
-                          </div>
+                          )}
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-variant text-on-surface-variant text-xs font-medium whitespace-nowrap">
+                            {districtText}
+                          </span>
+                          {apt.status === 'completed' && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-fits-container text-on-fits-container text-xs font-medium whitespace-nowrap">
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              {ka.schedule.completedBadge}
+                            </span>
+                          )}
                         </div>
 
                         {/* Client Name + Address */}

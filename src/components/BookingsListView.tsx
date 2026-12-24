@@ -424,6 +424,12 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                       .join(', ');
                     const isCompleted = apt.status === 'completed';
 
+                    const serviceSummaryText = serviceUnknown
+                      ? TBD_BADGE_LABELS.service
+                      : `💅 ${apt.serviceNames.join(' · ')}${
+                          !durationUnknown ? ` · ${apt.totalDurationMinutes} წთ` : ''
+                        }`;
+
                     return (
                       <article
                         key={apt.id}
@@ -436,92 +442,77 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                             onEditAppointment(apt);
                           }
                         }}
-                        className="rounded-2xl bg-surface-card border border-outline hover:border-primary/45 hover:bg-surface-variant/25 p-4 space-y-3 shadow-[0_1px_2px_rgba(44,34,30,0.04)] cursor-pointer transition-colors"
+                        className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-surface-card border border-outline hover:border-primary/45 hover:bg-surface-variant/25 shadow-[0_1px_2px_rgba(44,34,30,0.04)] cursor-pointer transition-colors min-w-0 overflow-hidden"
                       >
-                        {/* Top row: Date + Time + Price */}
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary-container/80 text-on-primary-container text-xs font-bold">
-                              <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-                              <span>{dateLabel}</span>
-                            </span>
-                            {timeUnknown ? (
-                              <span className="inline-flex items-center px-2 py-1 rounded-lg bg-tight-container text-on-tight-container text-[11px] font-bold">
-                                {TBD_BADGE_LABELS.time}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-variant text-on-surface text-xs font-bold tabular-nums">
-                                <Clock className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-                                <span>{endStr ? `${startStr} – ${endStr}` : startStr}</span>
-                              </span>
-                            )}
-                            {isCompleted && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-fits-container text-on-fits-container text-[11px] font-semibold">
-                                <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                <span>{ka.bookingsList.statusCompleted}</span>
-                              </span>
-                            )}
-                          </div>
-
-                          {priceUnknown ? (
-                            <span className="px-2 py-0.5 rounded-lg bg-tight-container/75 text-on-tight-container text-[11px] font-bold shrink-0">
-                              {TBD_BADGE_LABELS.price}
+                        {/* Row 1: Meta Pills (Date, Time, Price, Status) — clean single-line pills, zero overlap */}
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap bg-primary-container/80 text-on-primary-container">
+                            <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                            <span>{dateLabel}</span>
+                          </span>
+                          {timeUnknown ? (
+                            <span className="inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap bg-tight-container text-on-tight-container">
+                              ⏰ დრო დასაზუსტ.
                             </span>
                           ) : (
-                            <div className="text-base font-extrabold text-primary-deep tabular-nums shrink-0">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap bg-surface-variant text-on-surface tabular-nums">
+                              <Clock className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                              <span>{endStr ? `${startStr}–${endStr}` : startStr}</span>
+                            </span>
+                          )}
+                          {priceUnknown ? (
+                            <span className="inline-flex items-center text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap bg-tight-container/75 text-on-tight-container">
+                              💰 ფასი დასაზუსტ.
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap bg-primary-container/55 text-primary-deep tabular-nums">
                               {apt.price} {ka.units.gel}
-                            </div>
+                            </span>
+                          )}
+                          {isCompleted && (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap bg-fits-container text-on-fits-container">
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>{ka.bookingsList.statusCompleted}</span>
+                            </span>
                           )}
                         </div>
 
-                        {/* Client + Address */}
-                        <div className="flex items-start gap-3">
+                        {/* Row 2: Customer Avatar + Name + Muted Location */}
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <ClientAvatar
                             client={client}
                             name={apt.clientName}
                             size="sm"
+                            className="w-9 h-9 shrink-0"
                           />
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <h3 className="text-[15px] font-bold text-on-surface leading-snug">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <h3 className="text-sm font-bold leading-tight text-on-surface truncate">
                                 {apt.clientName}
                               </h3>
                               {apt.clientPhone && (
-                                <span className="inline-flex items-center gap-1 text-xs text-on-surface-variant tabular-nums">
+                                <span className="inline-flex items-center gap-1 text-[11px] text-on-surface-variant tabular-nums shrink-0">
                                   <Phone className="w-3 h-3 shrink-0" />
                                   <span>{apt.clientPhone}</span>
                                 </span>
                               )}
                             </div>
                             {addressLine && (
-                              <div className="flex items-start gap-1.5 text-xs text-on-surface-variant leading-snug">
-                                <MapPin className="w-3.5 h-3.5 text-primary-deep shrink-0 mt-0.5" />
-                                <span className="break-words">{addressLine}</span>
+                              <div className="flex items-center gap-1 text-xs text-on-surface-variant min-w-0">
+                                <MapPin className="w-3 h-3 text-primary-deep shrink-0" />
+                                <span className="truncate">{addressLine}</span>
                               </div>
                             )}
                           </div>
                         </div>
 
-                        {/* Services chips */}
-                        <div className="flex flex-wrap gap-1.5">
-                          {serviceUnknown ? (
-                            <span className="px-2.5 py-1 rounded-lg bg-surface-variant text-on-surface-variant text-[11.5px] font-semibold">
-                              {TBD_BADGE_LABELS.service}
-                            </span>
-                          ) : (
-                            apt.serviceNames.map((srv, idx) => (
-                              <span
-                                key={`${apt.id}-srv-${idx}`}
-                                className="px-2.5 py-1 rounded-lg bg-surface-variant/85 text-on-surface text-[11.5px] font-semibold"
-                              >
-                                {srv}
-                              </span>
-                            ))
-                          )}
+                        {/* Row 3: Compact Service Info Bar */}
+                        <div className="text-xs px-2.5 py-1.5 rounded-xl bg-surface-variant/75 dark:bg-white/5 text-on-surface-variant leading-snug break-words min-w-0">
+                          {serviceSummaryText}
                         </div>
 
-                        {/* Direct Edit & Delete actions */}
-                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-outline/70">
+                        {/* Row 4: Two Equal-Width Balanced Action Buttons */}
+                        <div className="grid grid-cols-2 gap-2 pt-1">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -529,9 +520,9 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                               onEditAppointment(apt);
                             }}
                             aria-label={`${ka.bookingsList.editBtn}: ${apt.clientName}`}
-                            className="h-9 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                            className="rounded-xl py-2 px-3 text-xs font-semibold border border-outline bg-surface-variant/85 hover:bg-outline/50 text-on-surface flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                           >
-                            <Pencil className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+                            <span aria-hidden="true">✏️</span>
                             <span>{ka.bookingsList.editBtn}</span>
                           </button>
                           <button
@@ -541,9 +532,9 @@ export const BookingsListView: React.FC<BookingsListViewProps> = ({
                               onDeleteAppointment(apt);
                             }}
                             aria-label={`${ka.bookingsList.deleteBtn}: ${apt.clientName}`}
-                            className="h-9 px-3 rounded-xl bg-conflict-container/75 hover:bg-conflict-container text-conflict text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                            className="rounded-xl py-2 px-3 text-xs font-semibold border border-conflict/25 bg-conflict-container/75 hover:bg-conflict-container text-conflict flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span aria-hidden="true">🗑️</span>
                             <span>{ka.bookingsList.deleteBtn}</span>
                           </button>
                         </div>

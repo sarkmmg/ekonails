@@ -45,6 +45,8 @@ import {
 } from '../utils/geminiFallback';
 import {
   BackupFrequency,
+  EmailDeliveryEventType,
+  EmailDeliveryStatus,
   GpsPermissionsState,
   GpsPermissionStatus,
   HomeBaseConfig,
@@ -76,7 +78,11 @@ import {
 import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
 import { TouchTimePicker } from './TouchDateTimePickers';
 import { getCurrentAppVersion, LATEST_RELEASE_URL } from '../services/updater';
-import { sendTestCustomerEmail } from '../services/emailNotifications';
+import {
+  parseNotificationEmailsInput,
+  sanitizeNotificationEmailsList,
+  sendTestCustomerEmail,
+} from '../services/emailNotifications';
 import { NumericInput } from './CommonUI';
 import { ServicesSettingsView } from './ServicesSettingsView';
 
@@ -106,7 +112,9 @@ interface SettingsHubViewProps {
   onUpdateRecurringInterval: (minDays: number, maxDays: number) => void;
   onUpdateWorkingHours: (workStartTime: string, workEndTime: string) => void;
   onUpdateWaAvatarConfig: (waAvatarApiUrl: string, waAvatarApiKey: string) => void;
-  onUpdateEmailNotifications?: (enabled: boolean) => void;
+  onUpdateEmailNotifications?: (enabled: boolean, adminNotificationEmails?: string[]) => void;
+  lastEmailStatus?: EmailDeliveryStatus | null;
+  onEmailStatusChange?: (status: EmailDeliveryStatus) => void;
   onChangeBackupFrequency: (frequency: BackupFrequency) => void;
   onBackupNowDrive: () => void;
   onRestoreDrive: () => void;
@@ -130,6 +138,15 @@ type CollapsiblePanelKey =
   | 'integrations';
 
 const BACKUP_FREQ_OPTIONS: BackupFrequency[] = ['1w', '2w', '1m', '2m', '6m', '1y'];
+
+const EMAIL_EVENT_LABELS: Record<EmailDeliveryEventType, string> = {
+  booking_created: 'ახალი შეკვეთა',
+  confirmed: 'დადასტურება',
+  rescheduled: 'გადატანა / განახლება',
+  cancelled: 'გაუქმება',
+  admin_copy: 'ადმინის ასლი',
+  test: 'სატესტო წერილი',
+};
 
 function formatPermLabel(status: GpsPermissionStatus): string {
   switch (status) {
@@ -177,6 +194,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onUpdateWorkingHours,
   onUpdateWaAvatarConfig,
   onUpdateEmailNotifications,
+  lastEmailStatus = null,
+  onEmailStatusChange,
   onChangeBackupFrequency,
   onBackupNowDrive,
   onRestoreDrive,
@@ -245,10 +264,18 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [draftWaAvatarKey, setDraftWaAvatarKey] = useState(settings.waAvatarApiKey || '');
 
   const currentEmailNotifyEnabled = settings.emailNotificationsEnabled !== false;
+  const currentAdminNotifyEmails = useMemo(
+    () => sanitizeNotificationEmailsList(settings.adminNotificationEmails),
+    [settings.adminNotificationEmails]
+  );
   const [editingEmailNotify, setEditingEmailNotify] = useState(false);
   const [draftEmailNotifyEnabled, setDraftEmailNotifyEnabled] = useState<boolean>(
     currentEmailNotifyEnabled
   );
+  const [draftAdminNotifyEmails, setDraftAdminNotifyEmails] = useState<string[]>(
+    currentAdminNotifyEmails
+  );
+  const [newAdminNotifyEmailInput, setNewAdminNotifyEmailInput] = useState('');
   const [testEmailTarget, setTestEmailTarget] = useState<string>(
     userEmail || SUPER_ADMIN_EMAIL
   );
@@ -644,17 +671,39 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
   const handleStartEditEmailNotify = () => {
     setDraftEmailNotifyEnabled(settings.emailNotificationsEnabled !== false);
+    setDraftAdminNotifyEmails(currentAdminNotifyEmails);
+    setNewAdminNotifyEmailInput('');
     setTestEmailFeedback(null);
     setEditingEmailNotify(true);
   };
 
+  const handleAddDraftAdminNotifyEmail = () => {
+    const parsed = parseNotificationEmailsInput(newAdminNotifyEmailInput);
+    if (parsed.length === 0) return;
+    setDraftAdminNotifyEmails((prev) => sanitizeNotificationEmailsList([...prev, ...parsed]));
+    setNewAdminNotifyEmailInput('');
+  };
+
+  const handleRemoveDraftAdminNotifyEmail = (emailToRemove: string) => {
+    setDraftAdminNotifyEmails((prev) => prev.filter((e) => e !== emailToRemove));
+  };
+
   const handleSaveEmailNotify = () => {
-    onUpdateEmailNotifications?.(draftEmailNotifyEnabled);
+    const extra = parseNotificationEmailsInput(newAdminNotifyEmailInput);
+    const nextAdminEmails = sanitizeNotificationEmailsList([
+      ...draftAdminNotifyEmails,
+      ...extra,
+    ]);
+    onUpdateEmailNotifications?.(draftEmailNotifyEnabled, nextAdminEmails);
+    setDraftAdminNotifyEmails(nextAdminEmails);
+    setNewAdminNotifyEmailInput('');
     setEditingEmailNotify(false);
   };
 
   const handleCancelEmailNotify = () => {
     setDraftEmailNotifyEnabled(settings.emailNotificationsEnabled !== false);
+    setDraftAdminNotifyEmails(currentAdminNotifyEmails);
+    setNewAdminNotifyEmailInput('');
     setEditingEmailNotify(false);
   };
 
@@ -667,6 +716,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         to: target,
         apiBaseUrl: settings.waAvatarApiUrl,
         apiKey: settings.waAvatarApiKey,
+        onStatus: onEmailStatusChange,
       });
       if (res.ok) {
         setTestEmailFeedback({ type: 'ok', text: res.message });
@@ -2164,6 +2214,74 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 </button>
               </div>
 
+              {/* Optional Admin Copy Emails */}
+              <div className="rounded-xl bg-surface-card/85 border border-outline/60 p-3 space-y-2">
+                <div>
+                  <p className="text-xs font-bold text-on-surface">
+                    ადმინის მეილები (ახალი შეკვეთის ასლი)
+                  </p>
+                  <p className="text-[11px] text-on-surface-variant leading-snug mt-0.5">
+                    არასავალდებულო — ახალი შეკვეთის შემოსვლისას ასლი გაეგზავნება მითითებულ ელ.ფოსტებზე Telegram-თან ერთად.
+                  </p>
+                </div>
+
+                {(editingEmailNotify ? draftAdminNotifyEmails : currentAdminNotifyEmails).length > 0 ? (
+                  <div className="space-y-1.5">
+                    {(editingEmailNotify ? draftAdminNotifyEmails : currentAdminNotifyEmails).map(
+                      (email) => (
+                        <div
+                          key={email}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-surface-variant/45 border border-outline/60 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="text-on-surface truncate">{email}</span>
+                          {editingEmailNotify && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDraftAdminNotifyEmail(email)}
+                              className="p-1 rounded-md text-conflict hover:bg-conflict-container transition-colors cursor-pointer shrink-0"
+                              aria-label={`${email} წაშლა`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-on-surface-variant/80">
+                    მეილები ჯერ არ არის დამატებული (გაგზავნა მხოლოდ მომხმარებელთან).
+                  </p>
+                )}
+
+                {editingEmailNotify && (
+                  <div className="flex gap-1.5 pt-1">
+                    <input
+                      type="email"
+                      data-no-ka="true"
+                      value={newAdminNotifyEmailInput}
+                      onChange={(e) => setNewAdminNotifyEmailInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddDraftAdminNotifyEmail();
+                        }
+                      }}
+                      placeholder="მაგ: eko@gmail.com"
+                      className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddDraftAdminNotifyEmail}
+                      className="h-9 px-3 rounded-xl bg-surface-card border border-outline hover:bg-primary-container hover:text-primary-deep text-on-surface text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>დამატება</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {editingEmailNotify && (
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2186,6 +2304,85 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </button>
                 </div>
               )}
+
+              {/* Visible Last Email Delivery Status */}
+              <div
+                data-testid="last-email-status-card"
+                className="rounded-xl bg-surface-card/85 border border-outline/60 p-3 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-on-surface">
+                    ბოლო იმეილის სტატუსი
+                  </span>
+                  {lastEmailStatus ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                        lastEmailStatus.status === 'sent'
+                          ? 'bg-fits-container text-on-fits-container'
+                          : lastEmailStatus.status === 'skipped'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-conflict-container text-on-conflict-container'
+                      }`}
+                    >
+                      {lastEmailStatus.status === 'sent'
+                        ? '✓ გაიგზავნა'
+                        : lastEmailStatus.status === 'skipped'
+                          ? 'გამოტოვებულია'
+                          : '✕ შეცდომა'}
+                    </span>
+                  ) : (
+                    <span className="rounded-md bg-surface-variant px-2 py-0.5 text-[10.5px] font-semibold text-on-surface-variant">
+                      ჩანაწერი ჯერ არ არის
+                    </span>
+                  )}
+                </div>
+
+                {lastEmailStatus ? (
+                  <div className="space-y-1 text-[11.5px] text-on-surface-variant">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span className="min-w-0 break-all">
+                        <strong className="text-on-surface">მიმღები:</strong>{' '}
+                        {lastEmailStatus.to || 'ელ.ფოსტა არ არის მითითებული'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span>
+                        <strong className="text-on-surface">მოვლენა:</strong>{' '}
+                        {EMAIL_EVENT_LABELS[lastEmailStatus.event] || lastEmailStatus.event}
+                      </span>
+                      <span>
+                        <strong className="text-on-surface">დრო:</strong>{' '}
+                        {(() => {
+                          try {
+                            return new Date(lastEmailStatus.timestamp).toLocaleString('ka-GE', {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            });
+                          } catch {
+                            return lastEmailStatus.timestamp;
+                          }
+                        })()}
+                      </span>
+                      {typeof lastEmailStatus.httpStatus === 'number' && (
+                        <span className="font-mono text-[10.5px]">
+                          HTTP {lastEmailStatus.httpStatus}
+                        </span>
+                      )}
+                    </div>
+                    {lastEmailStatus.reason && (
+                      <p className="text-[11px] leading-snug text-on-surface-variant break-words">
+                        {lastEmailStatus.reason}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-on-surface-variant leading-snug">
+                    როგორც კი ჩაწერაზე, დადასტურებაზე, გადატანაზე, გაუქმებაზე ან ტესტზე იმეილი გაიგზავნება, ზუსტი სტატუსი აქ გამოჩნდება.
+                  </p>
+                )}
+              </div>
 
               {/* Test Email Action */}
               <div className="space-y-2 pt-1 border-t border-outline/60">

@@ -56,6 +56,7 @@ export interface UserSettings {
   waAvatarApiUrl?: string;
   waAvatarApiKey?: string;
   emailNotificationsEnabled?: boolean; // default true
+  adminNotificationEmails?: string[];
   daysOff?: string[];
   updatedAt?: string;
 }
@@ -535,6 +536,7 @@ export interface PublicBooking {
   id: string;
   userId: string;
   userEmail: string;
+  email?: string;
   customerName: string;
   customerPhone: string;
   serviceId: string; // '' when 'ჯერ არ ვიცი'
@@ -605,6 +607,23 @@ export interface TelegramDeliveryStatus {
   ok: boolean;
   skipped?: boolean;
   event: TelegramEventKey | 'test';
+  httpStatus?: number;
+  reason: string;
+  timestamp: string;
+}
+
+export type EmailDeliveryEventType =
+  | 'booking_created'
+  | 'confirmed'
+  | 'rescheduled'
+  | 'cancelled'
+  | 'admin_copy'
+  | 'test';
+
+export interface EmailDeliveryStatus {
+  status: 'sent' | 'skipped' | 'error';
+  to: string;
+  event: EmailDeliveryEventType;
   httpStatus?: number;
   reason: string;
   timestamp: string;

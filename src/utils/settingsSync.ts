@@ -125,6 +125,15 @@ export function normalizeUserSettings(
     rawWaKey === undefined || bothBlank ? defaults.waAvatarApiKey || '' : rawWaKey;
   const emailNotificationsEnabled =
     typeof raw.emailNotificationsEnabled === 'boolean' ? raw.emailNotificationsEnabled : true;
+  const adminNotificationEmails = Array.isArray(raw.adminNotificationEmails)
+    ? Array.from(
+        new Set(
+          raw.adminNotificationEmails
+            .map((e) => String(e ?? '').trim().toLowerCase())
+            .filter((e) => e.length >= 5 && e.length <= 160 && e.includes('@') && e.includes('.'))
+        )
+      ).slice(0, 10)
+    : [];
 
   const daysOff = normalizeDaysOffList(raw.daysOff, defaults.daysOff || DEFAULT_DAYS_OFF);
 
@@ -183,6 +192,7 @@ export function normalizeUserSettings(
     includeReturnTripHome,
     daysOff,
     emailNotificationsEnabled,
+    adminNotificationEmails,
     ...(customGeminiApiKey ? { customGeminiApiKey } : {}),
     ...(waAvatarApiUrl ? { waAvatarApiUrl } : { waAvatarApiUrl: '' }),
     ...(waAvatarApiKey ? { waAvatarApiKey } : { waAvatarApiKey: '' }),

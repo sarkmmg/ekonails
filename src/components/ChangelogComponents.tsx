@@ -179,36 +179,37 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      style={{ paddingBottom: 'max(20px, calc(env(safe-area-inset-bottom, 0px) + 20px))' }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="update-available-modal-title"
     >
-      <div className="w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[82dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 pt-5 pb-4 border-b border-outline flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
-              <Download className="w-5 h-5" />
+        <div className="px-4 pt-4 pb-3 sm:px-5 sm:pt-5 sm:pb-4 border-b border-outline flex items-start justify-between gap-2.5 shrink-0">
+          <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Download className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 mb-1">
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-fits-container text-on-fits-container">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-fits-container text-on-fits-container whitespace-nowrap">
                   {ka.changelog.badgeNew}
                 </span>
                 {formattedDate && (
-                  <span className="text-[11px] font-medium text-on-surface-variant">
+                  <span className="text-[11px] font-medium text-on-surface-variant whitespace-nowrap">
                     {formattedDate}
                   </span>
                 )}
               </div>
               <h2
                 id="update-available-modal-title"
-                className="text-base sm:text-lg font-bold text-on-surface leading-snug"
+                className="text-base sm:text-lg font-bold text-on-surface leading-snug break-words"
               >
                 {ka.changelog.updateModalTitle(updateInfo.latestVersion)}
               </h2>
-              <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
+              <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 tabular-nums leading-snug">
                 {ka.changelog.updateModalSubtitle(
                   updateInfo.currentVersion,
                   updateInfo.latestVersion
@@ -222,7 +223,7 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
             disabled={isOtaActive}
             onClick={onClose}
             aria-label={ka.common.close}
-            className="w-9 h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors disabled:opacity-40"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors disabled:opacity-40 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -231,7 +232,7 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
         {/* Categorized Release Notes */}
         <div
           data-testid="update-modal-body"
-          className="px-5 py-4 max-h-[60vh] overflow-y-auto flex-1 min-h-0 space-y-4"
+          className="px-4 py-3.5 sm:px-5 sm:py-4 overflow-y-auto flex-1 min-h-0 space-y-4"
         >
           <ReleaseNotesSections parsed={updateInfo.parsedNotes} />
 
@@ -266,7 +267,7 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-4 border-t border-outline bg-surface/60 flex flex-col gap-2">
+        <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-t border-outline bg-surface/60 flex flex-col gap-2 shrink-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
             <button
               type="button"
@@ -325,36 +326,37 @@ export const PostUpdateWhatsNewModal: React.FC<PostUpdateWhatsNewModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      style={{ paddingBottom: 'max(20px, calc(env(safe-area-inset-bottom, 0px) + 20px))' }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="post-update-whats-new-title"
     >
-      <div className="w-full sm:max-w-lg max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="px-5 pt-5 pb-4 border-b border-outline flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
+      <div className="w-full max-w-lg max-h-[82dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
+        {/* Header (fixed) */}
+        <div className="px-4 pt-4 pb-3 sm:px-5 sm:pt-5 sm:pb-4 border-b border-outline flex items-start justify-between gap-2.5 shrink-0">
+          <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container tabular-nums">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container tabular-nums whitespace-nowrap">
                   v{release.version}
                 </span>
                 {formattedDate && (
-                  <span className="text-[11px] font-medium text-on-surface-variant">
+                  <span className="text-[11px] font-medium text-on-surface-variant whitespace-nowrap">
                     {formattedDate}
                   </span>
                 )}
               </div>
               <h2
                 id="post-update-whats-new-title"
-                className="text-base sm:text-lg font-bold text-on-surface leading-snug"
+                className="text-base sm:text-lg font-bold text-on-surface leading-snug break-words"
               >
                 {ka.changelog.whatsNewTitle(release.version)}
               </h2>
-              <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
+              <p className="text-xs sm:text-sm text-on-surface-variant mt-0.5 leading-snug">
                 {ka.changelog.whatsNewSubtitle}
               </p>
             </div>
@@ -364,23 +366,23 @@ export const PostUpdateWhatsNewModal: React.FC<PostUpdateWhatsNewModalProps> = (
             type="button"
             onClick={onDismiss}
             aria-label={ka.common.close}
-            className="w-9 h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Categorized Notes */}
-        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0">
+        {/* Categorized Notes (ONLY middle section scrolls) */}
+        <div className="px-4 py-3.5 sm:px-5 sm:py-4 overflow-y-auto flex-1 min-h-0">
           <ReleaseNotesSections parsed={release.parsed} />
         </div>
 
-        {/* Primary "გასაგებია" Button */}
-        <div className="px-5 py-4 border-t border-outline bg-surface/60">
+        {/* Primary "გასაგებია" Button (fixed footer) */}
+        <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-t border-outline bg-surface/60 shrink-0">
           <button
             type="button"
             onClick={onDismiss}
-            className="w-full h-11 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity"
+            className="w-full h-11 rounded-2xl bg-primary-deep text-on-primary-deep text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
           >
             {ka.changelog.btnGotIt}
           </button>

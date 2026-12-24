@@ -13,6 +13,7 @@ import {
   Client,
   ConfirmDialogConfig,
   CustomerProfile,
+  EmailDeliveryStatus,
   GpsAutoCompletedNotice,
   GpsCheckInState,
   GpsCoordinates,
@@ -103,6 +104,7 @@ import {
   subscribeSharedHomeBase,
   subscribeTelegramConfigCloud,
   subscribeTelegramDeliveryStatusCloud,
+  syncCustomerProfileEmailCloud,
   syncCustomerProfileWhatsAppAvatarCloud,
   syncPublicAvailabilityCloud,
   syncPublicServicesCloud,
@@ -129,7 +131,10 @@ import {
 } from './services/telegram';
 import {
   CustomerEmailEventType,
+  loadLocalLastEmailStatus,
+  notifyAdminOrderCopyEmails,
   notifyCustomerBookingEmail,
+  sanitizeNotificationEmailsList,
 } from './services/emailNotifications';
 import {
   DEFAULT_TELEGRAM_CONFIG,
@@ -581,6 +586,13 @@ function EkoNailsWorkspace() {
       void saveTelegramDeliveryStatusCloud(status);
     }
   }, []);
+  const [lastEmailStatus, setLastEmailStatus] = useState<EmailDeliveryStatus | null>(() =>
+    loadLocalLastEmailStatus()
+  );
+  const handleEmailDeliveryStatus = useCallback((status: EmailDeliveryStatus) => {
+    setLastEmailStatus(status);
+  }, []);
+  const syncedClientEmailIdsRef = useRef<Set<string>>(new Set());
   const [publicSiteSettings, setPublicSiteSettings] = useState(() =>
     loadCachedPublicSiteSettings()
   );
@@ -1305,7 +1317,27 @@ function EkoNailsWorkspace() {
         setCustomerProfileLoaded(false);
         unsubCustomerProfile = subscribeCustomerProfileCloud(user.uid, (prof) => {
           if (currentEpoch !== authEpoch) return;
-          setCustomerProfile(prof);
+          if (prof && cleanEmail && cleanEmail.includes('@')) {
+            const isGoogleUser = user.providerData.some((p) => p.providerId === 'google.com');
+            const profEmail = (prof.email || '').trim().toLowerCase();
+            if (
+              profEmail !== cleanEmail ||
+              (user.photoURL && !prof.photoURL) ||
+              (!prof.registeredVia && isGoogleUser)
+            ) {
+              void syncCustomerProfileEmailCloud(user.uid, cleanEmail, {
+                photoURL: user.photoURL || '',
+                registeredVia: isGoogleUser ? 'google' : 'email',
+              });
+            }
+            setCustomerProfile({
+              ...prof,
+              email: cleanEmail,
+              ...(user.photoURL && !prof.photoURL ? { photoURL: user.photoURL } : {}),
+            });
+          } else {
+            setCustomerProfile(prof);
+          }
           setCustomerProfileLoaded(true);
         });
 
@@ -1425,6 +1457,9 @@ function EkoNailsWorkspace() {
                   typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
                     ? settingsRef.current.emailNotificationsEnabled
                     : true,
+                adminNotificationEmails: sanitizeNotificationEmailsList(
+                  settingsRef.current.adminNotificationEmails
+                ),
                 ...(hasLoadedHome
                   ? {}
                   : {
@@ -1523,6 +1558,9 @@ function EkoNailsWorkspace() {
                 typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
                   ? settingsRef.current.emailNotificationsEnabled
                   : true,
+              adminNotificationEmails: sanitizeNotificationEmailsList(
+                settingsRef.current.adminNotificationEmails
+              ),
             };
             setSettings(mergedLive);
             setAdminCloudSettingsLoaded(true);
@@ -1828,14 +1866,22 @@ function EkoNailsWorkspace() {
     showToast('WhatsApp ავატარის პარამეტრები შენახულია');
   };
 
-  const handleUpdateEmailNotifications = (emailNotificationsEnabled: boolean) => {
+  const handleUpdateEmailNotifications = (
+    emailNotificationsEnabled: boolean,
+    adminNotificationEmails?: string[]
+  ) => {
+    const nextAdminEmails =
+      adminNotificationEmails !== undefined
+        ? sanitizeNotificationEmailsList(adminNotificationEmails)
+        : sanitizeNotificationEmailsList(settingsRef.current.adminNotificationEmails);
     persistSettingsChange({
       ...settingsRef.current,
       emailNotificationsEnabled,
+      adminNotificationEmails: nextAdminEmails,
     });
     showToast(
       emailNotificationsEnabled
-        ? '📧 იმეილ შეტყობინებები ჩართულია'
+        ? '📧 იმეილ შეტყობინებების პარამეტრები შენახულია'
         : '📧 იმეილ შეტყობინებები გამორთულია',
       'info'
     );
@@ -1847,18 +1893,24 @@ function EkoNailsWorkspace() {
       clientId?: string;
       userId?: string;
       phone?: string;
+      fallbackUserEmail?: string;
     }): string => {
-      const direct = String(lookup.explicitEmail || '').trim();
+      const direct = String(lookup.explicitEmail || '').trim().toLowerCase();
       if (direct && direct.includes('@')) return direct;
 
       if (lookup.clientId) {
         const byId = clientsRef.current.find((c) => c.id === lookup.clientId);
-        if (byId?.email && byId.email.includes('@')) return byId.email.trim();
+        if (byId?.email && byId.email.includes('@')) return byId.email.trim().toLowerCase();
       }
 
       if (lookup.userId && lookup.userId !== 'guest') {
+        const byClientUid = clientsRef.current.find(
+          (c) => c.customerUid === lookup.userId && c.email && c.email.includes('@')
+        );
+        if (byClientUid?.email) return byClientUid.email.trim().toLowerCase();
+
         const byUid = customerProfilesRef.current.find((p) => p.uid === lookup.userId);
-        if (byUid?.email && byUid.email.includes('@')) return byUid.email.trim();
+        if (byUid?.email && byUid.email.includes('@')) return byUid.email.trim().toLowerCase();
       }
 
       const phoneKey = normalizePhoneKey(lookup.phone || '');
@@ -1866,13 +1918,16 @@ function EkoNailsWorkspace() {
         const byClientPhone = clientsRef.current.find(
           (c) => normalizePhoneKey(c.phone) === phoneKey && c.email && c.email.includes('@')
         );
-        if (byClientPhone?.email) return byClientPhone.email.trim();
+        if (byClientPhone?.email) return byClientPhone.email.trim().toLowerCase();
 
         const byProfilePhone = customerProfilesRef.current.find(
           (p) => normalizePhoneKey(p.phone) === phoneKey && p.email && p.email.includes('@')
         );
-        if (byProfilePhone?.email) return byProfilePhone.email.trim();
+        if (byProfilePhone?.email) return byProfilePhone.email.trim().toLowerCase();
       }
+
+      const fallback = String(lookup.fallbackUserEmail || '').trim().toLowerCase();
+      if (fallback && fallback.includes('@')) return fallback;
 
       return '';
     },
@@ -1895,7 +1950,6 @@ function EkoNailsWorkspace() {
         clientId: apt.clientId,
         phone: apt.clientPhone,
       });
-      if (!to) return;
 
       const address = [apt.city, apt.district, apt.street, apt.apartment]
         .map((part) => String(part || '').trim())
@@ -1923,9 +1977,10 @@ function EkoNailsWorkspace() {
         previousDate: extra?.previousDate,
         previousTime: extra?.previousTime,
         adminComment: extra?.adminComment,
+        onStatus: handleEmailDeliveryStatus,
       });
     },
-    [resolveCustomerEmailForNotification]
+    [handleEmailDeliveryStatus, resolveCustomerEmailForNotification]
   );
 
   const handleSaveHomeBase = async (home: HomeBaseConfig) => {
@@ -1977,6 +2032,48 @@ function EkoNailsWorkspace() {
     () => buildCustomerAvatarLookupMaps(mergedClients, customerProfiles, waAvatarsByPhone),
     [mergedClients, customerProfiles, waAvatarsByPhone]
   );
+
+  // Auto-backfill saved client directory email from linked customer_profiles (by uid or normalized phone)
+  useEffect(() => {
+    if (!isAdminUser || !firebaseUser || clients.length === 0 || customerProfiles.length === 0) {
+      return;
+    }
+    const profileByUid = new Map<string, CustomerProfile>();
+    const profileByPhone = new Map<string, CustomerProfile>();
+    for (const p of customerProfiles) {
+      const pEmail = (p.email || '').trim().toLowerCase();
+      if (!pEmail || !pEmail.includes('@')) continue;
+      if (p.uid) profileByUid.set(p.uid, p);
+      const pKey = normalizePhoneKey(p.phone);
+      if (pKey && !profileByPhone.has(pKey)) profileByPhone.set(pKey, p);
+    }
+    if (profileByUid.size === 0 && profileByPhone.size === 0) return;
+
+    const toPatch: Client[] = [];
+    for (const cli of clients) {
+      if (cli.email && cli.email.includes('@')) continue;
+      if (syncedClientEmailIdsRef.current.has(cli.id)) continue;
+      const matched =
+        (cli.customerUid ? profileByUid.get(cli.customerUid) : undefined) ||
+        (cli.phone ? profileByPhone.get(normalizePhoneKey(cli.phone)) : undefined);
+      const matchedEmail = (matched?.email || '').trim().toLowerCase();
+      if (!matched || !matchedEmail || !matchedEmail.includes('@')) continue;
+
+      syncedClientEmailIdsRef.current.add(cli.id);
+      toPatch.push({
+        ...cli,
+        email: matchedEmail,
+        ...(!cli.customerUid && matched.uid ? { customerUid: matched.uid } : {}),
+      });
+    }
+
+    if (toPatch.length === 0) return;
+    const patchMap = new Map(toPatch.map((c) => [c.id, c]));
+    setClients((prev) => prev.map((c) => patchMap.get(c.id) || c));
+    toPatch.forEach((cli) => {
+      void saveClientCloud(firebaseUser.uid, cli, false).catch(() => {});
+    });
+  }, [isAdminUser, firebaseUser, clients, customerProfiles]);
 
   // Refresh online presence evaluation every 30s on Admin Panel
   useEffect(() => {
@@ -4774,7 +4871,7 @@ function EkoNailsWorkspace() {
         throw new Error('გთხოვთ ჯერ შეინახოთ თქვენი მობილურის ნომერი (5XX XX XX XX).');
       }
       userId = firebaseUser.uid;
-      userEmail = firebaseUser.email || customerProfile.email;
+      userEmail = (firebaseUser.email || customerProfile.email || '').trim().toLowerCase();
       customerName = customerProfile.name || firebaseUser.displayName || 'მომხმარებელი';
       customerPhone = customerProfile.phone;
     } else {
@@ -4799,6 +4896,7 @@ function EkoNailsWorkspace() {
       id: `pbook-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userId,
       userEmail,
+      email: userEmail,
       customerName,
       customerPhone,
       serviceId: params.serviceId,
@@ -4816,6 +4914,12 @@ function EkoNailsWorkspace() {
       isGuest: !firebaseUser,
     });
 
+    const formattedTime =
+      created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time;
+    const formattedAddress = [created.city, created.district, created.address]
+      .filter(Boolean)
+      .join(', ');
+
     // Always notify Render backend in background (fire-and-forget) regardless of client Firestore config/telegram read permissions
     void notifyTelegramEvent({
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
@@ -4828,24 +4932,49 @@ function EkoNailsWorkspace() {
         address: created.address,
         service: created.serviceName,
         date: created.date,
-        time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
+        time: formattedTime,
         note: created.note,
       },
       onStatus: handleTelegramDeliveryStatus,
     }).catch(() => {});
 
+    const resolvedCustomerEmail = resolveCustomerEmailForNotification({
+      explicitEmail: created.email || created.userEmail,
+      userId: created.userId,
+      phone: created.customerPhone,
+      fallbackUserEmail: firebaseUser?.email || customerProfile?.email || '',
+    });
+
     notifyCustomerBookingEmail({
       enabled: settingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: created.userEmail,
+      to: resolvedCustomerEmail,
       name: created.customerName,
       event: 'booking_created',
       date: created.date,
-      time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
+      time: formattedTime,
       service: created.serviceName,
-      address: [created.city, created.district, created.address].filter(Boolean).join(', '),
+      address: formattedAddress,
       adminComment: created.note,
+      onStatus: handleEmailDeliveryStatus,
+    });
+
+    notifyAdminOrderCopyEmails({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
+      adminEmails: settingsRef.current.adminNotificationEmails,
+      excludeEmail: resolvedCustomerEmail,
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      customerName: created.customerName,
+      customerPhone: created.customerPhone,
+      customerEmail: resolvedCustomerEmail,
+      date: created.date,
+      time: formattedTime,
+      service: created.serviceName,
+      address: formattedAddress,
+      note: created.note,
+      onStatus: handleEmailDeliveryStatus,
     });
   };
 
@@ -4867,11 +4996,15 @@ function EkoNailsWorkspace() {
       draft.date && /^\d{4}-\d{2}-\d{2}$/.test(draft.date) ? draft.date : getLocalIsoDate(1);
     const dateTbdSuffix = !draft.date ? 'თარიღი დასაზუსტებელია' : '';
     const combinedNote = [draft.note.trim(), dateTbdSuffix].filter(Boolean).join(' · ');
+    const capturedUserEmail = (firebaseUser?.email || customerProfile?.email || '')
+      .trim()
+      .toLowerCase();
 
     const created = await createPublicBookingCloud({
       id: `pbook-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userId: firebaseUser ? firebaseUser.uid : 'guest',
-      userEmail: firebaseUser?.email || '',
+      userEmail: capturedUserEmail,
+      email: capturedUserEmail,
       customerName: cleanName,
       customerPhone: phoneCheck.formatted,
       serviceId: draft.serviceId || '',
@@ -4888,6 +5021,13 @@ function EkoNailsWorkspace() {
       isGuest,
     });
 
+    const formattedAiDate = draft.date ? created.date : 'დასაზუსტებელია';
+    const formattedAiTime =
+      created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time;
+    const formattedAiAddress = [created.city, created.district, created.address]
+      .filter(Boolean)
+      .join(', ');
+
     const telegramNote = combinedNote ? `[AI ჩატიდან] ${combinedNote}` : '[AI ჩატიდან]';
     // Always notify Render backend in background (fire-and-forget) regardless of client Firestore config/telegram read permissions
     void notifyTelegramEvent({
@@ -4900,25 +5040,50 @@ function EkoNailsWorkspace() {
         district: created.district || created.city,
         address: created.address || 'დასაზუსტებელია',
         service: created.serviceName,
-        date: draft.date ? created.date : 'დასაზუსტებელია',
+        date: formattedAiDate,
         time: created.timeUnknown || !created.time ? 'დასაზუსტებელია' : created.time,
         note: telegramNote,
       },
       onStatus: handleTelegramDeliveryStatus,
     }).catch(() => {});
 
+    const resolvedAiCustomerEmail = resolveCustomerEmailForNotification({
+      explicitEmail: created.email || created.userEmail,
+      userId: created.userId,
+      phone: created.customerPhone,
+      fallbackUserEmail: firebaseUser?.email || customerProfile?.email || '',
+    });
+
     notifyCustomerBookingEmail({
       enabled: settingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: created.userEmail,
+      to: resolvedAiCustomerEmail,
       name: created.customerName,
       event: 'booking_created',
-      date: draft.date ? created.date : 'დასაზუსტებელია',
-      time: created.timeUnknown || !created.time ? 'დრო დასაზუსტებელია' : created.time,
+      date: formattedAiDate,
+      time: formattedAiTime,
       service: created.serviceName,
-      address: [created.city, created.district, created.address].filter(Boolean).join(', '),
+      address: formattedAiAddress,
       adminComment: combinedNote,
+      onStatus: handleEmailDeliveryStatus,
+    });
+
+    notifyAdminOrderCopyEmails({
+      enabled: settingsRef.current.emailNotificationsEnabled !== false,
+      adminEmails: settingsRef.current.adminNotificationEmails,
+      excludeEmail: resolvedAiCustomerEmail,
+      apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
+      apiKey: settingsRef.current.waAvatarApiKey || '',
+      customerName: created.customerName,
+      customerPhone: created.customerPhone,
+      customerEmail: resolvedAiCustomerEmail,
+      date: formattedAiDate,
+      time: formattedAiTime,
+      service: created.serviceName,
+      address: formattedAiAddress,
+      note: combinedNote,
+      onStatus: handleEmailDeliveryStatus,
     });
   };
 
@@ -4946,9 +5111,10 @@ function EkoNailsWorkspace() {
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
       to: resolveCustomerEmailForNotification({
-        explicitEmail: booking.userEmail,
+        explicitEmail: booking.email || booking.userEmail,
         userId: booking.userId,
         phone: booking.customerPhone,
+        fallbackUserEmail: firebaseUser?.email || customerProfile?.email || '',
       }),
       name: booking.customerName,
       event: 'cancelled',
@@ -4956,6 +5122,7 @@ function EkoNailsWorkspace() {
       time: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
       service: booking.serviceName,
       address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
+      onStatus: handleEmailDeliveryStatus,
     });
   };
 
@@ -4978,6 +5145,13 @@ function EkoNailsWorkspace() {
     const bookingPhoneKey = normalizePhoneKey(booking.customerPhone);
     const cachedWa = bookingPhoneKey ? waAvatarsByPhone[bookingPhoneKey]?.dataUrl || '' : '';
 
+    const resolvedConfirmEmail = resolveCustomerEmailForNotification({
+      explicitEmail: booking.email || booking.userEmail || matchedProfile?.email,
+      clientId: matchedClient?.id,
+      userId: booking.userId,
+      phone: booking.customerPhone,
+    });
+
     if (!matchedClient) {
       matchedClient = {
         id: `cli-web-${Date.now()}`,
@@ -4994,7 +5168,7 @@ function EkoNailsWorkspace() {
         lng: coords.lng,
         status: 'scheduled',
         lastVisitDate: booking.date,
-        email: booking.userEmail || matchedProfile?.email || '',
+        email: resolvedConfirmEmail,
         customerUid:
           booking.userId && booking.userId !== 'guest' ? booking.userId : matchedProfile?.uid || '',
         source: 'website',
@@ -5008,13 +5182,18 @@ function EkoNailsWorkspace() {
         void saveClientCloud(firebaseUser.uid, matchedClient, true).catch(console.error);
       }
       triggerAutoFetchClientAvatar(matchedClient);
-    } else if (matchedClient.status !== 'scheduled' || (!matchedClient.avatarDataUrl && cachedWa)) {
+    } else if (
+      matchedClient.status !== 'scheduled' ||
+      (!matchedClient.avatarDataUrl && cachedWa) ||
+      (resolvedConfirmEmail && !matchedClient.email) ||
+      (booking.userId && booking.userId !== 'guest' && !matchedClient.customerUid)
+    ) {
       const updatedCli: Client = {
         ...matchedClient,
         status: 'scheduled',
         source: 'website',
         ...(booking.userId && booking.userId !== 'guest' ? { customerUid: booking.userId } : {}),
-        ...(booking.userEmail && !matchedClient.email ? { email: booking.userEmail } : {}),
+        ...(resolvedConfirmEmail && !matchedClient.email ? { email: resolvedConfirmEmail } : {}),
         ...(matchedProfile?.customAvatar ? { customAvatar: matchedProfile.customAvatar } : {}),
         ...(matchedProfile?.photoURL && !matchedClient.photoURL
           ? { photoURL: matchedProfile.photoURL }
@@ -5090,12 +5269,7 @@ function EkoNailsWorkspace() {
       enabled: settingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: resolveCustomerEmailForNotification({
-        explicitEmail: booking.userEmail || matchedProfile?.email,
-        clientId: matchedClient.id,
-        userId: booking.userId,
-        phone: booking.customerPhone,
-      }),
+      to: resolvedConfirmEmail,
       name: booking.customerName,
       event: 'confirmed',
       date: booking.date,
@@ -5103,6 +5277,7 @@ function EkoNailsWorkspace() {
       service: booking.serviceName,
       address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
       adminComment: booking.adminComment || '',
+      onStatus: handleEmailDeliveryStatus,
     });
 
     showToast(`✓ „${booking.customerName}“ დაემატა განრიგში (${booking.date})`);
@@ -5123,7 +5298,7 @@ function EkoNailsWorkspace() {
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
       to: resolveCustomerEmailForNotification({
-        explicitEmail: booking.userEmail || matchedProfile?.email,
+        explicitEmail: booking.email || booking.userEmail || matchedProfile?.email,
         userId: booking.userId,
         phone: booking.customerPhone,
       }),
@@ -5134,6 +5309,7 @@ function EkoNailsWorkspace() {
       service: booking.serviceName,
       address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
       adminComment: cleanReason,
+      onStatus: handleEmailDeliveryStatus,
     });
     showToast(`„${booking.customerName}“-ის შეკვეთა უარყოფილია`, 'info');
   };
@@ -5154,7 +5330,7 @@ function EkoNailsWorkspace() {
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
       to: resolveCustomerEmailForNotification({
-        explicitEmail: booking.userEmail || matchedProfile?.email,
+        explicitEmail: booking.email || booking.userEmail || matchedProfile?.email,
         userId: booking.userId,
         phone: booking.customerPhone,
       }),
@@ -5167,6 +5343,7 @@ function EkoNailsWorkspace() {
       previousDate: booking.date,
       previousTime: booking.timeUnknown || !booking.time ? 'დრო დასაზუსტებელია' : booking.time,
       adminComment: patch.adminComment,
+      onStatus: handleEmailDeliveryStatus,
     });
     showToast(`✓ „${booking.customerName}“-ის შეკვეთა დაკორექტირდა`);
   };
@@ -5488,6 +5665,8 @@ function EkoNailsWorkspace() {
                 onUpdateWorkingHours={handleUpdateWorkingHours}
                 onUpdateWaAvatarConfig={handleUpdateWaAvatarConfig}
                 onUpdateEmailNotifications={handleUpdateEmailNotifications}
+                lastEmailStatus={lastEmailStatus}
+                onEmailStatusChange={handleEmailDeliveryStatus}
                 onChangeBackupFrequency={handleChangeBackupFrequency}
                 onBackupNowDrive={() => void handleBackupNowDrive()}
                 onRestoreDrive={() => void handleRestoreDrive()}

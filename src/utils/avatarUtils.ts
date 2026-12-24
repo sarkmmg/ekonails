@@ -143,10 +143,12 @@ export function resolveCustomerProfileAvatarSrc(
 }
 
 /**
- * Extracts 1-2 clean monogram initials from Georgian or Latin client names.
+ * Extracts 1-2 clean monogram initials from Georgian or Latin client names,
+ * stripping parentheses, punctuation, digits, and symbols first.
  */
 export function getClientInitials(name: string | undefined | null): string {
   const cleaned = String(name ?? '')
+    .replace(/[^\p{L}\s]/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');
   if (!cleaned) return 'კ';
