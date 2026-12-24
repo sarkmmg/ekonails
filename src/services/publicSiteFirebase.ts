@@ -14,6 +14,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AdminPermissions,
   CustomerProfile,
   HomeBaseConfig,
   PublicAiConfig,
@@ -40,6 +41,7 @@ import {
   loadCachedPublicSiteSettings,
   normalizeGeorgianPhone,
   sanitizeAdminEmailsList,
+  sanitizeAdminPermissions,
   sanitizePublicAiConfig,
   sanitizePublicSiteSettings,
   sanitizeTelegramConfig,
@@ -307,6 +309,18 @@ export function subscribePublicSiteSettings(
         allowGuestBooking: Boolean(data.allowGuestBooking),
         workStart: typeof data.workStart === 'string' ? data.workStart : undefined,
         workEnd: typeof data.workEnd === 'string' ? data.workEnd : undefined,
+        emailNotificationsEnabled:
+          typeof data.emailNotificationsEnabled === 'boolean'
+            ? data.emailNotificationsEnabled
+            : true,
+        adminNotificationEmails: Array.isArray(data.adminNotificationEmails)
+          ? (data.adminNotificationEmails as string[])
+          : [],
+        adminPermissions:
+          data.adminPermissions && typeof data.adminPermissions === 'object'
+            ? sanitizeAdminPermissions(data.adminPermissions as Partial<AdminPermissions>)
+            : undefined,
+        adminChatOnline: data.adminChatOnline === true,
         updatedAt: timestampToIso(data.updatedAt),
       });
       saveCachedPublicSiteSettings(next);
@@ -333,6 +347,8 @@ export async function savePublicSiteSettingsCloud(
       {
         showPricesOnPublicSite: sanitized.showPricesOnPublicSite,
         allowGuestBooking: sanitized.allowGuestBooking,
+        emailNotificationsEnabled: sanitized.emailNotificationsEnabled !== false,
+        adminNotificationEmails: sanitized.adminNotificationEmails || [],
         ...(sanitized.workStart ? { workStart: sanitized.workStart } : {}),
         ...(sanitized.workEnd ? { workEnd: sanitized.workEnd } : {}),
         updatedAt: serverTimestamp(),
@@ -344,6 +360,166 @@ export async function savePublicSiteSettingsCloud(
       updatedAt: new Date().toISOString(),
     };
   } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function savePublicEmailNotificationSettingsCloud(
+  emailNotificationsEnabled: boolean,
+  adminNotificationEmails: string[],
+  fallbackSiteSettings?: PublicSiteSettings
+): Promise<PublicSiteSettings> {
+  const cached = loadCachedPublicSiteSettings();
+  const base = fallbackSiteSettings ?? cached;
+  const next = sanitizePublicSiteSettings({
+    ...base,
+    emailNotificationsEnabled,
+    adminNotificationEmails,
+  });
+  saveCachedPublicSiteSettings(next);
+
+  const { db } = getFirebaseInstances();
+  if (!db) return next;
+
+  const path = 'config/site_settings';
+  const ref = doc(db, 'config', 'site_settings');
+  try {
+    await updateDoc(ref, {
+      emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
+      adminNotificationEmails: next.adminNotificationEmails || [],
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...next,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        await setDoc(
+          ref,
+          {
+            showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
+            allowGuestBooking: Boolean(next.allowGuestBooking),
+            emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
+            adminNotificationEmails: next.adminNotificationEmails || [],
+            ...(next.workStart ? { workStart: next.workStart } : {}),
+            ...(next.workEnd ? { workEnd: next.workEnd } : {}),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return {
+          ...next,
+          updatedAt: new Date().toISOString(),
+        };
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.WRITE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveAdminPermissionsCloud(
+  adminPermissions: AdminPermissions,
+  fallbackSiteSettings?: PublicSiteSettings
+): Promise<AdminPermissions> {
+  const clean = sanitizeAdminPermissions(adminPermissions);
+  const cached = loadCachedPublicSiteSettings();
+  const base = fallbackSiteSettings ?? cached;
+  const next = sanitizePublicSiteSettings({
+    ...base,
+    adminPermissions: clean,
+  });
+  saveCachedPublicSiteSettings(next);
+
+  const { db } = getFirebaseInstances();
+  if (!db) return clean;
+
+  const path = 'config/site_settings';
+  const ref = doc(db, 'config', 'site_settings');
+  try {
+    await updateDoc(ref, {
+      adminPermissions: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        await setDoc(
+          ref,
+          {
+            showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
+            allowGuestBooking: Boolean(next.allowGuestBooking),
+            emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
+            adminNotificationEmails: next.adminNotificationEmails || [],
+            adminPermissions: clean,
+            ...(next.workStart ? { workStart: next.workStart } : {}),
+            ...(next.workEnd ? { workEnd: next.workEnd } : {}),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return clean;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.WRITE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveAdminChatOnlineCloud(
+  adminChatOnline: boolean,
+  fallbackSiteSettings?: PublicSiteSettings
+): Promise<boolean> {
+  const cleanOnline = adminChatOnline === true;
+  const cached = loadCachedPublicSiteSettings();
+  const base = fallbackSiteSettings ?? cached;
+  const next = sanitizePublicSiteSettings({
+    ...base,
+    adminChatOnline: cleanOnline,
+  });
+  saveCachedPublicSiteSettings(next);
+
+  const { db } = getFirebaseInstances();
+  if (!db) return cleanOnline;
+
+  const path = 'config/site_settings';
+  const ref = doc(db, 'config', 'site_settings');
+  try {
+    await updateDoc(ref, {
+      adminChatOnline: cleanOnline,
+      updatedAt: serverTimestamp(),
+    });
+    return cleanOnline;
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        await setDoc(
+          ref,
+          {
+            showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
+            allowGuestBooking: Boolean(next.allowGuestBooking),
+            emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
+            adminNotificationEmails: next.adminNotificationEmails || [],
+            adminChatOnline: cleanOnline,
+            ...(next.workStart ? { workStart: next.workStart } : {}),
+            ...(next.workEnd ? { workEnd: next.workEnd } : {}),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return cleanOnline;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.WRITE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -384,12 +560,14 @@ export async function savePublicWorkingHoursCloud(
     const code = (error as { code?: string })?.code || '';
     if (code === 'not-found') {
       try {
-        const base = fallbackSiteSettings ?? cached;
+        const base = sanitizePublicSiteSettings(fallbackSiteSettings ?? cached);
         await setDoc(
           ref,
           {
             showPricesOnPublicSite: Boolean(base.showPricesOnPublicSite),
             allowGuestBooking: Boolean(base.allowGuestBooking),
+            emailNotificationsEnabled: base.emailNotificationsEnabled !== false,
+            adminNotificationEmails: base.adminNotificationEmails || [],
             workStart: cleanStart,
             workEnd: cleanEnd,
             updatedAt: serverTimestamp(),
@@ -1328,6 +1506,64 @@ export async function saveCustomerProfileCloud(
     return cleanProfile;
   } catch (error) {
     handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function adminUpdateCustomerProfileCloud(
+  uid: string,
+  patch: {
+    name?: string;
+    phone?: string;
+    city?: string;
+    district?: string;
+    address?: string;
+    note?: string;
+    email?: string;
+  }
+): Promise<boolean> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return false;
+  const { db } = getFirebaseInstances();
+  if (!db) return false;
+  const path = `customer_profiles/${cleanUid}`;
+  const ref = doc(db, 'customer_profiles', cleanUid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return false;
+
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.name !== undefined) {
+      const cleanName = clampStr(patch.name.trim(), 120);
+      if (cleanName.length >= 1) payload.name = cleanName;
+    }
+    if (patch.phone !== undefined) {
+      const cleanPhone = clampStr(patch.phone.trim(), 30);
+      if (cleanPhone.length >= 9) payload.phone = cleanPhone;
+    }
+    if (patch.city !== undefined) {
+      payload.city = clampStr(patch.city.trim() || 'თბილისი', 80);
+    }
+    if (patch.district !== undefined) {
+      payload.district = clampStr(patch.district.trim(), 80);
+    }
+    if (patch.address !== undefined) {
+      payload.address = clampStr(patch.address.trim(), 200);
+    }
+    if (patch.note !== undefined) {
+      payload.note = clampStr(patch.note.trim(), 500);
+    }
+    if (patch.email !== undefined) {
+      const cleanEmail = clampStr(patch.email.trim().toLowerCase(), 160);
+      if (cleanEmail) payload.email = cleanEmail;
+    }
+
+    await setDoc(ref, payload, { merge: true });
+    return true;
+  } catch (error) {
+    console.error(`[CustomerProfile] Admin update failed for ${path}:`, error);
+    throw error;
   }
 }
 

@@ -284,12 +284,19 @@ export async function discoverActiveGeminiModel(
 
   const timeoutMs = options?.timeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS;
   const logPrefix = options?.logPrefix || 'GeminiDiscovery';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
-    trimmedKey
-  )}`;
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models';
 
   try {
-    const response = await fetchWithTimeout(url, { method: 'GET' }, timeoutMs);
+    const response = await fetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          'x-goog-api-key': trimmedKey,
+        },
+      },
+      timeoutMs
+    );
     if (!response.ok) {
       console.error(`[${logPrefix}] Model discovery failed with HTTP ${response.status}`);
       return null;

@@ -35,7 +35,11 @@ interface ClientsDirectoryViewProps {
   appointments: Appointment[];
   settings: UserSettings;
   ownerId: string;
-  onSaveClient: (client: Client, isNew: boolean, onSaved?: () => void) => void;
+  onSaveClient: (
+    client: Client,
+    isNew: boolean,
+    onSaved?: () => void
+  ) => Promise<'saved' | 'duplicate' | 'error'> | void;
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
   onOpenWhatsapp: (phone: string, text: string) => void;

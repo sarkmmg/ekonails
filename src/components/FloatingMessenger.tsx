@@ -94,6 +94,10 @@ export interface FloatingMessengerProps {
   currentUserUid?: string | null;
   currentUserName?: string;
   isAdminAuthorized?: boolean;
+  canUseAdminChat?: boolean;
+  canUseAiAssistant?: boolean;
+  adminChatOnline?: boolean;
+  onToggleAdminChatOnline?: () => void;
 }
 
 function getActionIcon(type: AssistantAction['type']) {
@@ -154,8 +158,20 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   currentUserUid = null,
   currentUserName = 'ეკოNail',
   isAdminAuthorized = false,
+  canUseAdminChat = true,
+  canUseAiAssistant = true,
+  adminChatOnline = true,
+  onToggleAdminChatOnline,
 }) => {
-  const [activeTab, setActiveTab] = useState<MessengerTab>('ai');
+  const [activeTab, setActiveTab] = useState<MessengerTab>(() =>
+    canUseAiAssistant ? 'ai' : 'customers'
+  );
+  const effectiveTab: MessengerTab =
+    activeTab === 'ai' && !canUseAiAssistant
+      ? 'customers'
+      : activeTab === 'customers' && !canUseAdminChat
+        ? 'ai'
+        : activeTab;
   const [isMinimized, setIsMinimized] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -222,18 +238,27 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
     }
   }, [open]);
 
+  // Keep activeTab aligned with live admin permissions
   useEffect(() => {
-    if (prefillPrompt?.text) {
+    if (activeTab === 'ai' && !canUseAiAssistant && canUseAdminChat) {
+      setActiveTab('customers');
+    } else if (activeTab === 'customers' && !canUseAdminChat && canUseAiAssistant) {
+      setActiveTab('ai');
+    }
+  }, [activeTab, canUseAiAssistant, canUseAdminChat]);
+
+  useEffect(() => {
+    if (prefillPrompt?.text && canUseAiAssistant) {
       setActiveTab('ai');
       setIsMinimized(false);
       setInputValue(prefillPrompt.text);
       window.setTimeout(() => inputRef.current?.focus(), 60);
     }
-  }, [prefillPrompt]);
+  }, [prefillPrompt, canUseAiAssistant]);
 
   // Jump directly into a specific customer's thread when triggered from ClientsDirectoryView
   useEffect(() => {
-    if (!openDirectChatTarget?.customerUid) return;
+    if (!canUseAdminChat || !openDirectChatTarget?.customerUid) return;
     setActiveTab('customers');
     setIsMinimized(false);
     setActiveThreadId(openDirectChatTarget.customerUid);
@@ -253,11 +278,11 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       updatedAt: nowIso,
     });
     window.setTimeout(() => inputRef.current?.focus(), 80);
-  }, [openDirectChatTarget?.nonce, openDirectChatTarget?.customerUid]);
+  }, [canUseAdminChat, openDirectChatTarget?.nonce, openDirectChatTarget?.customerUid]);
 
-  // Subscribe to Firestore direct_chats threads for authorized admins
+  // Subscribe to Firestore direct_chats threads for authorized admins with chat permission
   useEffect(() => {
-    if (!isAdminAuthorized || !currentUserUid) {
+    if (!isAdminAuthorized || !currentUserUid || !canUseAdminChat) {
       setDirectThreads([]);
       return;
     }
@@ -268,11 +293,11 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       }
     );
     return () => unsub();
-  }, [isAdminAuthorized, currentUserUid]);
+  }, [isAdminAuthorized, currentUserUid, canUseAdminChat]);
 
   // Subscribe to selected thread's messages
   useEffect(() => {
-    if (!activeThreadId || !isAdminAuthorized || !currentUserUid) {
+    if (!activeThreadId || !isAdminAuthorized || !currentUserUid || !canUseAdminChat) {
       setDirectMessages([]);
       return;
     }
@@ -284,7 +309,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       }
     );
     return () => unsub();
-  }, [activeThreadId, isAdminAuthorized, currentUserUid]);
+  }, [activeThreadId, isAdminAuthorized, currentUserUid, canUseAdminChat]);
 
   // Reset admin unread counter when opening a thread with unread messages
   useEffect(() => {
@@ -473,7 +498,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
     e?.preventDefault();
     const trimmed = inputValue.trim();
 
-    if (activeTab === 'customers') {
+    if (effectiveTab === 'customers') {
       if (!activeThread || !currentUserUid || sendingDirect) return;
       if (!trimmed && attachments.length === 0) return;
       if (isListening) {
@@ -577,8 +602,12 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
     }
   };
 
-  const showComposer = activeTab === 'ai' || Boolean(activeThread);
-  const isBusy = activeTab === 'ai' ? isLoading : sendingDirect;
+  if (!canUseAiAssistant && !canUseAdminChat) {
+    return null;
+  }
+
+  const showComposer = effectiveTab === 'ai' || Boolean(activeThread);
+  const isBusy = effectiveTab === 'ai' ? isLoading : sendingDirect;
 
   return (
     <>
@@ -590,13 +619,17 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
             setIsMinimized(false);
             onOpenChange(true);
           }}
-          aria-label={ka.assistant.launcherAria}
-          title={ka.assistant.title}
+          aria-label={canUseAiAssistant ? ka.assistant.launcherAria : 'ეკოსთან ჩატი'}
+          title={canUseAiAssistant ? ka.assistant.title : 'ეკოსთან ჩატი'}
           data-testid="floating-messenger-launcher"
           className="hidden lg:flex fixed right-[20px] bottom-[20px] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
         >
           <span className="relative flex items-center justify-center">
-            <Sparkles className="w-5 h-5 shrink-0" />
+            {canUseAiAssistant ? (
+              <Sparkles className="w-5 h-5 shrink-0" />
+            ) : (
+              <MessageCircle className="w-5 h-5 shrink-0" />
+            )}
             {(totalUnreadCustomers > 0 || (open && isMinimized)) && (
               <span
                 className={`absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-primary-deep ${
@@ -610,7 +643,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
             )}
           </span>
           <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">
-            {open && isMinimized ? 'ჩატი' : 'AI ჩატი'}
+            {open && isMinimized ? 'ჩატი' : canUseAiAssistant ? 'AI ჩატი' : 'ეკოსთან ჩატი'}
           </span>
         </button>
       )}
@@ -646,34 +679,63 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
             <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="relative w-9 h-9 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shrink-0 shadow-xs">
-                  {activeTab === 'ai' ? (
+                  {effectiveTab === 'ai' ? (
                     <Sparkles className="w-4 h-4" />
                   ) : (
                     <MessageCircle className="w-4 h-4" />
                   )}
-                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card" />
+                  <span
+                    className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-surface-card ${
+                      effectiveTab === 'customers' && !adminChatOnline
+                        ? 'bg-stone-400'
+                        : 'bg-emerald-500'
+                    }`}
+                  />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-[13.5px] font-bold text-on-surface truncate leading-tight">
-                    {activeTab === 'ai'
+                    {effectiveTab === 'ai'
                       ? ka.assistant.title
                       : activeThread
                         ? activeThread.customerName
-                        : 'მომხმარებლების ჩატი'}
+                        : 'ეკოსთან ჩატი'}
                   </h2>
                   <p className="text-[11px] text-on-surface-variant truncate leading-tight mt-0.5">
-                    {activeTab === 'ai'
+                    {effectiveTab === 'ai'
                       ? ka.assistant.subtitle
                       : activeThread
                         ? activeThread.customerPhone || activeThread.customerEmail || 'პირდაპირი მიმოწერა'
-                        : 'პირდაპირი შეტყობინებები'}
+                        : 'მომხმარებლების შეტყობინებები'}
                   </p>
                 </div>
               </div>
 
-              {/* Header Window Controls: Clear (AI), Minimize (—), Expand (⤢), Close (✕) */}
-              <div className="flex items-center gap-0.5 shrink-0">
-                {activeTab === 'ai' && messages.length > 0 && (
+              {/* Header Window Controls */}
+              <div className="flex items-center gap-1 shrink-0">
+                {canUseAdminChat && onToggleAdminChatOnline && (
+                  <button
+                    type="button"
+                    onClick={onToggleAdminChatOnline}
+                    title={
+                      adminChatOnline
+                        ? 'ეკოსთან ჩატი: ონლაინ — დააჭირეთ ოფლაინზე გადასასვლელად'
+                        : 'ეკოსთან ჩატი: ოფლაინ — დააჭირეთ ონლაინზე გადასასვლელად'
+                    }
+                    className={`h-7 px-2 rounded-full border text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                      adminChatOnline
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                        : 'bg-surface-card text-on-surface-variant border-outline'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        adminChatOnline ? 'bg-emerald-500' : 'bg-rose-400'
+                      }`}
+                    />
+                    <span>{adminChatOnline ? 'ონლაინ' : 'ოფლაინ'}</span>
+                  </button>
+                )}
+                {effectiveTab === 'ai' && messages.length > 0 && (
                   <button
                     type="button"
                     onClick={onClearChat}
@@ -724,56 +786,58 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
               </div>
             </div>
 
-            {/* Compact Top Switcher: Tab 1 (AI ასისტენტი) + Tab 2 (მომხმარებლები) */}
-            <div
-              role="tablist"
-              aria-label="ჩატის არხები"
-              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface/80 border border-outline/70"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'ai'}
-                onClick={() => setActiveTab('ai')}
-                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                  activeTab === 'ai'
-                    ? 'bg-primary-deep text-on-primary-deep shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
-                }`}
+            {/* Compact Top Switcher: Shown only when BOTH AI and Customer Chat are enabled */}
+            {canUseAiAssistant && canUseAdminChat && (
+              <div
+                role="tablist"
+                aria-label="ჩატის არხები"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface/80 border border-outline/70"
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>AI ასისტენტი</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'customers'}
-                onClick={() => setActiveTab('customers')}
-                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                  activeTab === 'customers'
-                    ? 'bg-primary-deep text-on-primary-deep shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
-                }`}
-              >
-                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>მომხმარებლები</span>
-                {totalUnreadCustomers > 0 && (
-                  <span
-                    className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${
-                      activeTab === 'customers'
-                        ? 'bg-white/25 text-white'
-                        : 'bg-emerald-600 text-white'
-                    }`}
-                  >
-                    {totalUnreadCustomers}
-                  </span>
-                )}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === 'ai'}
+                  onClick={() => setActiveTab('ai')}
+                  className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                    effectiveTab === 'ai'
+                      ? 'bg-primary-deep text-on-primary-deep shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>AI ასისტენტი</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === 'customers'}
+                  onClick={() => setActiveTab('customers')}
+                  className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                    effectiveTab === 'customers'
+                      ? 'bg-primary-deep text-on-primary-deep shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
+                  }`}
+                >
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>მომხმარებლები</span>
+                  {totalUnreadCustomers > 0 && (
+                    <span
+                      className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${
+                        effectiveTab === 'customers'
+                          ? 'bg-white/25 text-white'
+                          : 'bg-emerald-600 text-white'
+                      }`}
+                    >
+                      {totalUnreadCustomers}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
           </header>
 
           {/* TAB 1: AI ASSISTANT CONVERSATION */}
-          {activeTab === 'ai' ? (
+          {effectiveTab === 'ai' ? (
             <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3 bg-surface/50">
               {messages.length === 0 && (
                 <div className="space-y-2.5">
@@ -1312,7 +1376,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                   placeholder={
                     isListening
                       ? ka.assistant.listeningPlaceholder
-                      : activeTab === 'customers'
+                      : effectiveTab === 'customers'
                         ? 'მიწერე მომხმარებელს...'
                         : ka.assistant.placeholder
                   }

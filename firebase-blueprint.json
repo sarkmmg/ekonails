@@ -127,6 +127,7 @@
         "travelSource": { "type": "string", "enum": ["live", "offline"] },
         "transportMode": { "type": "string", "enum": ["car", "taxi", "transit"] },
         "calendarEventId": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "sourcePublicBookingId": { "type": "string", "minLength": 0, "maxLength": 128 },
         "notes": { "type": "string", "minLength": 0, "maxLength": 500 },
         "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -191,6 +192,10 @@
         "allowGuestBooking": { "type": "boolean" },
         "workStart": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
         "workEnd": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "emailNotificationsEnabled": { "type": "boolean" },
+        "adminNotificationEmails": { "type": "array", "description": "Up to 10 admin email addresses to receive new online order copies" },
+        "adminPermissions": { "type": "object", "description": "Live Super Admin-managed permission flags for regular admins" },
+        "adminChatOnline": { "type": "boolean", "description": "Manual online/offline status indicator for direct chat with Eko" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["showPricesOnPublicSite", "allowGuestBooking", "updatedAt"]

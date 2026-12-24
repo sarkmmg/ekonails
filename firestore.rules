@@ -206,7 +206,7 @@ service cloud.firestore {
           'baseDurationMinutes', 'bufferMinutes', 'useBuffer', 'totalDurationMinutes',
           'paidParking', 'parkingCost', 'price', 'travelKm', 'travelMinutes',
           'travelCost', 'travelSource', 'transportMode', 'calendarEventId',
-          'notes', 'status', 'createdAt', 'updatedAt'
+          'sourcePublicBookingId', 'notes', 'status', 'createdAt', 'updatedAt'
         ])
         && data.id == appointmentId
         && isValidId(data.id)
@@ -239,6 +239,7 @@ service cloud.firestore {
         && data.travelSource in ['live', 'offline']
         && data.transportMode in ['car', 'taxi', 'transit']
         && data.calendarEventId is string && data.calendarEventId.size() <= 200
+        && (!('sourcePublicBookingId' in data) || (data.sourcePublicBookingId is string && data.sourcePublicBookingId.size() <= 128))
         && data.notes is string && data.notes.size() <= 500
         && data.status in ['scheduled', 'completed', 'cancelled']
         && data.createdAt is timestamp
@@ -296,15 +297,60 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAdminPermissions(perms) {
+      return perms is map
+        && perms.keys().hasAll([
+          'canManageBookings', 'canManageClients', 'canManageServices',
+          'canManageRestDays', 'canViewStats', 'canUseAdminChat',
+          'canManageSiteContent', 'canManageGemini', 'canManageWhatsApp',
+          'canManageTelegram', 'canManageEmail', 'canManageBackup',
+          'canManageTransport', 'canManageAdmins'
+        ])
+        && perms.keys().hasOnly([
+          'canManageBookings', 'canManageClients', 'canManageServices',
+          'canManageRestDays', 'canViewStats', 'canUseAdminChat',
+          'canManageSiteContent', 'canManageGemini', 'canManageWhatsApp',
+          'canManageTelegram', 'canManageEmail', 'canManageBackup',
+          'canManageTransport', 'canManageAdmins'
+        ])
+        && perms.canManageBookings is bool
+        && perms.canManageClients is bool
+        && perms.canManageServices is bool
+        && perms.canManageRestDays is bool
+        && perms.canViewStats is bool
+        && perms.canUseAdminChat is bool
+        && perms.canManageSiteContent is bool
+        && perms.canManageGemini is bool
+        && perms.canManageWhatsApp is bool
+        && perms.canManageTelegram is bool
+        && perms.canManageEmail is bool
+        && perms.canManageBackup is bool
+        && perms.canManageTransport is bool
+        && perms.canManageAdmins is bool;
+    }
+
     function isValidSiteSettingsConfig(data) {
       return data.keys().hasAll(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
         && data.keys().hasOnly([
-          'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd', 'updatedAt'
+          'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd',
+          'emailNotificationsEnabled', 'adminNotificationEmails', 'adminPermissions',
+          'adminChatOnline', 'updatedAt'
         ])
         && data.showPricesOnPublicSite is bool
         && data.allowGuestBooking is bool
         && (!('workStart' in data) || isValidTimeString(data.workStart))
         && (!('workEnd' in data) || isValidTimeString(data.workEnd))
+        && (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled is bool)
+        && (!('adminNotificationEmails' in data) || (
+          data.adminNotificationEmails is list
+          && data.adminNotificationEmails.size() <= 10
+          && (data.adminNotificationEmails.size() == 0 || (
+            data.adminNotificationEmails[0] is string
+            && data.adminNotificationEmails[0].size() <= 160
+          ))
+        ))
+        && (!('adminPermissions' in data) || isValidAdminPermissions(data.adminPermissions))
+        && (!('adminChatOnline' in data) || data.adminChatOnline is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -623,7 +669,7 @@ service cloud.firestore {
               'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
               'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
               'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
-              'travelSource', 'transportMode', 'calendarEventId', 'notes', 'updatedAt'
+              'travelSource', 'transportMode', 'calendarEventId', 'sourcePublicBookingId', 'notes', 'updatedAt'
             ])
           )
           ||
@@ -638,7 +684,7 @@ service cloud.firestore {
               'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
               'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
               'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
-              'travelSource', 'transportMode', 'calendarEventId', 'notes', 'status', 'updatedAt'
+              'travelSource', 'transportMode', 'calendarEventId', 'sourcePublicBookingId', 'notes', 'status', 'updatedAt'
             ])
           )
           ||
@@ -650,7 +696,7 @@ service cloud.firestore {
               'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
               'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
               'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
-              'travelSource', 'transportMode', 'calendarEventId', 'notes', 'status', 'updatedAt'
+              'travelSource', 'transportMode', 'calendarEventId', 'sourcePublicBookingId', 'notes', 'status', 'updatedAt'
             ])
           )
         );
@@ -694,7 +740,11 @@ service cloud.firestore {
             && (
               (configId == 'admins' && isValidAdminsConfig(incoming()))
               || (configId == 'telegram' && isValidTelegramConfig(incoming()))
-              || (configId == 'site_settings' && isValidSiteSettingsConfig(incoming()))
+              || (
+                configId == 'site_settings'
+                && isValidSiteSettingsConfig(incoming())
+                && (!('adminPermissions' in incoming()) || isSuperAdmin())
+              )
               || (configId == 'public_ai' && isValidPublicAiConfig(incoming()))
             )
           )
@@ -727,9 +777,20 @@ service cloud.firestore {
               (
                 configId == 'site_settings'
                 && isValidSiteSettingsConfig(incoming())
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd', 'updatedAt'
-                ])
+                && (
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd',
+                    'emailNotificationsEnabled', 'adminNotificationEmails', 'adminChatOnline', 'updatedAt'
+                  ])
+                  || (
+                    isSuperAdmin()
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                      'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd',
+                      'emailNotificationsEnabled', 'adminNotificationEmails', 'adminPermissions',
+                      'adminChatOnline', 'updatedAt'
+                    ])
+                  )
+                )
               )
               ||
               (

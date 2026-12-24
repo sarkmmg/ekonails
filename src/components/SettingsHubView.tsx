@@ -35,7 +35,11 @@ import {
   Mail,
   Send,
 } from 'lucide-react';
-import { SUPER_ADMIN_EMAIL, sanitizeAdminEmailsList } from '../utils/cmsUtils';
+import {
+  FULL_SUPER_ADMIN_PERMISSIONS,
+  SUPER_ADMIN_EMAIL,
+  sanitizeAdminEmailsList,
+} from '../utils/cmsUtils';
 import {
   GEMINI_FALLBACK_MODELS,
   GEMINI_MODEL_AUTO,
@@ -44,6 +48,7 @@ import {
   sanitizeGeminiModelSelection,
 } from '../utils/geminiFallback';
 import {
+  AdminPermissions,
   BackupFrequency,
   EmailDeliveryEventType,
   EmailDeliveryStatus,
@@ -112,7 +117,12 @@ interface SettingsHubViewProps {
   onUpdateRecurringInterval: (minDays: number, maxDays: number) => void;
   onUpdateWorkingHours: (workStartTime: string, workEndTime: string) => void;
   onUpdateWaAvatarConfig: (waAvatarApiUrl: string, waAvatarApiKey: string) => void;
-  onUpdateEmailNotifications?: (enabled: boolean, adminNotificationEmails?: string[]) => void;
+  emailNotificationsEnabled?: boolean;
+  adminNotificationEmails?: string[];
+  onUpdateEmailNotifications?: (
+    enabled: boolean,
+    adminNotificationEmails?: string[]
+  ) => Promise<void> | void;
   lastEmailStatus?: EmailDeliveryStatus | null;
   onEmailStatusChange?: (status: EmailDeliveryStatus) => void;
   onChangeBackupFrequency: (frequency: BackupFrequency) => void;
@@ -127,6 +137,7 @@ interface SettingsHubViewProps {
   geminiModel?: string;
   onSaveGeminiModel?: (model: string) => Promise<void>;
   onSaveHomeBase?: (home: HomeBaseConfig) => Promise<void> | void;
+  permissions?: AdminPermissions;
 }
 
 type CollapsiblePanelKey =
@@ -193,6 +204,8 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onUpdateRecurringInterval,
   onUpdateWorkingHours,
   onUpdateWaAvatarConfig,
+  emailNotificationsEnabled,
+  adminNotificationEmails,
   onUpdateEmailNotifications,
   lastEmailStatus = null,
   onEmailStatusChange,
@@ -208,6 +221,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   geminiModel = GEMINI_MODEL_AUTO,
   onSaveGeminiModel,
   onSaveHomeBase,
+  permissions = FULL_SUPER_ADMIN_PERMISSIONS,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupSectionRef = useRef<HTMLElement>(null);
@@ -232,23 +246,34 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [desktopServicesOpen, setDesktopServicesOpen] = useState(false);
 
   useEffect(() => {
+    if (!permissions.canManageServices) {
+      setDesktopServicesOpen(false);
+    }
+  }, [permissions.canManageServices]);
+
+  useEffect(() => {
     if (!externalFocusSection) return;
-    if (externalFocusSection.section === 'services') {
+    if (externalFocusSection.section === 'services' && permissions.canManageServices) {
       setDesktopServicesOpen(true);
-    } else if (externalFocusSection.section === 'backup') {
+    } else if (externalFocusSection.section === 'backup' && permissions.canManageBackup) {
       setDesktopServicesOpen(false);
       setExpandedPanels((prev) => ({ ...prev, backup: true }));
       window.setTimeout(() => {
         backupSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 60);
-    } else if (externalFocusSection.section === 'homeBase') {
+    } else if (externalFocusSection.section === 'homeBase' && permissions.canManageTransport) {
       setDesktopServicesOpen(false);
       setExpandedPanels((prev) => ({ ...prev, homeBase: true }));
       window.setTimeout(() => {
         homeBaseSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 60);
     }
-  }, [externalFocusSection]);
+  }, [
+    externalFocusSection,
+    permissions.canManageServices,
+    permissions.canManageBackup,
+    permissions.canManageTransport,
+  ]);
 
   // Read-only by default protection for Recurring Interval & Working Hours
   const [editingRecurring, setEditingRecurring] = useState(false);
@@ -263,12 +288,21 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [draftWaAvatarUrl, setDraftWaAvatarUrl] = useState(settings.waAvatarApiUrl || '');
   const [draftWaAvatarKey, setDraftWaAvatarKey] = useState(settings.waAvatarApiKey || '');
 
-  const currentEmailNotifyEnabled = settings.emailNotificationsEnabled !== false;
+  const currentEmailNotifyEnabled =
+    emailNotificationsEnabled !== undefined
+      ? emailNotificationsEnabled !== false
+      : settings.emailNotificationsEnabled !== false;
   const currentAdminNotifyEmails = useMemo(
-    () => sanitizeNotificationEmailsList(settings.adminNotificationEmails),
-    [settings.adminNotificationEmails]
+    () =>
+      sanitizeNotificationEmailsList(
+        adminNotificationEmails !== undefined
+          ? adminNotificationEmails
+          : settings.adminNotificationEmails
+      ),
+    [adminNotificationEmails, settings.adminNotificationEmails]
   );
   const [editingEmailNotify, setEditingEmailNotify] = useState(false);
+  const [savingEmailNotify, setSavingEmailNotify] = useState(false);
   const [draftEmailNotifyEnabled, setDraftEmailNotifyEnabled] = useState<boolean>(
     currentEmailNotifyEnabled
   );
@@ -276,6 +310,13 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     currentAdminNotifyEmails
   );
   const [newAdminNotifyEmailInput, setNewAdminNotifyEmailInput] = useState('');
+
+  useEffect(() => {
+    if (!editingEmailNotify) {
+      setDraftEmailNotifyEnabled(currentEmailNotifyEnabled);
+      setDraftAdminNotifyEmails(currentAdminNotifyEmails);
+    }
+  }, [currentEmailNotifyEnabled, currentAdminNotifyEmails, editingEmailNotify]);
   const [testEmailTarget, setTestEmailTarget] = useState<string>(
     userEmail || SUPER_ADMIN_EMAIL
   );
@@ -670,7 +711,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   };
 
   const handleStartEditEmailNotify = () => {
-    setDraftEmailNotifyEnabled(settings.emailNotificationsEnabled !== false);
+    setDraftEmailNotifyEnabled(currentEmailNotifyEnabled);
     setDraftAdminNotifyEmails(currentAdminNotifyEmails);
     setNewAdminNotifyEmailInput('');
     setTestEmailFeedback(null);
@@ -688,20 +729,27 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     setDraftAdminNotifyEmails((prev) => prev.filter((e) => e !== emailToRemove));
   };
 
-  const handleSaveEmailNotify = () => {
+  const handleSaveEmailNotify = async () => {
     const extra = parseNotificationEmailsInput(newAdminNotifyEmailInput);
     const nextAdminEmails = sanitizeNotificationEmailsList([
       ...draftAdminNotifyEmails,
       ...extra,
     ]);
-    onUpdateEmailNotifications?.(draftEmailNotifyEnabled, nextAdminEmails);
-    setDraftAdminNotifyEmails(nextAdminEmails);
-    setNewAdminNotifyEmailInput('');
-    setEditingEmailNotify(false);
+    setSavingEmailNotify(true);
+    try {
+      await onUpdateEmailNotifications?.(draftEmailNotifyEnabled, nextAdminEmails);
+      setDraftAdminNotifyEmails(nextAdminEmails);
+      setNewAdminNotifyEmailInput('');
+      setEditingEmailNotify(false);
+    } catch {
+      // Error toast is surfaced by parent; keep edit mode open so admin does not lose draft
+    } finally {
+      setSavingEmailNotify(false);
+    }
   };
 
   const handleCancelEmailNotify = () => {
-    setDraftEmailNotifyEnabled(settings.emailNotificationsEnabled !== false);
+    setDraftEmailNotifyEnabled(currentEmailNotifyEnabled);
     setDraftAdminNotifyEmails(currentAdminNotifyEmails);
     setNewAdminNotifyEmailInput('');
     setEditingEmailNotify(false);
@@ -886,6 +934,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
       {/* LEFT COLUMN (and Full Stack on Mobile): Transport, Services (mobile), Importer, Recurring, Hours, GPS (native only), Backup, Integrations */}
       <div className="space-y-3 md:space-y-4 min-w-0">
         {/* Compact Sub-page Navigation Card 1: Transport & Costs */}
+        {permissions.canManageTransport && (
         <button
           type="button"
           onClick={() => onNavigateSubPage('transport')}
@@ -906,8 +955,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           </div>
           <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
         </button>
+        )}
 
         {/* Compact Navigation Card 2: Services & Pricing (On-Demand on BOTH Desktop & Mobile) */}
+        {permissions.canManageServices && (
         <button
           type="button"
           onClick={handleOpenServices}
@@ -937,8 +988,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             }`}
           />
         </button>
+        )}
 
         {/* Compact Sub-page Navigation Card 3: AI Notes Importer */}
+        {permissions.canManageBackup && (
         <button
           type="button"
           onClick={() => onNavigateSubPage('import')}
@@ -959,8 +1012,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
           </div>
           <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
         </button>
+        )}
 
         {/* Panel 0: Starting / Home Address (ათვლის წერტილი — Collapsible on Mobile < 768px, Expanded on md+, Read-Only by default) */}
+        {permissions.canManageTransport && (
         <section
           ref={homeBaseSectionRef}
           className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
@@ -1281,8 +1336,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         {/* Panel 1: Recurring Client Visit Interval (Collapsible on Mobile < 768px, Expanded on md+) */}
+        {(permissions.canManageClients || permissions.canManageBookings) && (
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
           {renderMobileAccordionHeader(
             'recurring',
@@ -1398,8 +1455,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         {/* Panel 2: Working Hours (Collapsible on Mobile < 768px, Expanded on md+, Read-Only by default) */}
+        {permissions.canManageRestDays && (
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
           {renderMobileAccordionHeader(
             'workingHours',
@@ -1507,9 +1566,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         {/* Panel 3: Smart GPS & Native Permissions — NATIVE ANDROID ONLY (hidden completely on Web) */}
-        {isNativeApp && (
+        {isNativeApp && permissions.canManageTransport && (
           <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
             {renderMobileAccordionHeader(
               'gps',
@@ -1628,7 +1688,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
       {/* RIGHT COLUMN (Desktop md+ shows Backup & Integrations by default, or On-Demand Services when clicked; Mobile flows directly below) */}
       <div className="space-y-3 md:space-y-4 min-w-0">
-        {desktopServicesOpen && (
+        {desktopServicesOpen && permissions.canManageServices && (
           <div className="hidden md:block rounded-2xl bg-surface-card border border-outline p-5 min-w-0">
             <ServicesSettingsView
               embeddedDesktop
@@ -1644,6 +1704,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
         <div className={desktopServicesOpen ? 'space-y-3 md:hidden' : 'space-y-3 md:space-y-4'}>
         {/* Panel 4: Cloud / Google Drive & Offline JSON Backup (Collapsible on Mobile < 768px, Expanded on md+) */}
+        {permissions.canManageBackup && (
         <section
           ref={backupSectionRef}
           className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
@@ -1764,6 +1825,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             </div>
           </div>
         </section>
+        )}
 
         {/* Panel 5: Integrations & Auto-Update (Collapsible on Mobile < 768px, Expanded on md+) */}
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
@@ -1841,7 +1903,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             </div>
 
             {/* Toggle Rows */}
+            {(permissions.canManageBookings ||
+              permissions.canManageBackup ||
+              permissions.canManageTransport) && (
             <div className="space-y-3">
+              {(permissions.canManageBookings || permissions.canManageBackup) && (
+              <>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-medium text-on-surface">
                   {ka.settings.calendarSyncLabel}
@@ -1881,7 +1948,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   <Check className="w-4 h-4 stroke-[2.6]" />
                 </button>
               </div>
+              </>
+              )}
 
+              {permissions.canManageTransport && (
               <div className="flex items-center justify-between gap-3 pt-1">
                 <span className="text-sm font-medium text-on-surface flex items-center gap-1.5">
                   <MapPin className="w-4 h-4 text-primary-deep" />
@@ -1897,10 +1967,12 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   {mapsConfigured ? ka.settings.mapsActive : ka.settings.mapsFallback}
                 </span>
               </div>
+              )}
             </div>
+            )}
 
             {/* Compact Read-Only Card: Remote Gemini AI Model Selector */}
-            {onSaveGeminiModel && (
+            {permissions.canManageGemini && onSaveGeminiModel && (
               <div
                 data-testid="gemini-model-settings-card"
                 data-readonly={editingGeminiModel ? 'false' : 'true'}
@@ -2032,6 +2104,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             )}
 
             {/* Compact Read-Only Card: WhatsApp Avatars (API) */}
+            {permissions.canManageWhatsApp && (
             <div
               data-testid="wa-avatar-settings-card"
               data-readonly={editingWaAvatar ? 'false' : 'true'}
@@ -2141,8 +2214,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 </div>
               )}
             </div>
+            )}
 
             {/* Compact Read-Only Card: Customer Email Notifications (Brevo) */}
+            {permissions.canManageEmail && (
             <div
               data-testid="email-notifications-settings-card"
               data-readonly={editingEmailNotify ? 'false' : 'true'}
@@ -2287,17 +2362,19 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   <button
                     type="button"
                     data-testid="email-notify-save-btn"
-                    onClick={handleSaveEmailNotify}
-                    className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    disabled={savingEmailNotify}
+                    onClick={() => void handleSaveEmailNotify()}
+                    className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>{ka.common.save}</span>
+                    <span>{savingEmailNotify ? 'ინახება...' : ka.common.save}</span>
                   </button>
                   <button
                     type="button"
                     data-testid="email-notify-cancel-btn"
+                    disabled={savingEmailNotify}
                     onClick={handleCancelEmailNotify}
-                    className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
+                    className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant disabled:opacity-60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5 shrink-0" />
                     <span>{ka.common.cancel}</span>
@@ -2435,9 +2512,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 )}
               </div>
             </div>
+            )}
 
             {/* Compact Read-Only Card: Administrators (Multi-Admin Management) */}
-            {onSaveAdminEmails && (
+            {permissions.canManageAdmins && onSaveAdminEmails && (
               <div
                 data-testid="admins-settings-card"
                 data-readonly={editingAdmins ? 'false' : 'true'}
@@ -2553,6 +2631,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             )}
 
             {/* Update Status / Check for Updates & Version History */}
+            {permissions.canManageBackup && (
             <div className="space-y-2.5 pt-1">
               {updatePolicy.showManualCheckButton ? (
                 <button
@@ -2607,6 +2686,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 <ChevronRight className="w-4 h-4 text-on-surface-variant shrink-0" />
               </button>
             </div>
+            )}
           </div>
         </section>
         </div>

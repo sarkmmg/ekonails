@@ -21,9 +21,6 @@ import { Client, ClientStatus, UserSettings } from '../types';
 import { EnrichedDirectoryClient } from '../utils/clientsDirectory';
 import { formatBookingDateShortKa } from '../utils/bookingsFilter';
 import {
-  filterCities,
-  filterDistricts,
-  filterStreets,
   minutesToTime,
   resolveLocationCoords,
 } from '../utils/scheduling';
@@ -35,7 +32,6 @@ import {
   isTimeUnknown,
   TBD_BADGE_LABELS,
 } from '../utils/flexibleBooking';
-import { fetchPlaceAutocomplete } from '../services/routing';
 import {
   fetchWhatsAppAvatar,
   normalizeWaAvatarApiUrl,
@@ -45,11 +41,9 @@ import {
   getClientAvatarSrc,
 } from '../utils/avatarUtils';
 import { buildExactGoogleMapsSearchUrl } from '../utils/uiHelpers';
-import {
-  ClientAvatar,
-  LocationAutocompleteInput,
-} from './CommonUI';
+import { ClientAvatar } from './CommonUI';
 import { CustomSelect } from './CustomSelect';
+import { SmartAddressPicker } from './SmartAddressPicker';
 
 interface ClientDetailInspectorProps {
   entry: EnrichedDirectoryClient | null;
@@ -58,7 +52,11 @@ interface ClientDetailInspectorProps {
   settings: UserSettings;
   todayIso: string;
   onClose: () => void;
-  onSaveClient: (client: Client, isNew: boolean, onSaved?: () => void) => void;
+  onSaveClient: (
+    client: Client,
+    isNew: boolean,
+    onSaved?: () => void
+  ) => Promise<'saved' | 'duplicate' | 'error'> | void;
   onDeleteClient: (client: Client) => void;
   onBookClient: (client: Client) => void;
   onOpenWhatsapp: (phone: string, text: string) => void;
@@ -143,6 +141,7 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
 }) => {
   const client = entry?.client || null;
   const [isEditing, setIsEditing] = useState<boolean>(isCreating);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
   const [draft, setDraft] = useState<ClientFormDraft>(() => buildDraftFromClient(client));
   const [validationError, setValidationError] = useState<string | null>(null);
   const [avatarBusy, setAvatarBusy] = useState<'idle' | 'upload' | 'whatsapp'>('idle');
@@ -173,67 +172,41 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
   useEffect(() => {
     setDraft(buildDraftFromClient(client));
     setIsEditing(isCreating);
+    setIsSaving(false);
     setValidationError(null);
     setAvatarNotice(null);
     setAvatarBusy('idle');
-  }, [client?.id, isCreating, client?.updatedAt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client?.id, isCreating]);
 
-  // Sync newly auto-fetched avatar into draft silently while Read-Only
+  // Keep Read-Only view fields in sync with latest persisted client data without clobbering active edits
   useEffect(() => {
-    if (!client || isEditing) return;
-    setDraft((prev) => {
-      if (
-        prev.avatarDataUrl === (client.avatarDataUrl || '') &&
-        prev.avatarUpdatedAt === client.avatarUpdatedAt
-      ) {
-        return prev;
-      }
-      return {
-        ...prev,
-        avatarDataUrl: client.avatarDataUrl || '',
-        avatarUpdatedAt: client.avatarUpdatedAt,
-      };
-    });
-  }, [client?.avatarDataUrl, client?.avatarUpdatedAt, isEditing, client]);
+    if (isEditing || isCreating || !client) return;
+    setDraft(buildDraftFromClient(client));
+  }, [
+    isEditing,
+    isCreating,
+    client?.name,
+    client?.phone,
+    client?.city,
+    client?.district,
+    client?.street,
+    client?.apartment,
+    client?.accessNotes,
+    client?.nailNotes,
+    client?.status,
+    client?.avatar64,
+    client?.avatar128,
+    client?.avatarDataUrl,
+    client?.avatarUpdatedAt,
+    client,
+  ]);
 
   // Silent 1-time (14-day cached) WhatsApp avatar lookup when opening a user profile
   useEffect(() => {
     if (isCreating || !client || !onAutoFetchClientAvatar) return;
     onAutoFetchClientAvatar(client);
   }, [client?.id, isCreating, onAutoFetchClientAvatar]);
-
-  const sessionTokenRef = useRef(`cli-insp-${Date.now()}`);
-
-  const citySuggestions = useMemo(
-    () =>
-      filterCities(draft.city).map((c) => ({
-        id: c.name,
-        mainText: c.name,
-        secondaryText: c.region,
-        source: 'offline' as const,
-      })),
-    [draft.city]
-  );
-  const districtSuggestions = useMemo(
-    () =>
-      filterDistricts(draft.city, draft.district).map((d) => ({
-        id: `${d.city}-${d.name}`,
-        mainText: d.name,
-        secondaryText: d.city,
-        source: 'offline' as const,
-      })),
-    [draft.city, draft.district]
-  );
-  const streetSuggestions = useMemo(
-    () =>
-      filterStreets(draft.city, draft.district, draft.street).map((s) => ({
-        id: `${s.city}-${s.district}-${s.name}`,
-        mainText: s.name,
-        secondaryText: `${s.city}, ${s.district}`,
-        source: 'offline' as const,
-      })),
-    [draft.city, draft.district, draft.street]
-  );
 
   const recurringWindow = useMemo(() => {
     if (!client) {
@@ -268,8 +241,9 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
     setIsEditing(false);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const trimmedName = draft.name.trim();
     if (!trimmedName) {
       setValidationError('გთხოვთ მიუთითოთ მომხმარებლის სახელი და გვარი');
@@ -327,12 +301,23 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
 
     setValidationError(null);
     setAvatarNotice(null);
-    onSaveClient(nextClient, isCreating, () => {
-      setIsEditing(false);
-      if (isCreating) {
-        onClientCreated?.(nextClient.id);
+    setIsSaving(true);
+    try {
+      const result = await onSaveClient(nextClient, isCreating, () => {
+        setDraft(buildDraftFromClient(nextClient));
+        setIsEditing(false);
+        if (isCreating) {
+          onClientCreated?.(nextClient.id);
+        }
+      });
+      if (result === 'error') {
+        setValidationError('ცვლილებების შენახვა ვერ მოხერხდა — სცადეთ კიდევ ერთხელ.');
       }
-    });
+    } catch {
+      setValidationError('ცვლილებების შენახვა ვერ მოხერხდა — სცადეთ კიდევ ერთხელ.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleManualAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -516,12 +501,18 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
         </div>
 
         {/* Sticky Top Header */}
-        <div className="px-4 py-3 border-b border-outline flex items-center justify-between gap-2 bg-surface-card shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="px-3.5 sm:px-4 py-3 border-b border-outline flex items-center justify-between gap-2 bg-surface-card shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
             {!isCreating && !isEditing && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-on-surface-variant bg-surface-variant/80 px-2.5 py-1 rounded-lg whitespace-nowrap">
+              <span
+                title="დაცული რეჟიმი"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-on-surface-variant bg-surface-variant/80 px-2 py-1 rounded-lg max-w-full min-w-0"
+              >
                 <Lock className="w-3 h-3 text-primary-deep shrink-0" />
-                <span>დაცული რეჟიმი</span>
+                <span className="truncate">
+                  <span className="sm:hidden">დაცულია</span>
+                  <span className="hidden sm:inline">დაცული რეჟიმი</span>
+                </span>
               </span>
             )}
             {isCreating && (
@@ -544,9 +535,9 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                   onClick={() => setIsEditing(true)}
                   data-testid="inspector-edit-btn"
                   title="რედაქტირება"
-                  className="h-8 px-2.5 rounded-lg bg-surface-variant hover:bg-primary-container text-on-surface hover:text-on-primary-container text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg bg-surface-variant hover:bg-primary-container text-on-surface hover:text-on-primary-container text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 >
-                  <Pencil className="w-3.5 h-3.5" />
+                  <Pencil className="w-3.5 h-3.5 shrink-0" />
                   <span>რედაქტირება</span>
                 </button>
                 <button
@@ -555,7 +546,7 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                   data-testid="inspector-delete-btn"
                   aria-label="მომხმარებლის წაშლა"
                   title="წაშლა"
-                  className="w-8 h-8 rounded-lg bg-conflict-container/70 hover:bg-conflict-container text-conflict flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-lg bg-conflict-container/70 hover:bg-conflict-container text-conflict flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -567,7 +558,7 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
               onClick={onClose}
               aria-label="დახურვა"
               data-testid="inspector-close-btn"
-              className="w-8 h-8 rounded-lg bg-surface-variant/80 hover:bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-lg bg-surface-variant/80 hover:bg-surface-variant text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -869,55 +860,20 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
 
             {isEditing ? (
               <div className="space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <LocationAutocompleteInput
-                    label="ქალაქი"
-                    value={draft.city}
-                    placeholder="თბილისი"
-                    localSuggestions={citySuggestions}
-                    remoteFetcher={(q) =>
-                      fetchPlaceAutocomplete({
-                        input: q,
-                        type: 'city',
-                        sessionToken: sessionTokenRef.current,
-                      })
-                    }
-                    onChange={(val) => setDraft((p) => ({ ...p, city: val }))}
-                    onSelect={(item) => setDraft((p) => ({ ...p, city: item.mainText }))}
-                  />
-                  <LocationAutocompleteInput
-                    label="უბანი"
-                    value={draft.district}
-                    placeholder="საბურთალო"
-                    localSuggestions={districtSuggestions}
-                    remoteFetcher={(q) =>
-                      fetchPlaceAutocomplete({
-                        input: q,
-                        city: draft.city,
-                        type: 'district',
-                        sessionToken: sessionTokenRef.current,
-                      })
-                    }
-                    onChange={(val) => setDraft((p) => ({ ...p, district: val }))}
-                    onSelect={(item) => setDraft((p) => ({ ...p, district: item.mainText }))}
-                  />
-                </div>
-
-                <LocationAutocompleteInput
-                  label="ზუსტი მისამართი"
-                  value={draft.street}
-                  placeholder="ქუჩა და ნომერი..."
-                  localSuggestions={streetSuggestions}
-                  remoteFetcher={(q) =>
-                    fetchPlaceAutocomplete({
-                      input: q,
-                      city: draft.city,
-                      type: 'street',
-                      sessionToken: sessionTokenRef.current,
-                    })
+                <SmartAddressPicker
+                  variant="admin"
+                  address={draft.street}
+                  city={draft.city}
+                  district={draft.district}
+                  addressPlaceholder="ჩაწერეთ ქუჩა და ნომერი (მაგ: ტიციან ტაბიძის 8)..."
+                  onChange={({ address, city, district }) =>
+                    setDraft((p) => ({
+                      ...p,
+                      street: address,
+                      city,
+                      district,
+                    }))
                   }
-                  onChange={(val) => setDraft((p) => ({ ...p, street: val }))}
-                  onSelect={(item) => setDraft((p) => ({ ...p, street: item.mainText }))}
                 />
 
                 <div>
@@ -1122,17 +1078,23 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
               <button
                 type="submit"
                 form="client-inspector-form"
+                disabled={isSaving}
                 data-testid="inspector-save-btn"
-                className="flex-1 h-10 px-4 rounded-xl bg-primary-deep hover:opacity-95 text-on-primary-deep text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+                className="flex-1 h-10 px-4 rounded-xl bg-primary-deep hover:opacity-95 disabled:opacity-60 text-on-primary-deep text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
               >
-                <Check className="w-4 h-4" />
-                <span>შენახვა</span>
+                {isSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4" />
+                )}
+                <span>{isSaving ? 'ინახება...' : 'შენახვა'}</span>
               </button>
               <button
                 type="button"
+                disabled={isSaving}
                 data-testid="inspector-cancel-btn"
                 onClick={handleCancelEdit}
-                className="h-10 px-4 rounded-xl bg-surface-variant hover:opacity-90 text-on-surface text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-surface-variant hover:opacity-90 disabled:opacity-60 text-on-surface text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
               >
                 <X className="w-4 h-4" />
                 <span>გაუქმება</span>

@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AdminPermissions,
   AiCmsDraft,
   AiPostMode,
   PublicAiConfig,
@@ -42,6 +43,7 @@ import {
   DEFAULT_PUBLIC_AI_BOOKING_RULES,
   DEFAULT_PUBLIC_AI_WELCOME_MESSAGE,
   DEFAULT_TELEGRAM_TEMPLATE,
+  FULL_SUPER_ADMIN_PERMISSIONS,
   PORTFOLIO_CATEGORIES,
   TELEGRAM_TEMPLATE_VARIABLES,
   compressCmsImageFile,
@@ -88,6 +90,7 @@ interface SiteCmsViewProps {
   onSavePublicAiConfig: (config: PublicAiConfig) => Promise<void>;
   onOpenAiAssistantWithPrompt: (prefillPrompt: string) => void;
   onOpenPublicWebsite?: () => void;
+  permissions?: AdminPermissions;
 }
 
 const BOOKING_STATUS_LABEL: Record<PublicBookingStatus, { label: string; cls: string }> = {
@@ -141,8 +144,15 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
   onSavePublicAiConfig,
   onOpenAiAssistantWithPrompt,
   onOpenPublicWebsite,
+  permissions = FULL_SUPER_ADMIN_PERMISSIONS,
 }) => {
-  const [subTab, setSubTab] = useState<CmsSubTab>('bookings');
+  const [subTab, setSubTab] = useState<CmsSubTab>(() => {
+    if (permissions.canManageBookings) return 'bookings';
+    if (permissions.canManageSiteContent) return 'portfolio';
+    if (permissions.canManageTelegram) return 'telegram';
+    if (permissions.canManageGemini) return 'public_ai';
+    return 'bookings';
+  });
 
   // --- Bookings state ---
   const [bookingFilter, setBookingFilter] = useState<'all' | PublicBookingStatus>('all');
@@ -244,6 +254,72 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     () => bookings.filter((b) => b.status === 'pending').length,
     [bookings]
   );
+
+  const visibleSubTabs = useMemo(() => {
+    const allTabs: Array<{
+      id: CmsSubTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge: number;
+      allowed: boolean;
+    }> = [
+      {
+        id: 'bookings',
+        label: 'საიტიდან შეკვეთები',
+        icon: Inbox,
+        badge: pendingBookingsCount,
+        allowed: permissions.canManageBookings,
+      },
+      {
+        id: 'portfolio',
+        label: 'ნამუშევრები',
+        icon: ImageIcon,
+        badge: 0,
+        allowed: permissions.canManageSiteContent,
+      },
+      {
+        id: 'posts',
+        label: 'სიახლეები და AI',
+        icon: Newspaper,
+        badge: 0,
+        allowed: permissions.canManageSiteContent,
+      },
+      {
+        id: 'telegram',
+        label: 'Telegram მართვა',
+        icon: Send,
+        badge: 0,
+        allowed: permissions.canManageTelegram,
+      },
+      {
+        id: 'public_ai',
+        label: '🤖 საჯარო AI',
+        icon: Bot,
+        badge: 0,
+        allowed: permissions.canManageGemini,
+      },
+      {
+        id: 'settings',
+        label: '⚙️ საიტის პარამეტრები',
+        icon: Settings,
+        badge: 0,
+        allowed: permissions.canManageSiteContent,
+      },
+    ];
+    return allTabs.filter((t) => t.allowed);
+  }, [
+    pendingBookingsCount,
+    permissions.canManageBookings,
+    permissions.canManageSiteContent,
+    permissions.canManageTelegram,
+    permissions.canManageGemini,
+  ]);
+
+  useEffect(() => {
+    if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === subTab)) {
+      setSubTab(visibleSubTabs[0].id);
+    }
+  }, [visibleSubTabs, subTab]);
 
   const filteredBookings = useMemo(() => {
     if (bookingFilter === 'all') return bookings;
@@ -963,21 +1039,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap gap-2">
-        {(
-          [
-            {
-              id: 'bookings',
-              label: 'საიტიდან შეკვეთები',
-              icon: Inbox,
-              badge: pendingBookingsCount,
-            },
-            { id: 'portfolio', label: 'ნამუშევრები', icon: ImageIcon, badge: 0 },
-            { id: 'posts', label: 'სიახლეები და AI', icon: Newspaper, badge: 0 },
-            { id: 'telegram', label: 'Telegram მართვა', icon: Send, badge: 0 },
-            { id: 'public_ai', label: '🤖 საჯარო AI', icon: Bot, badge: 0 },
-            { id: 'settings', label: '⚙️ საიტის პარამეტრები', icon: Settings, badge: 0 },
-          ] as { id: CmsSubTab; label: string; icon: React.ComponentType<{ className?: string }>; badge: number }[]
-        ).map((tab) => {
+        {visibleSubTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
           return (
@@ -2528,6 +2590,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
 
           <div className="mt-5 space-y-4">
             {/* Instant Toggle: Public AI Consultant Enabled */}
+            {permissions.canManageGemini && (
             <div className="flex items-center justify-between gap-4 rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4 dark:border-rose-900/60 dark:bg-rose-950/20">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -2574,6 +2637,7 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                 />
               </button>
             </div>
+            )}
 
             {/* Toggle 1: Show Prices on Public Site */}
             <div className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">

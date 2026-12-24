@@ -19,11 +19,13 @@ import {
   Bot,
   Globe,
   ExternalLink,
+  Shield,
 } from 'lucide-react';
-import { SettingsSubPage, TabId, ThemeMode } from '../types';
+import { AdminPermissions, SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
 import { getCurrentAppVersion } from '../services/updater';
-import { isNativePlatformSafe } from '../utils/platform';
+import { isNativePlatformSafe, openExternalUrl } from '../utils/platform';
+import { FULL_SUPER_ADMIN_PERMISSIONS } from '../utils/cmsUtils';
 import { EkoLogo } from './EkoLogo';
 
 interface TopBarProps {
@@ -37,11 +39,12 @@ interface TopBarProps {
   onSettingsBack?: () => void;
   isCloudSignedIn: boolean;
   isOnline: boolean;
-  onSyncClick: () => void;
+  onSyncClick?: () => void;
   isAssistantOpen: boolean;
   onToggleAssistant: () => void;
   unreadDirectCount?: number;
   onOpenPublicWebsite?: () => void;
+  permissions?: AdminPermissions;
 }
 
 /**
@@ -65,7 +68,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleAssistant,
   unreadDirectCount = 0,
   onOpenPublicWebsite,
+  permissions = FULL_SUPER_ADMIN_PERMISSIONS,
 }) => {
+  const showMessengerBtn = permissions.canUseAdminChat || permissions.canManageGemini;
   const syncLabel = !isOnline
     ? ka.app.syncOffline
     : isCloudSignedIn
@@ -146,25 +151,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleAssistant}
-            aria-label={ka.assistant.launcherAria}
-            title={ka.assistant.title}
-            data-testid="mobile-topbar-ai-btn"
-            className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-              isAssistantOpen
-                ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-sm'
-                : 'bg-surface-card border-outline text-primary-deep hover:bg-surface-variant'
-            }`}
-          >
-            <Sparkles className="w-[18px] h-[18px]" />
-            {unreadDirectCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center ring-2 ring-surface tabular-nums">
-                {unreadDirectCount > 9 ? '9+' : unreadDirectCount}
-              </span>
-            )}
-          </button>
+          {showMessengerBtn && (
+            <button
+              type="button"
+              onClick={onToggleAssistant}
+              aria-label={ka.assistant.launcherAria}
+              title={ka.assistant.title}
+              data-testid="mobile-topbar-ai-btn"
+              className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                isAssistantOpen
+                  ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-sm'
+                  : 'bg-surface-card border-outline text-primary-deep hover:bg-surface-variant'
+              }`}
+            >
+              <Sparkles className="w-[18px] h-[18px]" />
+              {permissions.canUseAdminChat && unreadDirectCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center ring-2 ring-surface tabular-nums">
+                  {unreadDirectCount > 9 ? '9+' : unreadDirectCount}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -182,7 +189,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {!isSettingsOpen && (
             <button
               type="button"
-              onClick={onSyncClick || onOpenSettings}
+              onClick={permissions.canManageBackup ? onSyncClick || onOpenSettings : onOpenSettings}
               aria-label={`${ka.nav.settings} (${syncLabel})`}
               title={`${ka.nav.settings} • ${syncLabel}`}
               className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
@@ -226,6 +233,8 @@ export interface UnifiedNavProps {
     pendingSiteBookings?: number;
   };
   onOpenPublicWebsite?: () => void;
+  permissions?: AdminPermissions;
+  isSuperAdminView?: boolean;
 }
 
 interface MobileNavigationDrawerProps extends UnifiedNavProps {
@@ -238,6 +247,7 @@ interface MobileNavProps {
   onSelectTab: (tab: TabId) => void;
   onOpenNewBooking: () => void;
   isSettingsOpen: boolean;
+  permissions?: AdminPermissions;
 }
 
 const MOBILE_NAV_ITEMS: Array<{
@@ -278,6 +288,8 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
   isOnline,
   counts,
   onOpenPublicWebsite,
+  permissions = FULL_SUPER_ADMIN_PERMISSIONS,
+  isSuperAdminView = false,
   onAfterNavigate,
   showCloseButton,
   onClose,
@@ -295,6 +307,11 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
     onAfterNavigate?.();
   };
 
+  const canOpenSiteCms =
+    permissions.canManageSiteContent ||
+    permissions.canManageTelegram ||
+    permissions.canManageGemini;
+
   const mainNavItems: Array<{
     key: string;
     label: string;
@@ -304,49 +321,76 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
     badgeCount?: number;
     isExternal?: boolean;
   }> = [
-    {
-      key: 'schedule',
-      label: ka.nav.schedule,
-      icon: CalendarDays,
-      active: !isSettingsOpen && activeTab === 'schedule',
-      onClick: wrap(() => onSelectTab('schedule')),
-    },
-    {
-      key: 'bookings',
-      label: ka.nav.bookings,
-      icon: ClipboardList,
-      active: !isSettingsOpen && activeTab === 'bookings',
-      onClick: wrap(() => onSelectTab('bookings')),
-    },
-    {
-      key: 'clients',
-      label: ka.nav.clients,
-      icon: Users,
-      active: !isSettingsOpen && activeTab === 'clients',
-      onClick: wrap(() => onSelectTab('clients')),
-    },
-    {
-      key: 'districts',
-      label: 'უბნები',
-      icon: MapPin,
-      active: !isSettingsOpen && activeTab === 'districts',
-      onClick: wrap(() => onSelectTab('districts')),
-    },
-    {
-      key: 'analytics',
-      label: ka.nav.analytics,
-      icon: BarChart3,
-      active: !isSettingsOpen && activeTab === 'analytics',
-      onClick: wrap(() => onSelectTab('analytics')),
-    },
-    {
-      key: 'site_cms',
-      label: 'საიტის მართვა',
-      icon: Globe,
-      active: !isSettingsOpen && activeTab === 'site_cms',
-      onClick: wrap(() => onSelectTab('site_cms')),
-      badgeCount: counts.pendingSiteBookings || 0,
-    },
+    ...(permissions.canManageBookings
+      ? [
+          {
+            key: 'schedule',
+            label: ka.nav.schedule,
+            icon: CalendarDays,
+            active: !isSettingsOpen && activeTab === 'schedule',
+            onClick: wrap(() => onSelectTab('schedule')),
+          },
+          {
+            key: 'bookings',
+            label: ka.nav.bookings,
+            icon: ClipboardList,
+            active: !isSettingsOpen && activeTab === 'bookings',
+            onClick: wrap(() => onSelectTab('bookings')),
+          },
+        ]
+      : []),
+    ...(permissions.canManageClients
+      ? [
+          {
+            key: 'clients',
+            label: ka.nav.clients,
+            icon: Users,
+            active: !isSettingsOpen && activeTab === 'clients',
+            onClick: wrap(() => onSelectTab('clients')),
+          },
+          {
+            key: 'districts',
+            label: 'უბნები',
+            icon: MapPin,
+            active: !isSettingsOpen && activeTab === 'districts',
+            onClick: wrap(() => onSelectTab('districts')),
+          },
+        ]
+      : []),
+    ...(permissions.canViewStats
+      ? [
+          {
+            key: 'analytics',
+            label: ka.nav.analytics,
+            icon: BarChart3,
+            active: !isSettingsOpen && activeTab === 'analytics',
+            onClick: wrap(() => onSelectTab('analytics')),
+          },
+        ]
+      : []),
+    ...(canOpenSiteCms
+      ? [
+          {
+            key: 'site_cms',
+            label: 'საიტის მართვა',
+            icon: Globe,
+            active: !isSettingsOpen && activeTab === 'site_cms',
+            onClick: wrap(() => onSelectTab('site_cms')),
+            badgeCount: permissions.canManageBookings ? counts.pendingSiteBookings || 0 : 0,
+          },
+        ]
+      : []),
+    ...(isSuperAdminView
+      ? [
+          {
+            key: 'super_admin',
+            label: '🛡️ სუპერ ადმინი',
+            icon: Shield,
+            active: !isSettingsOpen && activeTab === 'super_admin',
+            onClick: wrap(() => onSelectTab('super_admin')),
+          },
+        ]
+      : []),
     {
       key: 'view_public_site',
       label: 'საიტის ნახვა',
@@ -356,16 +400,13 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
       onClick: wrap(() => {
         const publicSiteUrl = 'https://ekonails.onrender.com';
         if (isNativePlatformSafe()) {
-          const opened = window.open(publicSiteUrl, '_blank', 'noopener,noreferrer');
-          if (!opened) {
-            window.open(publicSiteUrl, '_system', 'noopener,noreferrer');
-          }
+          void openExternalUrl(publicSiteUrl);
           return;
         }
         if (onOpenPublicWebsite) {
           onOpenPublicWebsite();
         } else {
-          window.open(publicSiteUrl, '_blank', 'noopener,noreferrer');
+          void openExternalUrl(publicSiteUrl);
         }
       }),
     },
@@ -379,43 +420,59 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
     onClick: () => void;
     badge?: string;
   }> = [
-    {
-      key: 'shortcut-services',
-      label: 'სერვისები და ფასები',
-      icon: Flower2,
-      active: isSettingsOpen && settingsSubPage === 'services',
-      onClick: wrap(onOpenServicesDirect),
-    },
-    {
-      key: 'shortcut-transport',
-      label: 'ტრანსპორტი და ხარჯები',
-      icon: Car,
-      active: isSettingsOpen && settingsSubPage === 'transport',
-      onClick: wrap(onOpenTransportDirect),
-    },
-    {
-      key: 'shortcut-import',
-      label: 'ტექსტიდან იმპორტი (AI)',
-      icon: Sparkles,
-      active: isSettingsOpen && settingsSubPage === 'import',
-      onClick: wrap(onOpenImporterDirect),
-    },
-    {
-      key: 'shortcut-backup',
-      label: 'რეზერვი და სინქრონიზაცია',
-      icon: Cloud,
-      active:
-        isSettingsOpen && settingsSubPage === 'hub' && activeSettingsFocus === 'backup',
-      onClick: wrap(onOpenBackupDirect),
-    },
-    {
-      key: 'shortcut-assistant',
-      label: ka.assistant.title,
-      icon: Bot,
-      active: isAssistantOpen,
-      onClick: wrap(onToggleAssistant),
-      badge: 'AI',
-    },
+    ...(permissions.canManageServices
+      ? [
+          {
+            key: 'shortcut-services',
+            label: 'სერვისები და ფასები',
+            icon: Flower2,
+            active: isSettingsOpen && settingsSubPage === 'services',
+            onClick: wrap(onOpenServicesDirect),
+          },
+        ]
+      : []),
+    ...(permissions.canManageTransport
+      ? [
+          {
+            key: 'shortcut-transport',
+            label: 'ტრანსპორტი და ხარჯები',
+            icon: Car,
+            active: isSettingsOpen && settingsSubPage === 'transport',
+            onClick: wrap(onOpenTransportDirect),
+          },
+        ]
+      : []),
+    ...(permissions.canManageBackup
+      ? [
+          {
+            key: 'shortcut-import',
+            label: 'ტექსტიდან იმპორტი (AI)',
+            icon: Sparkles,
+            active: isSettingsOpen && settingsSubPage === 'import',
+            onClick: wrap(onOpenImporterDirect),
+          },
+          {
+            key: 'shortcut-backup',
+            label: 'რეზერვი და სინქრონიზაცია',
+            icon: Cloud,
+            active:
+              isSettingsOpen && settingsSubPage === 'hub' && activeSettingsFocus === 'backup',
+            onClick: wrap(onOpenBackupDirect),
+          },
+        ]
+      : []),
+    ...(permissions.canUseAdminChat || permissions.canManageGemini
+      ? [
+          {
+            key: 'shortcut-assistant',
+            label: permissions.canManageGemini ? ka.assistant.title : 'ეკოსთან ჩატი',
+            icon: Bot,
+            active: isAssistantOpen,
+            onClick: wrap(onToggleAssistant),
+            badge: permissions.canManageGemini ? 'AI' : undefined,
+          },
+        ]
+      : []),
     {
       key: 'shortcut-settings',
       label: ka.nav.settings,
@@ -460,14 +517,16 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         </div>
 
         {/* Prominent full-width terracotta CTA button: + ახალი ჩაწერა */}
-        <button
-          type="button"
-          onClick={wrap(onOpenNewBooking)}
-          className="w-full py-2.5 px-3.5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-[0_2px_8px_rgba(158,82,66,0.25)] active:scale-[0.99] transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
-          <span className="whitespace-nowrap">{ka.nav.addBooking}</span>
-        </button>
+        {permissions.canManageBookings && (
+          <button
+            type="button"
+            onClick={wrap(onOpenNewBooking)}
+            className="w-full py-2.5 px-3.5 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white font-semibold text-[13.5px] flex items-center justify-center gap-2 shadow-[0_2px_8px_rgba(158,82,66,0.25)] active:scale-[0.99] transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
+            <span className="whitespace-nowrap">{ka.nav.addBooking}</span>
+          </button>
+        )}
 
         {/* Section 1: მთავარი */}
         <nav aria-label="მთავარი მენიუ" className="space-y-0.5">
@@ -553,7 +612,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={wrap(onOpenBackupDirect)}
+            onClick={wrap(permissions.canManageBackup ? onOpenBackupDirect : onOpenSettings)}
             title={userEmail || syncLabel}
             className={`flex-1 min-w-0 h-9 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               !isOnline
@@ -670,9 +729,22 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
   onSelectTab,
   onOpenNewBooking,
   isSettingsOpen,
+  permissions = FULL_SUPER_ADMIN_PERMISSIONS,
 }) => {
-  const leftItems = MOBILE_NAV_ITEMS.slice(0, 2);
-  const rightItems = MOBILE_NAV_ITEMS.slice(2, 4);
+  const allowedItems = MOBILE_NAV_ITEMS.filter((item) => {
+    if (item.id === 'schedule' || item.id === 'bookings') return permissions.canManageBookings;
+    if (item.id === 'clients') return permissions.canManageClients;
+    if (item.id === 'analytics') return permissions.canViewStats;
+    return true;
+  });
+
+  if (allowedItems.length === 0 && !permissions.canManageBookings) {
+    return null;
+  }
+
+  const splitIndex = Math.ceil(allowedItems.length / 2);
+  const leftItems = allowedItems.slice(0, splitIndex);
+  const rightItems = allowedItems.slice(splitIndex);
 
   return (
     <nav
@@ -690,7 +762,7 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={`${
-                  item.id === 'clients' ? 'flex-[1.35]' : 'flex-[0.85]'
+                  item.id === 'clients' ? 'flex-[1.35]' : 'flex-1'
                 } min-w-0 px-1 flex flex-col items-center justify-center gap-0.5 py-0.5 rounded-xl transition-colors cursor-pointer ${
                   active ? 'text-primary-deep' : 'text-on-surface-variant hover:text-on-surface'
                 }`}
@@ -705,16 +777,18 @@ export const MobileBottomNav: React.FC<MobileNavProps> = ({
         </div>
 
         {/* Elevated Center + FAB — neatly proportioned for the compact bar */}
-        <div className="w-[50px] shrink-0 flex items-center justify-center">
-          <button
-            type="button"
-            onClick={onOpenNewBooking}
-            aria-label={ka.nav.addBooking}
-            className="-mt-3 w-12 h-12 shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_16px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform cursor-pointer"
-          >
-            <Plus className="w-[22px] h-[22px] stroke-[2.5]" />
-          </button>
-        </div>
+        {permissions.canManageBookings && (
+          <div className="w-[50px] shrink-0 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onOpenNewBooking}
+              aria-label={ka.nav.addBooking}
+              className="-mt-3 w-12 h-12 shrink-0 rounded-full bg-primary-deep text-on-primary-deep flex items-center justify-center shadow-[0_6px_16px_rgba(158,86,69,0.35)] border-4 border-surface active:scale-95 transition-transform cursor-pointer"
+            >
+              <Plus className="w-[22px] h-[22px] stroke-[2.5]" />
+            </button>
+          </div>
+        )}
 
         {/* Cleanly separated right slots ("ჩაწერები" and "სტატისტიკა") */}
         <div className="flex-1 min-w-0 flex items-center gap-1.5 pl-1">

@@ -1,0 +1,996 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Check,
+  Crosshair,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  Minus,
+  Navigation,
+  Plus,
+  X,
+} from 'lucide-react';
+import {
+  GEORGIA_CITIES,
+  GEORGIA_DISTRICTS,
+  TBILISI_CENTER,
+} from '../data/georgiaLocations';
+import {
+  PlaceSuggestion,
+  extractCityDistrictFromSuggestion,
+  fetchPlaceAutocomplete,
+  resolvePlaceAddressComponents,
+  reverseGeocodeCoords,
+} from '../services/routing';
+import { filterStreets, resolveLocationCoords } from '../utils/scheduling';
+import { LocationAutocompleteInput } from './CommonUI';
+import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
+
+export interface SmartAddressValue {
+  address: string;
+  city: string;
+  district: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface SmartAddressPickerProps {
+  address: string;
+  city: string;
+  district: string;
+  onChange: (next: SmartAddressValue) => void;
+  variant?: 'admin' | 'public';
+  compact?: boolean;
+  disabled?: boolean;
+  required?: boolean;
+  addressLabel?: string;
+  addressPlaceholder?: string;
+  cityLabel?: string;
+  districtLabel?: string;
+  showCityDistrict?: boolean;
+  extraLocalSuggestions?: PlaceSuggestion[];
+}
+
+const TILE_SIZE = 256;
+
+const QUICK_MAP_CHIPS: Array<{ label: string; city: string; district: string; lat: number; lng: number }> = [
+  { label: 'ვაკე', city: 'თბილისი', district: 'ვაკე', lat: 41.7099, lng: 44.7568 },
+  { label: 'საბურთალო', city: 'თბილისი', district: 'საბურთალო', lat: 41.7275, lng: 44.7564 },
+  { label: 'ვერა', city: 'თბილისი', district: 'ვერა', lat: 41.7064, lng: 44.7848 },
+  { label: 'დიდუბე', city: 'თბილისი', district: 'დიდუბე', lat: 41.7463, lng: 44.7824 },
+  { label: 'გლდანი', city: 'თბილისი', district: 'გლდანი', lat: 41.7972, lng: 44.8152 },
+  { label: 'ისანი', city: 'თბილისი', district: 'ისანი', lat: 41.6865, lng: 44.8414 },
+  { label: 'დიდი დიღომი', city: 'თბილისი', district: 'დიდი დიღომი', lat: 41.7924, lng: 44.7495 },
+  { label: 'რუსთავი', city: 'რუსთავი', district: 'ახალი რუსთავი', lat: 41.5535, lng: 44.9912 },
+  { label: 'ბათუმი', city: 'ბათუმი', district: 'ძველი ბათუმი', lat: 41.6489, lng: 41.6378 },
+];
+
+function isValidLatLng(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -85 &&
+    lat <= 85 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+/**
+ * Extracts latitude/longitude from raw coordinate text (`41.7151, 44.8271`)
+ * or Google Maps / Apple Maps / OSM share links (`@lat,lng`, `!3dlat!4dlng`, `q=lat,lng`, `ll=lat,lng`).
+ */
+export function extractCoordsFromText(raw: string): { lat: number; lng: number } | null {
+  const text = (raw || '').trim();
+  if (!text) return null;
+
+  // 1. Google Maps precise pin markers: !3d41.7151!4d44.8271
+  const bangMatch = text.match(/!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})/);
+  if (bangMatch) {
+    const lat = Number(bangMatch[1]);
+    const lng = Number(bangMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 2. Google Maps @lat,lng
+  const atMatch = text.match(/@(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})/);
+  if (atMatch) {
+    const lat = Number(atMatch[1]);
+    const lng = Number(atMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 3. Query params: q=lat,lng / query=lat,lng / ll=lat,lng / destination=lat,lng
+  const paramMatch = text.match(
+    /(?:[?&](?:q|query|ll|destination|center)=)[^&]*?(-?\d{1,2}\.\d{3,})(?:,|%2C)\s*(-?\d{1,3}\.\d{3,})/i
+  );
+  if (paramMatch) {
+    const lat = Number(paramMatch[1]);
+    const lng = Number(paramMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 4. Plain coordinate pair: "41.7151, 44.8271" or "41.7151 44.8271"
+  const plainMatch = text.match(/^\s*(-?\d{1,2}\.\d{3,})[\s,;]+(-?\d{1,3}\.\d{3,})\s*$/);
+  if (plainMatch) {
+    const lat = Number(plainMatch[1]);
+    const lng = Number(plainMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  return null;
+}
+
+function latLngToWorldPx(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+  const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const x = ((lng + 180) / 360) * scale;
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+  return { x, y };
+}
+
+function worldPxToLatLng(x: number, y: number, zoom: number): { lat: number; lng: number } {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const lng = (x / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * y) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return {
+    lat: Math.max(-85.0511, Math.min(85.0511, lat)),
+    lng: ((lng + 540) % 360) - 180,
+  };
+}
+
+interface MapPinModalProps {
+  open: boolean;
+  initialLat: number;
+  initialLng: number;
+  variant: 'admin' | 'public';
+  onClose: () => void;
+  onConfirm: (result: SmartAddressValue) => void;
+}
+
+const MapPinModal: React.FC<MapPinModalProps> = ({
+  open,
+  initialLat,
+  initialLng,
+  variant,
+  onClose,
+  onConfirm,
+}) => {
+  const [center, setCenter] = useState<{ lat: number; lng: number }>({
+    lat: initialLat,
+    lng: initialLng,
+  });
+  const [zoom, setZoom] = useState<number>(15);
+  const [resolving, setResolving] = useState(false);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [coordInput, setCoordInput] = useState('');
+  const [preview, setPreview] = useState<{
+    address: string;
+    city: string;
+    district: string;
+  }>({ address: '', city: '', district: '' });
+
+  const mapBoxRef = useRef<HTMLDivElement | null>(null);
+  const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 520, h: 320 });
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startWorldX: number;
+    startWorldY: number;
+    moved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setCenter({ lat: initialLat, lng: initialLng });
+    setZoom(15);
+    setGeoError(null);
+    setCoordInput('');
+  }, [open, initialLat, initialLng]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = mapBoxRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setBoxSize({ w: rect.width, h: rect.height });
+      }
+    };
+    updateSize();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [open]);
+
+  // Debounced reverse geocode whenever pin moves
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setResolving(true);
+    const timer = window.setTimeout(() => {
+      void reverseGeocodeCoords(center.lat, center.lng)
+        .then((res) => {
+          if (cancelled) return;
+          setPreview({
+            address: res.address || `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`,
+            city: res.city || 'თბილისი',
+            district: res.district || '',
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPreview({
+            address: `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`,
+            city: 'თბილისი',
+            district: '',
+          });
+        })
+        .finally(() => {
+          if (!cancelled) setResolving(false);
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, center.lat, center.lng]);
+
+  const tiles = useMemo(() => {
+    const worldCenter = latLngToWorldPx(center.lat, center.lng, zoom);
+    const maxTile = Math.pow(2, zoom);
+    const leftPx = worldCenter.x - boxSize.w / 2;
+    const topPx = worldCenter.y - boxSize.h / 2;
+    const minTileX = Math.floor(leftPx / TILE_SIZE) - 1;
+    const maxTileX = Math.floor((leftPx + boxSize.w) / TILE_SIZE) + 1;
+    const minTileY = Math.floor(topPx / TILE_SIZE) - 1;
+    const maxTileY = Math.floor((topPx + boxSize.h) / TILE_SIZE) + 1;
+
+    const list: Array<{ key: string; url: string; left: number; top: number }> = [];
+    for (let ty = minTileY; ty <= maxTileY; ty += 1) {
+      if (ty < 0 || ty >= maxTile) continue;
+      for (let tx = minTileX; tx <= maxTileX; tx += 1) {
+        const wrappedX = ((tx % maxTile) + maxTile) % maxTile;
+        const left = tx * TILE_SIZE - leftPx;
+        const top = ty * TILE_SIZE - topPx;
+        list.push({
+          key: `${zoom}-${tx}-${ty}`,
+          url: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`,
+          left,
+          top,
+        });
+      }
+    }
+    return list;
+  }, [center.lat, center.lng, zoom, boxSize.w, boxSize.h]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const worldCenter = latLngToWorldPx(center.lat, center.lng, zoom);
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startWorldX: worldCenter.x,
+      startWorldY: worldCenter.y,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || !drag.active || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      drag.moved = true;
+    }
+    if (!drag.moved) return;
+    const next = worldPxToLatLng(drag.startWorldX - dx, drag.startWorldY - dy, zoom);
+    setCenter(next);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore release errors
+    }
+
+    // If it was a tap/click without drag, move pin directly to the clicked point
+    if (!drag.moved && mapBoxRef.current) {
+      const rect = mapBoxRef.current.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left - rect.width / 2;
+      const offsetY = e.clientY - rect.top - rect.height / 2;
+      const worldCenter = latLngToWorldPx(center.lat, center.lng, zoom);
+      const tapped = worldPxToLatLng(worldCenter.x + offsetX, worldCenter.y + offsetY, zoom);
+      setCenter(tapped);
+    }
+  };
+
+  const handleLocateMe = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoError('თქვენს მოწყობილობაზე GPS ლოკაცია მიუწვდომელია.');
+      return;
+    }
+    setGeoBusy(true);
+    setGeoError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoBusy(false);
+        setCenter({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setZoom(16);
+      },
+      () => {
+        setGeoBusy(false);
+        setGeoError('ლოკაციაზე წვდომა ვერ მოხერხდა — გადაადგილეთ რუკა ხელით.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleApplyCoordPaste = () => {
+    const parsed = extractCoordsFromText(coordInput);
+    if (!parsed) {
+      setGeoError('კოორდინატები ვერ ამოიცნო. მაგ.: 41.7151, 44.8271 ან Google Maps ბმული.');
+      return;
+    }
+    setGeoError(null);
+    setCenter(parsed);
+    setZoom(16);
+    setCoordInput('');
+  };
+
+  if (!open || typeof document === 'undefined') return null;
+
+  const isPublic = variant === 'public';
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 sm:p-4 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="რუკიდან მისამართის არჩევა"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden rounded-3xl border shadow-2xl ${
+          isPublic
+            ? 'bg-white dark:bg-[#1B1614] border-[#E8D5DB] dark:border-[#3D332E] text-[#1E1B1E] dark:text-[#F5EFEA]'
+            : 'bg-surface-card border-outline text-on-surface'
+        }`}
+      >
+        {/* Header */}
+        <div
+          className={`flex items-center justify-between gap-2 px-4 py-3.5 border-b ${
+            isPublic
+              ? 'border-[#EFE5E1] dark:border-[#322A26] bg-[#FAF6F4] dark:bg-[#231B18]'
+              : 'border-outline bg-surface-variant/60'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                isPublic
+                  ? 'bg-[#9E2A4A] text-white'
+                  : 'bg-primary-deep text-on-primary-deep'
+              }`}
+            >
+              <MapPin className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold truncate">🗺️ რუკიდან მისამართის არჩევა</h3>
+              <p
+                className={`text-[11px] truncate ${
+                  isPublic ? 'text-[#6E5660] dark:text-[#C2B3AA]' : 'text-on-surface-variant'
+                }`}
+              >
+                შეეხეთ ან გადაადგილეთ რუკა — წერტილი ავტომატურად განსაზღვრავს მისამართს
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="დახურვა"
+            className="p-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {/* Coordinate / Google Maps link paste bar */}
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={coordInput}
+              onChange={(e) => {
+                const v = e.target.value;
+                setCoordInput(v);
+                const auto = extractCoordsFromText(v);
+                if (auto) {
+                  setGeoError(null);
+                  setCenter(auto);
+                  setZoom(16);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleApplyCoordPaste();
+                }
+              }}
+              placeholder="ჩასვით კოორდინატები (41.7151, 44.8271) ან Google Maps ბმული..."
+              className={`flex-1 min-w-0 h-10 px-3 rounded-xl border text-xs outline-none ${
+                isPublic
+                  ? 'border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] text-[#1E1B1E] dark:text-[#F5EFEA] focus:border-[#9E2A4A]'
+                  : 'border-outline bg-surface-variant text-on-surface focus:ring-2 focus:ring-primary/40'
+              }`}
+            />
+            <button
+              type="button"
+              onClick={handleApplyCoordPaste}
+              className={`h-10 px-3 rounded-xl text-xs font-bold shrink-0 cursor-pointer ${
+                isPublic
+                  ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9]'
+                  : 'bg-primary-container text-on-primary-container'
+              }`}
+            >
+              პოვნა
+            </button>
+          </div>
+
+          {/* Quick district chips */}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {QUICK_MAP_CHIPS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => {
+                  setCenter({ lat: chip.lat, lng: chip.lng });
+                  setZoom(15);
+                }}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                  isPublic
+                    ? 'border-[#E8D5DB] dark:border-[#4A2E38] bg-[#FCF7F8] dark:bg-[#251F1C] text-[#5C3A45] dark:text-[#E5C9D1] hover:border-[#9E2A4A]'
+                    : 'border-outline bg-surface-variant text-on-surface hover:border-primary'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Interactive OSM Tile Map */}
+          <div
+            ref={mapBoxRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            className="relative w-full h-[270px] sm:h-[310px] rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#E6E2D8] dark:bg-[#24201E] select-none touch-none cursor-grab active:cursor-grabbing"
+          >
+            {tiles.map((t) => (
+              <img
+                key={t.key}
+                src={t.url}
+                alt=""
+                draggable={false}
+                style={{
+                  position: 'absolute',
+                  left: `${t.left}px`,
+                  top: `${t.top}px`,
+                  width: `${TILE_SIZE}px`,
+                  height: `${TILE_SIZE}px`,
+                  maxWidth: 'none',
+                }}
+                className="pointer-events-none select-none"
+              />
+            ))}
+
+            {/* Center Pin */}
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="-translate-y-4 flex flex-col items-center drop-shadow-lg">
+                <div className="w-9 h-9 rounded-full bg-[#9E2A4A] text-white border-2 border-white flex items-center justify-center shadow-lg">
+                  <MapPin className="w-5 h-5" />
+                </div>
+                <div className="w-2.5 h-2.5 rounded-full bg-[#9E2A4A]/40 -mt-0.5 ring-2 ring-white" />
+              </div>
+            </div>
+
+            {/* Map Controls: Zoom + GPS */}
+            <div
+              className="absolute right-2.5 top-2.5 flex flex-col gap-1.5 z-10"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(18, z + 1))}
+                aria-label="გადიდება"
+                className="w-9 h-9 rounded-xl bg-white/95 dark:bg-[#1B1614]/95 text-[#1E1B1E] dark:text-[#F5EFEA] border border-black/15 shadow-md flex items-center justify-center cursor-pointer hover:bg-white"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(7, z - 1))}
+                aria-label="დაპატარავება"
+                className="w-9 h-9 rounded-xl bg-white/95 dark:bg-[#1B1614]/95 text-[#1E1B1E] dark:text-[#F5EFEA] border border-black/15 shadow-md flex items-center justify-center cursor-pointer hover:bg-white"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleLocateMe}
+                disabled={geoBusy}
+                title="ჩემი მდებარეობა"
+                aria-label="ჩემი მდებარეობა"
+                className="w-9 h-9 rounded-xl bg-[#9E2A4A] text-white border border-white/25 shadow-md flex items-center justify-center cursor-pointer hover:bg-[#84203C] disabled:opacity-60"
+              >
+                {geoBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Crosshair className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
+            {/* Coords readout pill */}
+            <div className="pointer-events-none absolute left-2.5 bottom-2.5 rounded-lg bg-black/70 px-2.5 py-1 text-[10px] font-mono text-white">
+              {center.lat.toFixed(5)}, {center.lng.toFixed(5)}
+            </div>
+            <div className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-md bg-white/85 dark:bg-black/65 px-1.5 py-0.5 text-[9px] text-slate-700 dark:text-slate-200">
+              © OpenStreetMap
+            </div>
+          </div>
+
+          {geoError && (
+            <p className="rounded-xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-200">
+              {geoError}
+            </p>
+          )}
+
+          {/* Resolved address preview */}
+          <div
+            className={`rounded-2xl border p-3 ${
+              isPublic
+                ? 'border-[#E8D5DB] dark:border-[#3D332E] bg-[#FAF6F4] dark:bg-[#231B18]'
+                : 'border-outline bg-surface-variant/60'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wide opacity-75 mb-1">
+              <span className="inline-flex items-center gap-1">
+                <Navigation className="w-3 h-3" />
+                ამოცნობილი მისამართი
+              </span>
+              {resolving && (
+                <span className="inline-flex items-center gap-1 text-[#9E2A4A] dark:text-[#F4B6C9]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  იძებნება...
+                </span>
+              )}
+            </div>
+            <div className="text-sm font-bold leading-snug break-words">
+              {preview.address || `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`}
+            </div>
+            <div className="mt-0.5 text-xs opacity-80">
+              {[preview.city, preview.district].filter(Boolean).join(', ') || 'საქართველო'}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div
+          className={`flex items-center justify-end gap-2 px-4 py-3 border-t ${
+            isPublic ? 'border-[#EFE5E1] dark:border-[#322A26]' : 'border-outline'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className={`h-10 px-4 rounded-xl text-xs font-semibold cursor-pointer ${
+              isPublic
+                ? 'border border-[#DED5D0] dark:border-[#3D332E] text-[#574E52] dark:text-[#C2B3AA]'
+                : 'bg-surface-variant text-on-surface'
+            }`}
+          >
+            გაუქმება
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onConfirm({
+                address: preview.address || `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`,
+                city: preview.city || 'თბილისი',
+                district: preview.district || '',
+                lat: center.lat,
+                lng: center.lng,
+              });
+              onClose();
+            }}
+            className={`h-10 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
+              isPublic
+                ? 'bg-[#9E2A4A] hover:bg-[#84203C] text-white'
+                : 'bg-primary-deep text-on-primary-deep hover:opacity-95'
+            }`}
+          >
+            <Check className="w-4 h-4" />
+            <span>ამ წერტილის არჩევა</span>
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};
+
+export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
+  address,
+  city,
+  district,
+  onChange,
+  variant = 'public',
+  compact = false,
+  disabled = false,
+  required = false,
+  addressLabel = 'ზუსტი მისამართი',
+  addressPlaceholder = 'ქუჩა, კორპუსი / ბინა ან კოორდინატები...',
+  cityLabel = 'ქალაქი',
+  districtLabel = 'უბანი',
+  showCityDistrict = true,
+  extraLocalSuggestions = [],
+}) => {
+  const sessionTokenRef = useRef<string>(`smart-addr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [resolvingPaste, setResolvingPaste] = useState(false);
+  const [statusHint, setStatusHint] = useState<string | null>(null);
+  const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  const localStreetSuggestions = useMemo<PlaceSuggestion[]>(() => {
+    const primary = filterStreets(city, district, address);
+    const catalog =
+      primary.length > 0 || !address.trim() ? primary : filterStreets('', '', address);
+    const seen = new Set<string>();
+    const combined: PlaceSuggestion[] = [];
+
+    for (const extra of extraLocalSuggestions) {
+      const key = extra.mainText.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      combined.push(extra);
+    }
+
+    for (const s of catalog) {
+      const key = s.name.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      combined.push({
+        id: `local-${s.city}-${s.district}-${s.name}`,
+        mainText: s.name,
+        secondaryText: `${s.city}, ${s.district}`,
+        source: 'offline' as const,
+        city: s.city,
+        district: s.district,
+        lat: s.lat,
+        lng: s.lng,
+      });
+    }
+
+    return combined.slice(0, 14);
+  }, [address, city, district, extraLocalSuggestions]);
+
+  const cityOptions = useMemo<ComboboxOption[]>(
+    () =>
+      GEORGIA_CITIES.map((c) => ({
+        id: c.name,
+        label: c.name,
+        subtitle: c.region,
+      })),
+    []
+  );
+
+  const districtOptions = useMemo<ComboboxOption[]>(() => {
+    const cleanCity = city.trim().toLowerCase();
+    const filtered = cleanCity
+      ? GEORGIA_DISTRICTS.filter((d) => d.city.toLowerCase() === cleanCity)
+      : GEORGIA_DISTRICTS;
+    const pool = filtered.length > 0 ? filtered : GEORGIA_DISTRICTS;
+    return pool.map((d) => ({
+      id: `${d.city}-${d.name}`,
+      label: d.name,
+      subtitle: d.city,
+    }));
+  }, [city]);
+
+  const handleCoordResolution = useCallback(
+    async (coords: { lat: number; lng: number }) => {
+      setResolvingPaste(true);
+      setStatusHint(null);
+      try {
+        const res = await reverseGeocodeCoords(coords.lat, coords.lng);
+        lastCoordsRef.current = coords;
+        onChange({
+          address: res.address || `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`,
+          city: res.city || city || 'თბილისი',
+          district: res.district || district,
+          lat: coords.lat,
+          lng: coords.lng,
+        });
+        setStatusHint(
+          res.city || res.district
+            ? `📍 ამოიცნო: ${[res.city, res.district].filter(Boolean).join(', ')}`
+            : '📍 კოორდინატები ჩასმულია'
+        );
+      } finally {
+        setResolvingPaste(false);
+      }
+    },
+    [city, district, onChange]
+  );
+
+  const handleAddressTextChange = (nextVal: string) => {
+    setStatusHint(null);
+    const detected = extractCoordsFromText(nextVal);
+    if (detected) {
+      // Immediately keep text responsive while reverse geocoding fills clean Georgian street/city/district
+      onChange({
+        address: nextVal,
+        city,
+        district,
+        lat: detected.lat,
+        lng: detected.lng,
+      });
+      void handleCoordResolution(detected);
+      return;
+    }
+    onChange({
+      address: nextVal,
+      city,
+      district,
+    });
+  };
+
+  const handleSelectSuggestion = async (item: PlaceSuggestion) => {
+    setStatusHint(null);
+    const immediate = extractCityDistrictFromSuggestion(item, address);
+    if (typeof immediate.lat === 'number' && typeof immediate.lng === 'number') {
+      lastCoordsRef.current = { lat: immediate.lat, lng: immediate.lng };
+    }
+    onChange({
+      address: immediate.street,
+      city: immediate.city || city || 'თბილისი',
+      district: immediate.district || district,
+      lat: immediate.lat,
+      lng: immediate.lng,
+    });
+
+    if (item.source === 'live') {
+      const resolved = await resolvePlaceAddressComponents(
+        item,
+        sessionTokenRef.current,
+        address
+      );
+      sessionTokenRef.current = `smart-addr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      if (typeof resolved.lat === 'number' && typeof resolved.lng === 'number') {
+        lastCoordsRef.current = { lat: resolved.lat, lng: resolved.lng };
+      }
+      onChange({
+        address: resolved.street || immediate.street,
+        city: resolved.city || immediate.city || city || 'თბილისი',
+        district: resolved.district || immediate.district || district,
+        lat: resolved.lat ?? immediate.lat,
+        lng: resolved.lng ?? immediate.lng,
+      });
+      if (resolved.city || resolved.district) {
+        setStatusHint(
+          `✓ ავტომატურად შეივსო: ${[resolved.city, resolved.district].filter(Boolean).join(', ')}`
+        );
+      }
+    } else if (immediate.city || immediate.district) {
+      setStatusHint(
+        `✓ ${[immediate.city, immediate.district].filter(Boolean).join(', ')}`
+      );
+    }
+  };
+
+  const initialMapCoords = useMemo(() => {
+    if (lastCoordsRef.current) return lastCoordsRef.current;
+    const fromText = extractCoordsFromText(address);
+    if (fromText) return fromText;
+    const resolved = resolveLocationCoords(city || 'თბილისი', district, address);
+    if (resolved && isValidLatLng(resolved.lat, resolved.lng)) {
+      return { lat: resolved.lat, lng: resolved.lng };
+    }
+    return TBILISI_CENTER;
+  }, [address, city, district]);
+
+  const isPublic = variant === 'public';
+
+  return (
+    <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
+      {/* Address-first Autocomplete + Map Pin Button */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`font-semibold ${
+              compact ? 'text-[11px]' : 'text-xs'
+            } ${
+              isPublic
+                ? 'text-[#574E52] dark:text-[#C2B3AA]'
+                : 'text-on-surface-variant'
+            }`}
+          >
+            {addressLabel}
+            {required ? ' *' : ''}
+          </span>
+          {!disabled && (
+            <button
+              type="button"
+              onClick={() => setMapOpen(true)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                isPublic
+                  ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9] hover:bg-[#F1DCE4] dark:hover:bg-[#4B2938]'
+                  : 'bg-primary-container text-on-primary-container hover:opacity-90'
+              }`}
+            >
+              <MapIcon className="w-3 h-3 shrink-0" />
+              <span>🗺️ რუკიდან არჩევა</span>
+            </button>
+          )}
+        </div>
+
+        <LocationAutocompleteInput
+          label=""
+          value={address}
+          placeholder={addressPlaceholder}
+          localSuggestions={localStreetSuggestions}
+          remoteFetcher={(q) =>
+            fetchPlaceAutocomplete({
+              input: q,
+              city: city || 'თბილისი',
+              type: 'street',
+              sessionToken: sessionTokenRef.current,
+            })
+          }
+          onChange={handleAddressTextChange}
+          onSelect={(item) => void handleSelectSuggestion(item)}
+          required={required}
+          disabled={disabled}
+          variant={variant}
+        />
+
+        {(resolvingPaste || statusHint) && (
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+            {resolvingPaste ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                <span>მისამართის ამოცნობა კოორდინატებით...</span>
+              </>
+            ) : (
+              <span>{statusHint}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* City & District Searchable Comboboxes */}
+      {showCityDistrict && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label
+              className={`block font-semibold mb-1 ${
+                compact ? 'text-[11px]' : 'text-xs'
+              } ${
+                isPublic
+                  ? 'text-[#574E52] dark:text-[#C2B3AA]'
+                  : 'text-on-surface-variant'
+              }`}
+            >
+              {cityLabel}
+            </label>
+            <SearchableCombobox
+              value={city}
+              onChange={(nextCity) => {
+                const trimmed = nextCity.trim();
+                const currentDistMatches =
+                  !district.trim() ||
+                  GEORGIA_DISTRICTS.some(
+                    (d) =>
+                      d.city.toLowerCase() === trimmed.toLowerCase() &&
+                      d.name.toLowerCase() === district.trim().toLowerCase()
+                  );
+                onChange({
+                  address,
+                  city: nextCity,
+                  district: currentDistMatches ? district : '',
+                });
+              }}
+              options={cityOptions}
+              placeholder="მაგ: თბილისი"
+              ariaLabel={cityLabel}
+              disabled={disabled}
+              variant={variant}
+              allowCustom
+            />
+          </div>
+          <div>
+            <label
+              className={`block font-semibold mb-1 ${
+                compact ? 'text-[11px]' : 'text-xs'
+              } ${
+                isPublic
+                  ? 'text-[#574E52] dark:text-[#C2B3AA]'
+                  : 'text-on-surface-variant'
+              }`}
+            >
+              {districtLabel}
+            </label>
+            <SearchableCombobox
+              value={district}
+              onChange={(nextDistrict) => {
+                const owner = GEORGIA_DISTRICTS.find(
+                  (d) => d.name.toLowerCase() === nextDistrict.trim().toLowerCase()
+                );
+                onChange({
+                  address,
+                  city: owner?.city || city || 'თბილისი',
+                  district: nextDistrict,
+                });
+              }}
+              options={districtOptions}
+              placeholder="მაგ: საბურთალო"
+              ariaLabel={districtLabel}
+              disabled={disabled}
+              variant={variant}
+              allowCustom
+            />
+          </div>
+        </div>
+      )}
+
+      <MapPinModal
+        open={mapOpen}
+        initialLat={initialMapCoords.lat}
+        initialLng={initialMapCoords.lng}
+        variant={variant}
+        onClose={() => setMapOpen(false)}
+        onConfirm={(picked) => {
+          if (typeof picked.lat === 'number' && typeof picked.lng === 'number') {
+            lastCoordsRef.current = { lat: picked.lat, lng: picked.lng };
+          }
+          onChange(picked);
+          setStatusHint(
+            `📍 რუკიდან არჩეულია: ${[picked.city, picked.district].filter(Boolean).join(', ') || 'საქართველო'}`
+          );
+        }}
+      />
+    </div>
+  );
+};

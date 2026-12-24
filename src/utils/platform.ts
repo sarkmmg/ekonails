@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 
 export const DEFAULT_GITHUB_REPO = 'sarkmmg/ekonails';
 export const OTA_VERSION_STORAGE_KEY = 'ekonails_ota_version';
@@ -15,6 +16,29 @@ export function isNativePlatformSafe(
   } catch {
     return false;
   }
+}
+
+/**
+ * Opens an external URL reliably on native Android (via Capacitor Browser plugin with `_system` fallback)
+ * and in a new browser tab on web.
+ */
+export async function openExternalUrl(url: string): Promise<void> {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) return;
+  if (isNativePlatformSafe()) {
+    try {
+      await Browser.open({ url: cleanUrl });
+      return;
+    } catch {
+      // Fallback to _system / _blank if Browser plugin is unavailable
+    }
+    const opened = window.open(cleanUrl, '_system', 'noopener,noreferrer');
+    if (!opened) {
+      window.open(cleanUrl, '_blank', 'noopener,noreferrer');
+    }
+    return;
+  }
+  window.open(cleanUrl, '_blank', 'noopener,noreferrer');
 }
 
 function normalizeSemver(version?: string | null): string {

@@ -1,4 +1,5 @@
 import {
+  AdminPermissions,
   PublicAiConfig,
   PublicPortfolioCategory,
   PublicSiteSettings,
@@ -8,6 +9,70 @@ import {
 } from '../types';
 
 export const SUPER_ADMIN_EMAIL = 'sarkmmg@gmail.com';
+
+export const DEFAULT_ADMIN_PERMISSIONS: AdminPermissions = {
+  // Work / Nails — Default ON for regular Admin
+  canManageBookings: true,
+  canManageClients: true,
+  canManageServices: true,
+  canManageRestDays: true,
+  canViewStats: true,
+  canUseAdminChat: true,
+  // Technical / Site — Default OFF for regular Admin (Super Admin only by default)
+  canManageSiteContent: false,
+  canManageGemini: false,
+  canManageWhatsApp: false,
+  canManageTelegram: false,
+  canManageEmail: false,
+  canManageBackup: false,
+  canManageTransport: false,
+  canManageAdmins: false,
+};
+
+export const FULL_SUPER_ADMIN_PERMISSIONS: AdminPermissions = {
+  canManageBookings: true,
+  canManageClients: true,
+  canManageServices: true,
+  canManageRestDays: true,
+  canViewStats: true,
+  canUseAdminChat: true,
+  canManageSiteContent: true,
+  canManageGemini: true,
+  canManageWhatsApp: true,
+  canManageTelegram: true,
+  canManageEmail: true,
+  canManageBackup: true,
+  canManageTransport: true,
+  canManageAdmins: true,
+};
+
+export function sanitizeAdminPermissions(
+  raw: Partial<AdminPermissions> | Record<string, unknown> | null | undefined
+): AdminPermissions {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof AdminPermissions, unknown>>;
+  const pick = (key: keyof AdminPermissions): boolean =>
+    typeof src[key] === 'boolean' ? (src[key] as boolean) : DEFAULT_ADMIN_PERMISSIONS[key];
+  return {
+    canManageBookings: pick('canManageBookings'),
+    canManageClients: pick('canManageClients'),
+    canManageServices: pick('canManageServices'),
+    canManageRestDays: pick('canManageRestDays'),
+    canViewStats: pick('canViewStats'),
+    canUseAdminChat: pick('canUseAdminChat'),
+    canManageSiteContent: pick('canManageSiteContent'),
+    canManageGemini: pick('canManageGemini'),
+    canManageWhatsApp: pick('canManageWhatsApp'),
+    canManageTelegram: pick('canManageTelegram'),
+    canManageEmail: pick('canManageEmail'),
+    canManageBackup: pick('canManageBackup'),
+    canManageTransport: pick('canManageTransport'),
+    canManageAdmins: pick('canManageAdmins'),
+  };
+}
+
+export function isSuperAdminEmail(userEmail: string | null | undefined): boolean {
+  return String(userEmail || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
 
 export const DEFAULT_BACKEND_API_URL = 'https://ekonails-app.onrender.com';
 
@@ -71,9 +136,24 @@ export const PUBLIC_SITE_SETTINGS_STORAGE_KEY = 'ekonails_public_site_settings_v
 export const DEFAULT_PUBLIC_SITE_SETTINGS: PublicSiteSettings = {
   showPricesOnPublicSite: false,
   allowGuestBooking: false,
+  emailNotificationsEnabled: true,
+  adminNotificationEmails: [],
+  adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS },
+  adminChatOnline: false,
 };
 
 const PUBLIC_WORK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function sanitizeSiteNotificationEmails(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .map((item) => String(item ?? '').trim().toLowerCase())
+        .filter((e) => e.length >= 5 && e.length <= 160 && e.includes('@') && e.includes('.'))
+    )
+  ).slice(0, 10);
+}
 
 export function sanitizePublicSiteSettings(
   raw: Partial<PublicSiteSettings> | null | undefined
@@ -86,9 +166,17 @@ export function sanitizePublicSiteSettings(
     typeof raw?.workEnd === 'string' && PUBLIC_WORK_TIME_RE.test(raw.workEnd.trim())
       ? raw.workEnd.trim()
       : undefined;
+  const emailNotificationsEnabled = raw?.emailNotificationsEnabled !== false;
+  const adminNotificationEmails = sanitizeSiteNotificationEmails(raw?.adminNotificationEmails);
+  const adminPermissions = sanitizeAdminPermissions(raw?.adminPermissions);
+  const adminChatOnline = raw?.adminChatOnline === true;
   return {
     showPricesOnPublicSite: raw?.showPricesOnPublicSite === true,
     allowGuestBooking: raw?.allowGuestBooking === true,
+    emailNotificationsEnabled,
+    adminNotificationEmails,
+    adminPermissions,
+    adminChatOnline,
     ...(workStart ? { workStart } : {}),
     ...(workEnd ? { workEnd } : {}),
     ...(typeof raw?.updatedAt === 'string' && raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),

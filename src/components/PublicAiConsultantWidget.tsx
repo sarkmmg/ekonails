@@ -3,7 +3,6 @@ import type { User } from 'firebase/auth';
 import {
   Check,
   CheckCircle2,
-  ClipboardCheck,
   Loader2,
   LogIn,
   MessageCircle,
@@ -43,12 +42,14 @@ import {
 } from '../services/publicAiConsultant';
 import { CustomSelect } from './CustomSelect';
 import { EkoLogo } from './EkoLogo';
+import { SmartAddressPicker } from './SmartAddressPicker';
 import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 
 export interface PublicAiConsultantWidgetProps {
   publicAiConfig: PublicAiConfig;
   siteSettings: PublicSiteSettings;
   workingHoursLabel?: string;
+  restDays?: string[];
   services: PublicServiceCatalogItem[];
   posts: PublicPost[];
   customerProfile: CustomerProfile | null;
@@ -77,6 +78,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   publicAiConfig,
   siteSettings,
   workingHoursLabel,
+  restDays = [],
   services,
   posts,
   customerProfile,
@@ -87,6 +89,8 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   onConfirmAiBooking,
   onOpenAuthModal,
 }) => {
+  const restDaysSet = useMemo(() => new Set(restDays), [restDays]);
+  const isEkoOnline = siteSettings.adminChatOnline === true;
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [isLauncherExpanded, setIsLauncherExpanded] = useState(false);
@@ -251,15 +255,18 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   }, [isEmojiOpen]);
 
   const visitorPrefill = useMemo(() => {
-    if (!customerProfile && !customerDisplayName) return null;
+    const isSignedIn = Boolean(firebaseUser?.uid);
+    if (!isSignedIn && !customerProfile && !customerDisplayName) return null;
     return {
-      name: customerProfile?.name || customerDisplayName || '',
-      phone: customerProfile?.phone || '',
-      city: customerProfile?.city || '',
-      district: customerProfile?.district || '',
-      address: customerProfile?.address || '',
+      isSignedIn,
+      name: (customerProfile?.name || customerDisplayName || firebaseUser?.displayName || '').trim(),
+      phone: (customerProfile?.phone || '').trim(),
+      email: (customerProfile?.email || firebaseUser?.email || '').trim(),
+      city: (customerProfile?.city || '').trim(),
+      district: (customerProfile?.district || '').trim(),
+      address: (customerProfile?.address || '').trim(),
     };
-  }, [customerProfile, customerDisplayName]);
+  }, [firebaseUser, customerProfile, customerDisplayName]);
 
   const quickChips = useMemo(() => {
     const chips = ['რა მომსახურებები გაქვთ?'];
@@ -454,11 +461,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       setLastFailedAiRequest(null);
     } catch (err) {
       if (err instanceof PublicAiConsultantError) {
-        if (err.diagnostic.status === 402 || err.diagnostic.status === 429) {
-          console.info('[PublicAiConsultantWidget] AI retry limited:', err.diagnostic);
-        } else {
-          console.error('[PublicAiConsultantWidget] AI retry failed:', err);
-        }
+        console.error('[PublicAiConsultantWidget] AI retry failed:', err, err.diagnostic);
         setErrorText(err.message);
         setErrorDiagnostic(err.diagnostic);
       } else {
@@ -510,6 +513,12 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       setEditError('შეიყვანეთ ქართული ნომერი (მაგ: 599 12 34 56).');
       return;
     }
+    if (editDraft.date && restDaysSet.has(editDraft.date)) {
+      setEditError(
+        `არჩეული თარიღი (${editDraft.date}) დასვენების დღეა — გთხოვთ აირჩიოთ სხვა თარიღი.`
+      );
+      return;
+    }
 
     const updatedDraft: PublicAiBookingDraft = {
       ...editDraft,
@@ -536,6 +545,13 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     if (!draft.customerName.trim() || !phoneCheck.valid) {
       handleStartEditDraft(msgId, draft);
       setEditError('გთხოვთ შეამოწმოთ სახელი და მობილურის ნომერი (5XX XX XX XX).');
+      return;
+    }
+    if (draft.date && restDaysSet.has(draft.date)) {
+      handleStartEditDraft(msgId, draft);
+      setEditError(
+        `არჩეული თარიღი (${draft.date}) დასვენების დღეა — გთხოვთ შეცვალოთ თარიღი.`
+      );
       return;
     }
 
@@ -643,11 +659,28 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                     <h3 className="truncate text-sm font-bold leading-tight">
                       {activeTab === 'direct' ? '💬 ეკოსთან ჩატი' : '✨ ეკოს კონსულტანტი'}
                     </h3>
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                    <span
+                      title={
+                        activeTab === 'direct'
+                          ? isEkoOnline
+                            ? 'ონლაინ'
+                            : 'დროებით არ არის ხაზზე'
+                          : 'ონლაინ'
+                      }
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        activeTab === 'direct'
+                          ? isEkoOnline
+                            ? 'bg-emerald-400'
+                            : 'bg-rose-300/80'
+                          : 'bg-emerald-400'
+                      }`}
+                    />
                   </div>
                   <p className="truncate text-[11px] text-rose-100/90">
                     {activeTab === 'direct'
-                      ? 'პირდაპირი კავშირი ოსტატთან'
+                      ? isEkoOnline
+                        ? 'ონლაინ — მზადაა საპასუხოდ'
+                        : 'დროებით არ არის ხაზზე'
                       : 'ონლაინ კონსულტაცია და ჩაწერა'}
                   </p>
                 </div>
@@ -723,6 +756,12 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
               >
                 <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">ეკოსთან ჩატი</span>
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    isEkoOnline ? 'bg-emerald-400' : 'bg-slate-400'
+                  }`}
+                />
                 {unreadByCustomer > 0 && (
                   <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums">
                     {unreadByCustomer > 9 ? '9+' : unreadByCustomer}
@@ -768,7 +807,6 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                     <div className="mt-2 w-full max-w-[95%] overflow-hidden rounded-2xl border border-[#DFC7BF] dark:border-[#3D302B] bg-white dark:bg-[#1B1614] shadow-sm">
                       <div className="flex items-center justify-between gap-2 border-b border-[#EFE9E5] dark:border-[#322A26] bg-[#FBF4F0] dark:bg-[#251F1C] px-3.5 py-2.5">
                         <div className="flex items-center gap-1.5">
-                          <ClipboardCheck className="h-4 w-4 text-[#9E2A4A] dark:text-[#F4B6C9]" />
                           <span className="text-xs font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
                             📋 შეკვეთის დადასტურება
                           </span>
@@ -839,49 +877,35 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                               ]}
                             />
                           </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                                უბანი
-                              </label>
-                              <input
-                                type="text"
-                                value={editDraft.district}
-                                onChange={(e) =>
-                                  setEditDraft({ ...editDraft, district: e.target.value })
-                                }
-                                placeholder="მაგ: საბურთალო"
-                                className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
-                              />
-                            </div>
-                            <div>
-                              <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                                თარიღი
-                              </label>
-                              <TouchDatePicker
-                                minDate={getLocalIsoDate(0)}
-                                value={editDraft.date}
-                                onChange={(nextDate) =>
-                                  setEditDraft({ ...editDraft, date: nextDate })
-                                }
-                                compact
-                                showQuickChips={false}
-                                variant="public"
-                              />
-                            </div>
-                          </div>
+                          <SmartAddressPicker
+                            variant="public"
+                            compact
+                            address={editDraft.address}
+                            city={editDraft.city}
+                            district={editDraft.district}
+                            onChange={({ address, city, district }) =>
+                              setEditDraft({
+                                ...editDraft,
+                                address,
+                                city,
+                                district,
+                              })
+                            }
+                          />
                           <div>
                             <label className="mb-1 block font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                              მისამართი
+                              თარიღი
                             </label>
-                            <input
-                              type="text"
-                              value={editDraft.address}
-                              onChange={(e) =>
-                                setEditDraft({ ...editDraft, address: e.target.value })
+                            <TouchDatePicker
+                              minDate={getLocalIsoDate(0)}
+                              disabledDates={restDays}
+                              value={editDraft.date}
+                              onChange={(nextDate) =>
+                                setEditDraft({ ...editDraft, date: nextDate })
                               }
-                              placeholder="ქუჩა, კორპუსი / ბინა"
-                              className="w-full rounded-lg border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-2.5 py-1.5 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
+                              compact
+                              showQuickChips={false}
+                              variant="public"
                             />
                           </div>
                           <div className="grid grid-cols-2 gap-2">

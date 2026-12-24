@@ -17,10 +17,7 @@ import {
   Auth,
 } from 'firebase/auth';
 import {
-  initializeFirestore,
   getFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   doc,
   getDoc,
   getDocFromServer,
@@ -132,30 +129,7 @@ function ensureFirebaseInit() {
   auth = getAuth(app);
 
   const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
-  try {
-    db = initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      },
-      databaseId
-    );
-  } catch {
-    try {
-      db = initializeFirestore(
-        app,
-        {
-          experimentalForceLongPolling: true,
-        },
-        databaseId
-      );
-    } catch {
-      db = getFirestore(app, databaseId);
-    }
-  }
+  db = getFirestore(app, databaseId);
 
   void testConnection();
 }
@@ -607,13 +581,11 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
   const path = `users/${uid}/clients/${client.id}`;
   const ref = doc(db, 'users', uid, 'clients', client.id);
   let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
+  try {
+    const existingSnap = await getDoc(ref);
+    shouldCreate = !existingSnap.exists();
+  } catch {
+    shouldCreate = isNew;
   }
   const recurringMode = client.recurringMode === 'custom' ? 'custom' : 'global';
   const customIntervalDays =
@@ -750,6 +722,9 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
     travelSource: safeTravelSource,
     transportMode: safeTransportMode,
     calendarEventId: encoded.calendarEventId,
+    ...(apt.sourcePublicBookingId
+      ? { sourcePublicBookingId: clampStr(apt.sourcePublicBookingId.trim(), 128) }
+      : {}),
     notes: clampStr(apt.notes, 500),
     status: safeStatus,
     updatedAt: serverTimestamp(),
@@ -806,10 +781,43 @@ export function subscribeUserCollections(
     }
   );
 
+  const toIsoTimestamp = (value: unknown, fallbackIso: string): string => {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return new Date(value).toISOString();
+    }
+    if (value && typeof value === 'object') {
+      const maybeTs = value as { toDate?: () => Date; seconds?: number };
+      if (typeof maybeTs.toDate === 'function') {
+        try {
+          return maybeTs.toDate().toISOString();
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds)) {
+        return new Date(maybeTs.seconds * 1000).toISOString();
+      }
+    }
+    return fallbackIso;
+  };
+
   const unsubClients = onSnapshot(
     query(collection(db, clientsPath), where('ownerId', '==', uid), limit(300)),
     (snap) => {
-      handlers.onClients(snap.docs.map((d) => d.data() as Client));
+      const nowIso = new Date().toISOString();
+      handlers.onClients(
+        snap.docs.map((d) => {
+          const raw = d.data() as Client & { createdAt?: unknown; updatedAt?: unknown };
+          const pendingFallback = d.metadata.hasPendingWrites ? nowIso : '';
+          return {
+            ...raw,
+            id: raw.id || d.id,
+            createdAt: toIsoTimestamp(raw.createdAt, pendingFallback),
+            updatedAt: toIsoTimestamp(raw.updatedAt, pendingFallback || nowIso),
+          };
+        })
+      );
     },
     (err) => {
       try {

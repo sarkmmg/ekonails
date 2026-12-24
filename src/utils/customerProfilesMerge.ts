@@ -170,9 +170,30 @@ export function mergeCustomerProfilesIntoClients(
 
     if (matchIdx !== undefined) {
       const existing = result[matchIdx];
-      const profileUpdatedMs = Date.parse(profile.updatedAt || '') || 0;
-      const clientUpdatedMs = Date.parse(existing.updatedAt || '') || 0;
-      const profileIsNewer = profileUpdatedMs > clientUpdatedMs;
+      const toMs = (val: unknown): number => {
+        if (typeof val === 'number' && Number.isFinite(val)) return val;
+        if (typeof val === 'string' && val.trim()) return Date.parse(val) || 0;
+        if (val && typeof val === 'object') {
+          const ts = val as { toMillis?: () => number; seconds?: number };
+          if (typeof ts.toMillis === 'function') {
+            try {
+              return ts.toMillis();
+            } catch {
+              return 0;
+            }
+          }
+          if (typeof ts.seconds === 'number' && Number.isFinite(ts.seconds)) {
+            return ts.seconds * 1000;
+          }
+        }
+        return 0;
+      };
+      const profileUpdatedMs = toMs(profile.updatedAt);
+      const clientUpdatedMs = toMs(existing.updatedAt);
+      const lastSeenMs = typeof profile.lastSeenAt === 'number' ? profile.lastSeenAt : 0;
+      const isPresenceOnlyBump =
+        lastSeenMs > 0 && profileUpdatedMs > 0 && Math.abs(profileUpdatedMs - lastSeenMs) <= 15000;
+      const profileIsNewer = !isPresenceOnlyBump && profileUpdatedMs > clientUpdatedMs;
 
       const nextPhone =
         profile.phone?.trim() && (profileIsNewer || !existing.phone?.trim())

@@ -62,6 +62,7 @@ interface ScheduleViewProps {
   onOpenGapBooking: (date: string, suggestedStartMinutes: number) => void;
   onOpenNewBooking: () => void;
   onOpenSettings?: () => void;
+  onToggleDayOff?: (iso: string) => void;
 }
 
 const WEEKDAYS_FULL_KA = [
@@ -86,6 +87,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onOpenGapBooking,
   onOpenNewBooking,
   onOpenSettings,
+  onToggleDayOff,
 }) => {
   const [messageMenuAptId, setMessageMenuAptId] = useState<string | null>(null);
 
@@ -286,25 +288,47 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       </div>
 
       {/* Rest Day Banner when selected date is in daysOff */}
-      {isSelectedDayOff && (
+      {isSelectedDayOff ? (
         <div className="w-full rounded-2xl bg-gradient-to-br from-[#FBF2EA] via-[#F7E5D7] to-[#F3DBC8] dark:from-[#2C201B] dark:via-[#261B16] dark:to-[#1F1612] border border-[#DFBC9F] dark:border-[#533B2E] px-5 py-4 flex flex-col gap-2 shadow-[0_2px_10px_rgba(158,82,66,0.08)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.35)]">
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#9E5242]/12 dark:bg-[#E8A986]/15 text-sm leading-none shrink-0"
-            >
-              ✨
-            </span>
-            <span className="text-sm font-bold tracking-tight text-[#8A4131] dark:text-[#F4C2A1]">
-              {TBD_BADGE_LABELS.dayOff}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#9E5242]/12 dark:bg-[#E8A986]/15 text-sm leading-none shrink-0"
+              >
+                ✨
+              </span>
+              <span className="text-sm font-bold tracking-tight text-[#8A4131] dark:text-[#F4C2A1]">
+                {TBD_BADGE_LABELS.dayOff}
+              </span>
+            </div>
+            {onToggleDayOff && (
+              <button
+                type="button"
+                onClick={() => onToggleDayOff(selectedDate)}
+                className="h-8 px-3 rounded-xl bg-white/80 dark:bg-black/25 hover:bg-white dark:hover:bg-black/40 border border-[#DFBC9F] dark:border-[#533B2E] text-xs font-bold text-[#8A4131] dark:text-[#F4C2A1] transition-colors cursor-pointer"
+              >
+                დასვენების გაუქმება
+              </button>
+            )}
           </div>
           <p className="w-full text-[13px] leading-relaxed font-medium text-[#5E382B] dark:text-[#DEC5B4]">
             ამ თარიღზე მონიშნულია დასვენების დღე — დაისვენე მშვიდად და აღიდგინე ძალები.
             საჭიროების შემთხვევაში ახალი ჩაწერის დამატება ნებისმიერ დროს შეგიძლია ქვედა + ღილაკით.
           </p>
         </div>
-      )}
+      ) : onToggleDayOff ? (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => onToggleDayOff(selectedDate)}
+            className="h-8 px-3 rounded-xl bg-surface-card hover:bg-surface-variant border border-outline text-xs font-semibold text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+            <span>დასვენების დღედ მონიშვნა</span>
+          </button>
+        </div>
+      ) : null}
 
       {/* Auto-fit KPI Row (4 columns on wide desktop, 2x2 gracefully on medium/mobile, zero clipping) */}
       <section aria-label="დღის მაჩვენებლები" className="eko-kpi-grid">

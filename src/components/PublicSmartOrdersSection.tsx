@@ -24,7 +24,6 @@ import {
 import { User } from 'firebase/auth';
 import { CustomerProfile, PublicBooking, PublicBookingStatus, PublicSiteSettings } from '../types';
 import { getLocalIsoDate } from '../data/sampleData';
-import { GEORGIA_CITIES, GEORGIA_DISTRICTS, GEORGIA_STREETS } from '../data/georgiaLocations';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { formatDurationKa } from '../utils/scheduling';
 import {
@@ -33,10 +32,11 @@ import {
   PublicVisitScheduleChoice,
   checkCustomerProfileBookingReadiness,
   computeFreeSlotsForDuration,
+  findNextAvailableIsoDate,
   groupCartItemsIntoVisits,
 } from '../utils/publicAvailability';
 import { TouchDatePicker, TouchTimePicker, formatGeorgianDateShort } from './TouchDateTimePickers';
-import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
+import { SmartAddressPicker } from './SmartAddressPicker';
 
 const BOOKING_STATUS_META: Record<
   PublicBookingStatus,
@@ -130,6 +130,14 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
   onRequestProfileCompletion,
 }) => {
   const todayIso = useMemo(() => getLocalIsoDate(0), []);
+  const restDaysSet = useMemo(
+    () => new Set(publicAvailability.restDays || []),
+    [publicAvailability.restDays]
+  );
+  const defaultOpenDate = useMemo(
+    () => findNextAvailableIsoDate(getLocalIsoDate(1), publicAvailability.restDays || []),
+    [publicAvailability.restDays]
+  );
   const nowMinutes = useMemo(() => {
     const now = new Date();
     return now.getHours() * 60 + now.getMinutes();
@@ -202,12 +210,14 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
 
       for (const group of visitGroups) {
         const existing = next[group.groupId];
-        if (existing) {
+        if (existing && existing.date && !restDaysSet.has(existing.date)) {
           usedDates.add(existing.date);
           continue;
         }
         const days = freeDaysByGroup[group.groupId] || [];
-        const preferredDay = days.find((d) => !usedDates.has(d.date)) || days[0];
+        const preferredDay =
+          days.find((d) => !usedDates.has(d.date) && !restDaysSet.has(d.date)) ||
+          days.find((d) => !restDaysSet.has(d.date));
         if (preferredDay && preferredDay.slots[0]) {
           next[group.groupId] = {
             date: preferredDay.date,
@@ -217,10 +227,11 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
           usedDates.add(preferredDay.date);
         } else {
           next[group.groupId] = {
-            date: getLocalIsoDate(1),
+            date: defaultOpenDate,
             time: '',
             timeUnknown: true,
           };
+          usedDates.add(defaultOpenDate);
         }
         changed = true;
       }
@@ -242,47 +253,12 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
       }
       return changed ? next : prev;
     });
-  }, [visitGroups, freeDaysByGroup]);
-
-  // Guest location combobox options
-  const cityOptions = useMemo<ComboboxOption[]>(
-    () =>
-      GEORGIA_CITIES.map((c) => ({
-        id: c.name,
-        label: c.name,
-        subtitle: c.region,
-      })),
-    []
-  );
-  const districtOptions = useMemo<ComboboxOption[]>(
-    () =>
-      GEORGIA_DISTRICTS.filter(
-        (d) => !guestCity.trim() || d.city.toLowerCase() === guestCity.trim().toLowerCase()
-      ).map((d) => ({
-        id: `${d.city}-${d.name}`,
-        label: d.name,
-        subtitle: d.city,
-      })),
-    [guestCity]
-  );
-  const streetOptions = useMemo<ComboboxOption[]>(
-    () =>
-      GEORGIA_STREETS.filter(
-        (s) =>
-          (!guestCity.trim() || s.city.toLowerCase() === guestCity.trim().toLowerCase()) &&
-          (!guestDistrict.trim() || s.district.toLowerCase() === guestDistrict.trim().toLowerCase())
-      ).map((s) => ({
-        id: `${s.city}-${s.district}-${s.name}`,
-        label: s.name,
-        subtitle: `${s.city}, ${s.district}`,
-      })),
-    [guestCity, guestDistrict]
-  );
+  }, [visitGroups, freeDaysByGroup, restDaysSet, defaultOpenDate]);
 
   const updateGroupSchedule = (groupId: string, patch: Partial<PublicVisitScheduleChoice>) => {
     setGroupSchedules((prev) => {
       const current = prev[groupId] || {
-        date: getLocalIsoDate(1),
+        date: defaultOpenDate,
         time: '',
         timeUnknown: true,
       };
@@ -328,6 +304,17 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
       return;
     }
 
+    // Enforce restDays block across all visit groups before submission
+    for (const group of visitGroups) {
+      const resolvedDate = (groupSchedules[group.groupId]?.date || defaultOpenDate).trim();
+      if (restDaysSet.has(resolvedDate)) {
+        setSubmitError(
+          `არჩეული თარიღი (${formatGeorgianDateShort(resolvedDate)}) დასვენების დღეა — გთხოვთ აირჩიოთ სხვა სამუშაო დღე.`
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const cityVal = firebaseUser ? (customerProfile?.city || '').trim() : guestCity.trim();
@@ -342,7 +329,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
       for (let i = 0; i < visitGroups.length; i += 1) {
         const group = visitGroups[i];
         const sched = groupSchedules[group.groupId] || {
-          date: getLocalIsoDate(1),
+          date: defaultOpenDate,
           time: '',
           timeUnknown: true,
         };
@@ -359,7 +346,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
           serviceName: group.serviceSummary,
           servicePrice: group.totalPrice,
           durationMinutes: group.totalDurationMinutes,
-          date: sched.date || getLocalIsoDate(1),
+          date: sched.date || defaultOpenDate,
           time: sched.timeUnknown ? '' : sched.time,
           timeUnknown: sched.timeUnknown || !sched.time,
           city: cityVal || 'თბილისი',
@@ -643,7 +630,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
               <div className="space-y-5">
                 {visitGroups.map((group, groupIdx) => {
                   const sched = groupSchedules[group.groupId] || {
-                    date: getLocalIsoDate(1),
+                    date: defaultOpenDate,
                     time: '',
                     timeUnknown: true,
                   };
@@ -972,32 +959,18 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                       className="min-h-[44px] px-3.5 rounded-xl border border-[#E8D5DB] dark:border-[#4A2E38] bg-white dark:bg-[#23191D] text-sm text-[#2A181F] dark:text-[#FAF2F4] outline-none focus:border-[#6B1D3A]"
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <SearchableCombobox
-                      value={guestCity}
-                      onChange={(val) => {
-                        setGuestCity(val);
-                        if (val !== 'თბილისი') setGuestDistrict('');
-                      }}
-                      options={cityOptions}
-                      placeholder="ქალაქი *"
-                      variant="public"
-                    />
-                    <SearchableCombobox
-                      value={guestDistrict}
-                      onChange={setGuestDistrict}
-                      options={districtOptions}
-                      placeholder="უბანი"
-                      variant="public"
-                    />
-                    <SearchableCombobox
-                      value={guestAddress}
-                      onChange={setGuestAddress}
-                      options={streetOptions}
-                      placeholder="ქუჩა, კორპუსი / ბინა *"
-                      variant="public"
-                    />
-                  </div>
+                  <SmartAddressPicker
+                    variant="public"
+                    required
+                    address={guestAddress}
+                    city={guestCity}
+                    district={guestDistrict}
+                    onChange={({ address, city, district }) => {
+                      setGuestAddress(address);
+                      setGuestCity(city);
+                      setGuestDistrict(district);
+                    }}
+                  />
                 </div>
               ) : (
                 <div className="rounded-2xl bg-[#FDF4F7] dark:bg-[#311C25] border border-[#E8CFD8] dark:border-[#5D3443] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

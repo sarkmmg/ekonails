@@ -2,7 +2,14 @@ import type { ParsedReleaseNotes } from './utils/changelogParser';
 
 export type TransportMode = 'car' | 'taxi' | 'transit';
 export type ThemeMode = 'light' | 'dark';
-export type TabId = 'schedule' | 'clients' | 'districts' | 'bookings' | 'analytics' | 'site_cms';
+export type TabId =
+  | 'schedule'
+  | 'clients'
+  | 'districts'
+  | 'bookings'
+  | 'analytics'
+  | 'site_cms'
+  | 'super_admin';
 export type SettingsSubPage = 'hub' | 'transport' | 'services' | 'changelog' | 'import';
 export type ClientStatus = 'scheduled' | 'waitlist' | 'active';
 export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
@@ -143,6 +150,7 @@ export interface Appointment {
   travelSource: TravelSource;
   transportMode: TransportMode;
   calendarEventId: string;
+  sourcePublicBookingId?: string;
   notes: string;
   status: AppointmentStatus;
   createdAt?: string;
@@ -627,11 +635,34 @@ export interface EmailDeliveryStatus {
   timestamp: string;
 }
 
+export interface AdminPermissions {
+  // Work / Nails (Default ON for regular Admin)
+  canManageBookings: boolean;
+  canManageClients: boolean;
+  canManageServices: boolean;
+  canManageRestDays: boolean;
+  canViewStats: boolean;
+  canUseAdminChat: boolean;
+  // Technical / Site (Default OFF for regular Admin — Super Admin only by default)
+  canManageSiteContent: boolean;
+  canManageGemini: boolean;
+  canManageWhatsApp: boolean;
+  canManageTelegram: boolean;
+  canManageEmail: boolean;
+  canManageBackup: boolean;
+  canManageTransport: boolean;
+  canManageAdmins: boolean;
+}
+
 export interface PublicSiteSettings {
   showPricesOnPublicSite: boolean;
   allowGuestBooking: boolean;
   workStart?: string;
   workEnd?: string;
+  emailNotificationsEnabled?: boolean;
+  adminNotificationEmails?: string[];
+  adminPermissions?: AdminPermissions;
+  adminChatOnline?: boolean;
   updatedAt?: string;
 }
 

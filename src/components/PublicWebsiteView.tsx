@@ -14,7 +14,6 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
 import {
   HERO_STUDIO_IMAGE_URL,
   createStarterPortfolioItems,
@@ -51,10 +50,10 @@ import {
   resolvePublicWorkingHours,
 } from '../utils/publicAvailability';
 import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfileModal';
-import { CustomSelect } from './CustomSelect';
 import { EkoLogo } from './EkoLogo';
 import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 import { PublicSmartOrdersSection } from './PublicSmartOrdersSection';
+import { SmartAddressPicker } from './SmartAddressPicker';
 
 interface PublicWebsiteViewProps {
   firebaseUser: User | null;
@@ -1209,41 +1208,18 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                        ქალაქი
-                      </label>
-                      <CustomSelect
-                        variant="public"
-                        size="xs"
-                        ariaLabel="ქალაქი"
-                        triggerClassName="rounded-xl py-2"
-                        value={signupCity}
-                        onChange={(nextCity) => {
-                          setSignupCity(nextCity);
-                          const dist = GEORGIA_DISTRICTS.find((d) => d.city === nextCity);
-                          setSignupDistrict(dist?.name || '');
-                        }}
-                        options={GEORGIA_CITIES.map((c) => ({
-                          value: c.name,
-                          label: c.name,
-                        }))}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                        უბანი
-                      </label>
-                      <input
-                        type="text"
-                        value={signupDistrict}
-                        onChange={(e) => setSignupDistrict(e.target.value)}
-                        placeholder="მაგ: საბურთალო"
-                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3 py-2 text-xs text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC]"
-                      />
-                    </div>
-                  </div>
+                  <SmartAddressPicker
+                    variant="public"
+                    compact
+                    address={signupAddress}
+                    city={signupCity}
+                    district={signupDistrict}
+                    onChange={({ address, city, district }) => {
+                      setSignupAddress(address);
+                      setSignupCity(city);
+                      setSignupDistrict(district);
+                    }}
+                  />
                 </>
               )}
 
@@ -1409,6 +1385,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         publicAiConfig={publicAiConfig}
         siteSettings={siteSettings}
         workingHoursLabel={resolvedWorkingHours.label}
+        restDays={effectivePublicAvailability.restDays}
         services={visibleServices}
         posts={visiblePosts}
         customerProfile={matchedCustomerProfile}

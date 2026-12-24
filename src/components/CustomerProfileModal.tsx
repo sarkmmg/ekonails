@@ -18,7 +18,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { GEORGIA_CITIES, GEORGIA_DISTRICTS } from '../data/georgiaLocations';
 import { CustomerProfile, PublicBooking, PublicBookingStatus } from '../types';
 import {
   compressCustomerProfileAvatar,
@@ -27,7 +26,7 @@ import {
 } from '../utils/avatarUtils';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
-import { CustomSelect } from './CustomSelect';
+import { SmartAddressPicker } from './SmartAddressPicker';
 
 export interface SaveCustomerProfileInput {
   name: string;
@@ -57,10 +56,6 @@ interface CustomerProfileModalProps {
   onHideOrdersFromCabinet?: (bookingIds: string[]) => Promise<void> | void;
   onGoToBooking: () => void;
 }
-
-const CITY_PRESETS = ['თბილისი', 'რუსთავი', 'ბათუმი'] as const;
-const OTHER_CITY_VALUE = '__other_city__';
-const OTHER_DISTRICT_VALUE = '__other_district__';
 
 type CabinetOrderFilter = 'all' | 'active' | 'completed' | 'rejected';
 
@@ -119,10 +114,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [citySelect, setCitySelect] = useState('თბილისი');
-  const [customCity, setCustomCity] = useState('');
-  const [districtSelect, setDistrictSelect] = useState('');
-  const [customDistrict, setCustomDistrict] = useState('');
+  const [city, setCity] = useState('თბილისი');
+  const [district, setDistrict] = useState('');
   const [address, setAddress] = useState('');
   const [note, setNote] = useState('');
   const [avatarDraft, setAvatarDraft] = useState<string>('');
@@ -145,15 +138,25 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   } | null>(null);
   const [deletingOrders, setDeletingOrders] = useState(false);
 
-  const allCityOptions = useMemo(() => {
-    const rest = GEORGIA_CITIES.map((c) => c.name).filter(
-      (c) => !(CITY_PRESETS as readonly string[]).includes(c)
-    );
-    return [...CITY_PRESETS, ...rest];
-  }, []);
-
   const matchedProfile =
     customerProfile && customerProfile.uid === firebaseUser.uid ? customerProfile : null;
+
+  const profileContentKey = matchedProfile
+    ? JSON.stringify([
+        matchedProfile.uid,
+        matchedProfile.name || '',
+        matchedProfile.phone || '',
+        matchedProfile.city || '',
+        matchedProfile.district || '',
+        matchedProfile.address || '',
+        matchedProfile.note || '',
+        matchedProfile.customAvatar || '',
+      ])
+    : `none:${firebaseUser.uid}:${firebaseUser.displayName || ''}`;
+
+  const wasOpenRef = useRef(false);
+  const lastHydratedUidRef = useRef<string | null>(null);
+  const lastHydratedContentKeyRef = useRef<string>('');
 
   const hydrateFromProfile = () => {
     const savedName = matchedProfile?.name || firebaseUser.displayName || '';
@@ -166,36 +169,26 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
     setName(savedName);
     setPhone(savedPhone);
-    if (allCityOptions.includes(savedCity)) {
-      setCitySelect(savedCity);
-      setCustomCity('');
-    } else {
-      setCitySelect(OTHER_CITY_VALUE);
-      setCustomCity(savedCity);
-    }
-
-    const cityDistricts = GEORGIA_DISTRICTS.filter((d) => d.city === savedCity).map((d) => d.name);
-    if (cityDistricts.length > 0) {
-      if (!savedDistrict || cityDistricts.includes(savedDistrict)) {
-        setDistrictSelect(savedDistrict);
-        setCustomDistrict('');
-      } else {
-        setDistrictSelect(OTHER_DISTRICT_VALUE);
-        setCustomDistrict(savedDistrict);
-      }
-    } else {
-      setDistrictSelect('');
-      setCustomDistrict(savedDistrict);
-    }
-
+    setCity(savedCity);
+    setDistrict(savedDistrict);
     setAddress(savedAddress);
     setNote(savedNote);
     setAvatarDraft(savedAvatar);
     setError(null);
   };
 
+  // Reset modal tabs/selection/edit mode ONLY when transitioning to open === true or switching user
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const isFreshOpen = !wasOpenRef.current || lastHydratedUidRef.current !== firebaseUser.uid;
+    if (!isFreshOpen) return;
+
+    wasOpenRef.current = true;
+    lastHydratedUidRef.current = firebaseUser.uid;
+    lastHydratedContentKeyRef.current = profileContentKey;
     setActiveTab(needsPhoneCompletion || startInEditMode ? 'profile' : initialTab);
     setIsEditing(needsPhoneCompletion || startInEditMode);
     setSuccessMsg(null);
@@ -204,7 +197,24 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     setPendingDeleteAction(null);
     hydrateFromProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTab, needsPhoneCompletion, startInEditMode, matchedProfile, firebaseUser.uid]);
+  }, [open, firebaseUser.uid, initialTab, needsPhoneCompletion, startInEditMode]);
+
+  // If mandatory phone completion becomes active while modal is open, keep user in profile edit mode
+  useEffect(() => {
+    if (open && needsPhoneCompletion && !isEditing) {
+      setActiveTab('profile');
+      setIsEditing(true);
+    }
+  }, [open, needsPhoneCompletion, isEditing]);
+
+  // Re-hydrate ONLY when NOT editing and actual profile content fields changed (completely ignores isOnline/lastSeenAt)
+  useEffect(() => {
+    if (!open || !wasOpenRef.current || isEditing) return;
+    if (lastHydratedContentKeyRef.current === profileContentKey) return;
+    lastHydratedContentKeyRef.current = profileContentKey;
+    hydrateFromProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isEditing, profileContentKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -216,23 +226,6 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, needsPhoneCompletion, onClose]);
-
-  const resolvedCity = useMemo(
-    () => (citySelect === OTHER_CITY_VALUE ? customCity.trim() || 'სხვა' : citySelect),
-    [citySelect, customCity]
-  );
-
-  const cityDistrictOptions = useMemo(
-    () => GEORGIA_DISTRICTS.filter((d) => d.city === resolvedCity),
-    [resolvedCity]
-  );
-
-  const resolvedDistrict = useMemo(() => {
-    if (cityDistrictOptions.length > 0) {
-      return districtSelect === OTHER_DISTRICT_VALUE ? customDistrict.trim() : districtSelect;
-    }
-    return customDistrict.trim();
-  }, [cityDistrictOptions, districtSelect, customDistrict]);
 
   const hasSavedValidPhone = Boolean(
     matchedProfile && normalizeGeorgianPhone(matchedProfile.phone).valid
@@ -384,8 +377,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
       await onSaveProfile({
         name: name.trim(),
         phone: normalized.formatted,
-        city: resolvedCity || 'თბილისი',
-        district: resolvedDistrict,
+        city: city.trim() || 'თბილისი',
+        district: district.trim(),
         address: address.trim(),
         note: note.trim(),
         customAvatar: avatarDraft,
@@ -750,112 +743,20 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                     </div>
                   </div>
 
-                  {/* City + District */}
-                  <div className="grid gap-3.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                        ქალაქი
-                      </label>
-                      <CustomSelect
-                        variant="public"
-                        size="md"
-                        ariaLabel="ქალაქი"
-                        disabled={!isEditing}
-                        value={citySelect}
-                        onChange={(next) => {
-                          setCitySelect(next);
-                          if (next !== OTHER_CITY_VALUE) {
-                            setCustomCity('');
-                            const firstDist = GEORGIA_DISTRICTS.find((d) => d.city === next);
-                            setDistrictSelect(firstDist?.name || '');
-                            setCustomDistrict('');
-                          } else {
-                            setDistrictSelect('');
-                            setCustomDistrict('');
-                          }
-                        }}
-                        options={[
-                          ...allCityOptions.map((c) => ({ value: c, label: c })),
-                          { value: OTHER_CITY_VALUE, label: 'სხვა' },
-                        ]}
-                      />
-                      {citySelect === OTHER_CITY_VALUE && (
-                        <input
-                          type="text"
-                          disabled={!isEditing}
-                          value={customCity}
-                          onChange={(e) => setCustomCity(e.target.value)}
-                          placeholder="ჩაწერეთ ქალაქი / დაბა"
-                          className="mt-2 w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210]"
-                        />
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                        უბანი
-                      </label>
-                      {cityDistrictOptions.length > 0 ? (
-                        <>
-                          <CustomSelect
-                            variant="public"
-                            size="md"
-                            ariaLabel="უბანი"
-                            disabled={!isEditing}
-                            value={districtSelect}
-                            onChange={(val) => {
-                              setDistrictSelect(val);
-                              if (val !== OTHER_DISTRICT_VALUE) {
-                                setCustomDistrict('');
-                              }
-                            }}
-                            options={[
-                              { value: '', label: 'აირჩიეთ უბანი' },
-                              ...cityDistrictOptions.map((d) => ({
-                                value: d.name,
-                                label: d.name,
-                              })),
-                              { value: OTHER_DISTRICT_VALUE, label: 'სხვა უბანი...' },
-                            ]}
-                          />
-                          {districtSelect === OTHER_DISTRICT_VALUE && (
-                            <input
-                              type="text"
-                              disabled={!isEditing}
-                              value={customDistrict}
-                              onChange={(e) => setCustomDistrict(e.target.value)}
-                              placeholder="ჩაწერეთ უბანი"
-                              className="mt-2 w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210]"
-                            />
-                          )}
-                        </>
-                      ) : (
-                        <input
-                          type="text"
-                          disabled={!isEditing}
-                          value={customDistrict}
-                          onChange={(e) => setCustomDistrict(e.target.value)}
-                          placeholder="უბანი / დასახლება"
-                          className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Exact Address */}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
-                      ზუსტი მისამართი
-                    </label>
-                    <input
-                      type="text"
-                      disabled={!isEditing}
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      placeholder="ქუჩა, კორპუსი, სადარბაზო / კოდი, ბინა"
-                      className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
-                    />
-                  </div>
+                  {/* Unified Address-First Picker (Google Places + Map Pin + Auto-fill ქალაქი & უბანი) */}
+                  <SmartAddressPicker
+                    variant="public"
+                    disabled={!isEditing}
+                    address={address}
+                    city={city}
+                    district={district}
+                    addressPlaceholder="ჩაწერეთ ქუჩა და ნომერი (მაგ: ტიციან ტაბიძის 8)"
+                    onChange={({ address: nextAddr, city: nextCity, district: nextDist }) => {
+                      setAddress(nextAddr);
+                      setCity(nextCity);
+                      setDistrict(nextDist);
+                    }}
+                  />
 
                   {/* Note for Eko */}
                   <div>

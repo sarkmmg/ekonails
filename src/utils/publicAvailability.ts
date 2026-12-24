@@ -118,6 +118,26 @@ export function resolvePublicWorkingHours(
   return { workStart, workEnd, label: `${workStart}–${workEnd}` };
 }
 
+/**
+ * Finds the earliest ISO date (YYYY-MM-DD) starting from `startIso` that is NOT in `restDays`.
+ * Scans up to `maxDaysAhead` days (default 60) before falling back to `startIso`.
+ */
+export function findNextAvailableIsoDate(
+  startIso: string,
+  restDays: readonly string[] = [],
+  maxDaysAhead = 60
+): string {
+  const restSet = new Set(restDays);
+  if (!ISO_DATE_RE.test(startIso)) return startIso;
+  for (let offset = 0; offset <= maxDaysAhead; offset += 1) {
+    const candidate = offset === 0 ? startIso : addDaysToIso(startIso, offset);
+    if (!restSet.has(candidate)) {
+      return candidate;
+    }
+  }
+  return startIso;
+}
+
 function clampInt(val: unknown, min: number, max: number): number {
   const num = Number(val);
   if (!Number.isFinite(num)) return min;

@@ -84,8 +84,10 @@ export function formatAdminDiagnosticLine(diag: PublicAiDiagnosticInfo): string 
 }
 
 export interface PublicAiVisitorPrefill {
+  isSignedIn?: boolean;
   name?: string;
   phone?: string;
+  email?: string;
   city?: string;
   district?: string;
   address?: string;
@@ -181,20 +183,36 @@ function extractTextFromInteractionsResponse(
  * Validates and normalizes an AI-proposed booking draft.
  * Strictly requires a non-empty customer name and a valid Georgian mobile phone (5XX XX XX XX)
  * before a confirmation card can be rendered.
+ * For signed-in customers, prefills city/district/address from their saved profile and
+ * protects their saved account name & phone from being overwritten by free chat text.
  */
 export function sanitizePublicAiBookingDraft(
   raw: RawBookingDraft | null | undefined,
   services: PublicServiceCatalogItem[],
-  allowChatBooking: boolean
+  allowChatBooking: boolean,
+  visitorPrefill?: PublicAiVisitorPrefill | null
 ): PublicAiBookingDraft | null {
   if (!allowChatBooking || !raw || typeof raw !== 'object') return null;
   if (raw.readyToConfirm === false) return null;
 
-  const customerName = typeof raw.customerName === 'string' ? raw.customerName.trim().slice(0, 120) : '';
-  const phoneCheck = normalizeGeorgianPhone(
+  const isSignedIn = Boolean(visitorPrefill?.isSignedIn);
+  const savedName = isSignedIn ? String(visitorPrefill?.name || '').trim().slice(0, 120) : '';
+  const savedPhoneCheck = isSignedIn
+    ? normalizeGeorgianPhone(String(visitorPrefill?.phone || ''))
+    : { valid: false, formatted: '' };
+  const savedCity = isSignedIn ? String(visitorPrefill?.city || '').trim().slice(0, 80) : '';
+  const savedDistrict = isSignedIn ? String(visitorPrefill?.district || '').trim().slice(0, 80) : '';
+  const savedAddress = isSignedIn ? String(visitorPrefill?.address || '').trim().slice(0, 220) : '';
+
+  const aiName = typeof raw.customerName === 'string' ? raw.customerName.trim().slice(0, 120) : '';
+  const aiPhoneCheck = normalizeGeorgianPhone(
     typeof raw.customerPhone === 'string' ? raw.customerPhone : ''
   );
-  if (!customerName || !phoneCheck.valid) {
+
+  // Protect signed-in user's real saved name & phone from AI free-text overwrites
+  const customerName = savedName || aiName;
+  const effectivePhone = savedPhoneCheck.valid ? savedPhoneCheck : aiPhoneCheck;
+  if (!customerName || !effectivePhone.valid) {
     return null;
   }
 
@@ -219,15 +237,19 @@ export function sanitizePublicAiBookingDraft(
   const validTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime : '';
   const timeUnknown = raw.timeUnknown === true || !validTime;
 
+  const aiCity = typeof raw.city === 'string' ? raw.city.trim().slice(0, 80) : '';
+  const aiDistrict = typeof raw.district === 'string' ? raw.district.trim().slice(0, 80) : '';
+  const aiAddress = typeof raw.address === 'string' ? raw.address.trim().slice(0, 220) : '';
+
   const city =
-    typeof raw.city === 'string' && raw.city.trim() ? raw.city.trim().slice(0, 80) : 'თბილისი';
-  const district = typeof raw.district === 'string' ? raw.district.trim().slice(0, 80) : '';
-  const address = typeof raw.address === 'string' ? raw.address.trim().slice(0, 220) : '';
+    (aiCity && aiCity !== 'თბილისი' ? aiCity : '') || savedCity || aiCity || 'თბილისი';
+  const district = aiDistrict || savedDistrict;
+  const address = aiAddress || savedAddress;
   const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 420) : '';
 
   return {
     customerName,
-    customerPhone: phoneCheck.formatted,
+    customerPhone: effectivePhone.formatted,
     serviceId: matchedService ? matchedService.id : '',
     serviceName: matchedService
       ? matchedService.name
@@ -363,6 +385,26 @@ async function callStaticDirectFallback(params: {
   const showPrices = ctx.showPricesOnPublicSite;
   const allowChatBooking = ctx.allowChatBooking;
 
+  const vp = ctx.visitorPrefill;
+  const signedInProfilePrompt = vp?.isSignedIn
+    ? [
+        `ავტორიზებული მომხმარებლის შენახული პროფილი („ჩემი კაბინეტი“): ${JSON.stringify({
+          name: vp.name || '',
+          phone: vp.phone || '',
+          email: vp.email || '',
+          city: vp.city || '',
+          district: vp.district || '',
+          address: vp.address || '',
+        })}`,
+        'მკაცრი წესი ავტორიზებული მომხმარებლისთვის:',
+        '- არასოდეს ჰკითხო მომხმარებელს სახელი, ტელეფონი, ელფოსტა, ქალაქი, უბანი ან მისამართი, თუ ეს ველი უკვე შევსებულია მის პროფილში! გამოიყენე შენახული მონაცემები პირდაპირ.',
+        '- ჰკითხე მხოლოდ იმ დეტალებზე, რაც ნამდვილად აკლია (მაგ.: სასურველი პროცედურა, თარიღი/დრო, ან ქუჩის მისამართი/ტელეფონი მხოლოდ იმ შემთხვევაში, თუ პროფილში ცარიელია).',
+        '- არასოდეს შეცვალო ავტორიზებული მომხმარებლის პროფილში შენახული სახელი (name) ან ტელეფონი (phone) ჩატში დაწერილი სხვა/სახუმარო ტექსტით — bookingDraft-ში ყოველთვის ჩაწერე პროფილის რეალური სახელი, ტელეფონი, ქალაქი, უბანი და მისამართი.',
+      ].join('\n')
+    : vp && (vp.name || vp.phone || vp.email || vp.city || vp.district || vp.address)
+      ? `მომხმარებლის საკუთარი პროფილი: ${JSON.stringify(vp)}`
+      : '';
+
   const systemText = [
     'შენ ხარ „ეკოს კონსულტანტი“ — ეკოNail-ის (მანიკური და პედიკური გამოძახებით თბილისსა და რეგიონებში) საჯარო AI კონსულტანტი.',
     'უპასუხე ბუნებრივი, თბილი, ზრდილობიანი და ლაკონური ქართულით (3–5 მოკლე წინადადება). ყოველთვის გამოიყენე „მომხმარებელი“ და არასოდეს „კლიენტი“.',
@@ -371,13 +413,13 @@ async function callStaticDirectFallback(params: {
       ? 'ფასების ჩვენება ჩართულია: შეგიძლია დაასახელო ქვემოთ მოცემული სერვისების ფასები ლარში (₾).'
       : 'ფასების ჩვენება გამორთულია: არ დაასახელო ფასები ლარში! უთხარი, რომ ფასს ეკო ზუსტად დაუდასტურებს დაკავშირებისას.',
     allowChatBooking
-      ? `როცა მომხმარებელს სურს ჩაწერა ან ზარის მოთხოვნა, შეაგროვე: 1) სახელი (სავალდებულო), 2) ტელეფონი 5XX XX XX XX (სავალდებულო), 3) სასურველი პროცედურა (ან „ჯერ არ ვიცი“), 4) უბანი/მისამართი და თარიღი/დრო (დღეს: ${ctx.todayIso}). როგორც კი გაქვს სახელი და სწორი 5XX XX XX XX ნომერი, დააბრუნე bookingDraft readyToConfirm: true.`
+      ? `როცა მომხმარებელს სურს ჩაწერა ან ზარის მოთხოვნა, შეაგროვე მხოლოდ აკლია ინფორმაცია: 1) სახელი (სავალდებულო, თუ პროფილში არ აქვს), 2) ტელეფონი 5XX XX XX XX (სავალდებულო, თუ პროფილში არ აქვს), 3) სასურველი პროცედურა (ან „ჯერ არ ვიცი“), 4) უბანი/მისამართი (თუ პროფილში ცარიელია) და თარიღი/დრო (დღეს: ${ctx.todayIso}). როგორც კი გაქვს სახელი და სწორი 5XX XX XX XX ნომერი (პროფილიდან ან დიალოგიდან), დააბრუნე bookingDraft readyToConfirm: true.`
       : 'ჩატით ჩაწერა გამორთულია: დააბრუნე bookingDraft: null.',
     ctx.bookingRules ? `ადმინისტრატორის ინსტრუქცია:\n${ctx.bookingRules}` : '',
     `სამუშაო საათები: ${ctx.workingHours}`,
     `სერვისები: ${JSON.stringify(ctx.services)}`,
     ctx.posts.length > 0 ? `სიახლეები: ${JSON.stringify(ctx.posts)}` : '',
-    ctx.visitorPrefill ? `მომხმარებლის საკუთარი პროფილი: ${JSON.stringify(ctx.visitorPrefill)}` : '',
+    signedInProfilePrompt,
     'უპასუხე მხოლოდ ვალიდური JSON ფორმატით: {"reply":"...","bookingDraft":null | {"readyToConfirm":true,"customerName":"...","customerPhone":"5XX XX XX XX","serviceId":"","serviceName":"...","city":"თბილისი","district":"","address":"","date":"YYYY-MM-DD ან ცარიელი","time":"HH:MM ან ცარიელი","timeUnknown":true,"note":""}}',
   ]
     .filter(Boolean)
@@ -413,6 +455,8 @@ async function callStaticDirectFallback(params: {
 
   // Step 1: Try Gemini Interactions API directly from the browser (works on Render Static Site)
   const interactionsModel = 'gemini-4-hydrogen';
+  let interactionsFatalStatus: number | null = null;
+  let interactionsFatalReason = '';
   try {
     const interactionsRes = await fetchWithTimeout(
       'https://generativelanguage.googleapis.com/v1beta/interactions',
@@ -450,7 +494,8 @@ async function callStaticDirectFallback(params: {
           bookingDraft: sanitizePublicAiBookingDraft(
             parsed?.bookingDraft,
             services,
-            allowChatBooking
+            allowChatBooking,
+            ctx.visitorPrefill
           ),
         };
       }
@@ -460,16 +505,21 @@ async function callStaticDirectFallback(params: {
         model: interactionsModel,
       });
     } else {
+      const reason =
+        interactionsBody?.error?.message ||
+        interactionsBody?.error?.status ||
+        interactionsRes.statusText ||
+        'უცნობი API შეცდომა';
       console.error('[PublicAiConsultant] Interactions API HTTP error:', {
         status: interactionsRes.status,
         code: `HTTP ${interactionsRes.status}`,
         model: interactionsModel,
-        reason:
-          interactionsBody?.error?.message ||
-          interactionsBody?.error?.status ||
-          interactionsRes.statusText ||
-          'უცნობი API შეცდომა',
+        reason,
       });
+      if (interactionsRes.status === 401 || interactionsRes.status === 403 || interactionsRes.status === 402) {
+        interactionsFatalStatus = interactionsRes.status;
+        interactionsFatalReason = reason;
+      }
     }
   } catch (err) {
     console.error('[PublicAiConsultant] Interactions API request failed:', {
@@ -479,11 +529,25 @@ async function callStaticDirectFallback(params: {
     });
   }
 
-  // Step 2: Fallback to generateContent REST endpoint if Interactions API fails
+  // Stop immediately on auth/billing errors instead of retrying failing models with the same key
+  if (interactionsFatalStatus !== null) {
+    const diag: PublicAiDiagnosticInfo = {
+      code: `HTTP ${interactionsFatalStatus}`,
+      status: interactionsFatalStatus,
+      model: interactionsModel,
+      reason: summarizeDiagnosticReason(interactionsFatalReason),
+    };
+    throw new PublicAiConsultantError(buildFriendlyUserMessage(diag.status, diag.code), diag);
+  }
+
+  // Step 2: Fast fallback to generateContent REST endpoint (API key sent ONLY in x-goog-api-key header)
+  const modelChain = resolveGeminiModelChain(payload.preferredModel).filter(
+    (m) => m !== interactionsModel
+  );
   const result = await runWithGeminiModelFallback(async (model) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    )}:generateContent`;
 
     let response: Response;
     try {
@@ -569,12 +633,13 @@ async function callStaticDirectFallback(params: {
         bookingDraft: sanitizePublicAiBookingDraft(
           parsed?.bookingDraft,
           services,
-          allowChatBooking
+          allowChatBooking,
+          ctx.visitorPrefill
         ),
       },
     };
-  }, resolveGeminiModelChain(payload.preferredModel), {
-    retryDelayMs: 250,
+  }, modelChain, {
+    retryDelayMs: 0,
     logPrefix: 'PublicAiDirect',
     apiKey,
   });
@@ -645,7 +710,8 @@ export async function sendPublicAiConsultantMessage(params: {
           bookingDraft: sanitizePublicAiBookingDraft(
             json.bookingDraft,
             params.services,
-            params.publicAiConfig.allowChatBooking !== false
+            params.publicAiConfig.allowChatBooking !== false,
+            params.visitorPrefill
           ),
         };
       }

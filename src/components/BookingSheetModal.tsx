@@ -29,9 +29,6 @@ import {
   calculateHourlyParking,
   calculateTravelCost,
   computeCascadeShifts,
-  filterCities,
-  filterDistricts,
-  filterStreets,
   formatDurationKa,
   minutesToTime,
   resolveLocationCoords,
@@ -48,14 +45,14 @@ import {
   TBD_BADGE_LABELS,
 } from '../utils/flexibleBooking';
 import { getLocalIsoDate } from '../data/sampleData';
-import { computeRouteWithFallback, fetchPlaceAutocomplete } from '../services/routing';
+import { computeRouteWithFallback, PlaceSuggestion } from '../services/routing';
 import {
   ClientAvatar,
   ClientAvatarUploader,
-  LocationAutocompleteInput,
   NumericInput,
 } from './CommonUI';
 import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
+import { SmartAddressPicker } from './SmartAddressPicker';
 import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 import { matchGeorgianOrTranslitRank } from '../utils/georgianKeyboard';
 
@@ -99,7 +96,6 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   onClose,
   onConfirmSave,
 }) => {
-  const sessionTokenRef = useRef(`bk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const timeInputRef = useRef<HTMLDivElement>(null);
 
   const [clientMode, setClientMode] = useState<'existing' | 'new'>('existing');
@@ -575,34 +571,11 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     editingAppointment,
   ]);
 
-  const citySuggestions = useMemo(
-    () =>
-      filterCities(city).map((c) => ({
-        id: c.name,
-        mainText: c.name,
-        secondaryText: c.region,
-        source: 'offline' as const,
-      })),
-    [city]
-  );
-
-  const districtSuggestions = useMemo(
-    () =>
-      filterDistricts(city, district).map((d) => ({
-        id: `${d.city}-${d.name}`,
-        mainText: d.name,
-        secondaryText: d.city,
-        source: 'offline' as const,
-      })),
-    [city, district]
-  );
-
-  const streetSuggestions = useMemo(() => {
+  const savedAddressSuggestions = useMemo<PlaceSuggestion[]>(() => {
     const q = street.trim();
     const seen = new Set<string>();
-    const results: Array<{ id: string; mainText: string; secondaryText: string; source: 'offline' }> = [];
+    const results: PlaceSuggestion[] = [];
 
-    // 1. Previously saved client & appointment addresses matching city/district/query
     const savedCandidates: Array<{ street: string; city: string; district: string }> = [];
     for (const c of clients) {
       if (c.street?.trim()) {
@@ -625,25 +598,14 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
         mainText: cand.street,
         secondaryText: [cand.city, cand.district, 'შენახული'].filter(Boolean).join(', '),
         source: 'offline',
+        city: cand.city,
+        district: cand.district,
       });
       if (results.length >= 6) break;
     }
 
-    // 2. Built-in Georgia street catalog
-    for (const s of filterStreets(city, district, street)) {
-      const key = s.name.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      results.push({
-        id: `${s.city}-${s.district}-${s.name}`,
-        mainText: s.name,
-        secondaryText: `${s.city}, ${s.district}`,
-        source: 'offline',
-      });
-    }
-
-    return results.slice(0, 14);
-  }, [city, district, street, clients, appointments]);
+    return results;
+  }, [city, street, clients, appointments]);
 
   const clientComboboxOptions = useMemo<ComboboxOption<Client>[]>(
     () =>
@@ -753,6 +715,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       travelSource: travel.source,
       transportMode: settings.transportMode,
       calendarEventId: effectiveTimeUnknown ? '' : editingAppointment?.calendarEventId || '',
+      ...(editingAppointment?.sourcePublicBookingId
+        ? { sourcePublicBookingId: editingAppointment.sourcePublicBookingId }
+        : {}),
       notes: notes.trim(),
       status: editingAppointment?.status || 'scheduled',
     };
@@ -1011,64 +976,34 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                 <div className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">
                   {ka.booking.addressSection}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <LocationAutocompleteInput
-                    label={ka.booking.cityLabel}
-                    value={city}
-                    placeholder={ka.booking.cityPlaceholder}
-                    localSuggestions={citySuggestions}
-                    remoteFetcher={(q) =>
-                      fetchPlaceAutocomplete({
-                        input: q,
-                        type: 'city',
-                        sessionToken: sessionTokenRef.current,
-                      })
-                    }
-                    onChange={setCity}
-                    onSelect={(item) => {
-                      setCity(item.mainText);
-                      if (item.mainText !== 'თბილისი') setDistrict('');
-                    }}
-                  />
-                  <LocationAutocompleteInput
-                    label={ka.booking.districtLabel}
-                    value={district}
-                    placeholder={ka.booking.districtPlaceholder}
-                    localSuggestions={districtSuggestions}
-                    onChange={setDistrict}
-                    onSelect={(item) => setDistrict(item.mainText)}
-                  />
-                </div>
+                <SmartAddressPicker
+                  variant="admin"
+                  address={street}
+                  city={city}
+                  district={district}
+                  addressLabel={ka.booking.streetLabel}
+                  addressPlaceholder={ka.booking.streetPlaceholder}
+                  cityLabel={ka.booking.cityLabel}
+                  districtLabel={ka.booking.districtLabel}
+                  extraLocalSuggestions={savedAddressSuggestions}
+                  onChange={({ address, city: nextCity, district: nextDistrict }) => {
+                    setStreet(address);
+                    setCity(nextCity);
+                    setDistrict(nextDistrict);
+                  }}
+                />
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <LocationAutocompleteInput
-                    label={ka.booking.streetLabel}
-                    value={street}
-                    placeholder={ka.booking.streetPlaceholder}
-                    localSuggestions={streetSuggestions}
-                    remoteFetcher={(q) =>
-                      fetchPlaceAutocomplete({
-                        input: q,
-                        city,
-                        type: 'street',
-                        sessionToken: sessionTokenRef.current,
-                      })
-                    }
-                    onChange={setStreet}
-                    onSelect={(item) => setStreet(item.mainText)}
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    {ka.booking.apartmentLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={apartment}
+                    onChange={(e) => setApartment(e.target.value)}
+                    placeholder={ka.booking.apartmentPlaceholder}
+                    className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
                   />
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-                      {ka.booking.apartmentLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={apartment}
-                      onChange={(e) => setApartment(e.target.value)}
-                      placeholder={ka.booking.apartmentPlaceholder}
-                      className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
-                    />
-                  </div>
                 </div>
 
                 <div>

@@ -201,6 +201,8 @@ interface LocationAutocompleteProps {
   onChange: (value: string) => void;
   onSelect: (item: PlaceSuggestion) => void;
   required?: boolean;
+  disabled?: boolean;
+  variant?: 'admin' | 'public';
 }
 
 export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
@@ -212,6 +214,8 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   onChange,
   onSelect,
   required,
+  disabled = false,
+  variant = 'admin',
 }) => {
   const inputId = useId();
   const [open, setOpen] = useState(false);
@@ -254,6 +258,11 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   }, []);
 
   useEffect(() => {
+    if (disabled) {
+      setOpen(false);
+      setRemoteItems([]);
+      return;
+    }
     if (!open || !remoteFetcher || value.trim().length < 2) {
       setRemoteItems([]);
       return;
@@ -262,15 +271,15 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
       void remoteFetcher(value).then((res) => setRemoteItems(res));
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [value, open, remoteFetcher]);
+  }, [value, open, remoteFetcher, disabled]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
     computeRect();
-  }, [open, computeRect]);
+  }, [open, disabled, computeRect]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
     const handleOutside = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
@@ -289,7 +298,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
       window.removeEventListener('scroll', handleReposition, true);
       window.removeEventListener('resize', handleReposition);
     };
-  }, [open, computeRect]);
+  }, [open, disabled, computeRect]);
 
   const merged: PlaceSuggestion[] = [];
   const seen = new Set<string>();
@@ -301,9 +310,19 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
     }
   }
 
+  const labelClass =
+    variant === 'public'
+      ? 'mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]'
+      : 'block text-xs font-semibold text-on-surface-variant mb-1.5';
+
+  const inputClass =
+    variant === 'public'
+      ? 'w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]'
+      : 'w-full h-11 px-3.5 rounded-xl bg-surface-variant text-on-surface placeholder:text-on-surface-variant/60 text-sm font-medium border border-transparent focus:border-primary focus:bg-surface-card focus:outline-none transition-colors disabled:opacity-75';
+
   return (
     <div ref={containerRef} className="relative min-w-0">
-      <label htmlFor={inputId} className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+      <label htmlFor={inputId} className={labelClass}>
         {label} {required && <span className="text-conflict">*</span>}
       </label>
       <div ref={inputWrapRef} className="relative">
@@ -313,16 +332,20 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
           value={value}
           placeholder={placeholder}
           autoComplete="off"
-          onFocus={() => setOpen(true)}
+          disabled={disabled}
+          onFocus={() => {
+            if (!disabled) setOpen(true);
+          }}
           onChange={(e) => {
             onChange(e.target.value);
-            setOpen(true);
+            if (!disabled) setOpen(true);
           }}
-          className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-on-surface placeholder:text-on-surface-variant/60 text-sm font-medium border border-transparent focus:border-primary focus:bg-surface-card focus:outline-none transition-colors"
+          className={inputClass}
         />
       </div>
 
-      {open &&
+      {!disabled &&
+        open &&
         merged.length > 0 &&
         menuRect &&
         typeof document !== 'undefined' &&

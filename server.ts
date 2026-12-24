@@ -252,6 +252,98 @@ app.post('/api/maps/autocomplete', async (req, res) => {
 });
 
 /**
+ * Server-side proxy for Google Maps Places API (New) Place Details.
+ * Extracts street, city, district, and coordinates from a selected Place ID using the same sessionToken.
+ */
+app.post('/api/maps/place-details', async (req, res) => {
+  const apiKey = getMapsApiKey();
+  if (!apiKey) {
+    return res.json({ configured: false, result: null });
+  }
+
+  const { placeId, sessionToken } = req.body as {
+    placeId?: string;
+    sessionToken?: string;
+  };
+
+  const cleanPlaceId = String(placeId || '').trim();
+  if (!cleanPlaceId || cleanPlaceId.length > 256 || !/^[A-Za-z0-9_-]+$/.test(cleanPlaceId)) {
+    return res.status(400).json({ configured: true, error: 'Invalid placeId', result: null });
+  }
+
+  const params = new URLSearchParams({ languageCode: 'ka' });
+  if (sessionToken && typeof sessionToken === 'string' && sessionToken.trim()) {
+    params.set('sessionToken', sessionToken.trim().slice(0, 128));
+  }
+
+  try {
+    const upstream = await fetch(
+      `https://places.googleapis.com/v1/places/${encodeURIComponent(cleanPlaceId)}?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: {
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-Maps-Solution-ID': GMP_SOLUTION_ID,
+          'X-Goog-FieldMask': 'addressComponents,location,formattedAddress',
+        },
+      }
+    );
+
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        configured: true,
+        error: `Places Details API error: ${upstream.status}`,
+        result: null,
+      });
+    }
+
+    const data = (await upstream.json()) as {
+      formattedAddress?: string;
+      location?: { latitude?: number; longitude?: number };
+      addressComponents?: Array<{
+        longText?: string;
+        shortText?: string;
+        types?: string[];
+      }>;
+    };
+
+    const comps = data.addressComponents || [];
+    const findComp = (type: string) =>
+      comps.find((c) => Array.isArray(c.types) && c.types.includes(type))?.longText || '';
+
+    const route = findComp('route');
+    const streetNumber = findComp('street_number');
+    const street = [route, streetNumber].filter(Boolean).join(' ');
+    const city = findComp('locality') || findComp('administrative_area_level_1') || '';
+    const district =
+      findComp('sublocality_level_1') ||
+      findComp('sublocality') ||
+      findComp('neighborhood') ||
+      findComp('administrative_area_level_2') ||
+      '';
+
+    return res.json({
+      configured: true,
+      result: {
+        street: street.slice(0, 160),
+        city: city.slice(0, 80),
+        district: district.slice(0, 80),
+        formattedAddress: String(data.formattedAddress || '').slice(0, 240),
+        lat: typeof data.location?.latitude === 'number' ? data.location.latitude : undefined,
+        lng: typeof data.location?.longitude === 'number' ? data.location.longitude : undefined,
+      },
+    });
+  } catch (err) {
+    console.error('Places details proxy error:', err);
+    return res.status(502).json({
+      configured: true,
+      error: 'Places Details request failed',
+      result: null,
+    });
+  }
+});
+
+/**
  * Server-side proxy for Google Maps Routes API (v2:computeRoutes).
  * Computes real-time traffic-aware driving or transit distance & duration.
  */
@@ -705,8 +797,10 @@ app.post('/api/public-ai/chat', async (req, res) => {
         createdAt?: string;
       }>;
       visitorPrefill?: {
+        isSignedIn?: boolean;
         name?: string;
         phone?: string;
+        email?: string;
         city?: string;
         district?: string;
         address?: string;
@@ -762,13 +856,40 @@ app.post('/api/public-ai/chat', async (req, res) => {
 
   const visitorPrefill = publicContext?.visitorPrefill
     ? {
-        name: String(publicContext.visitorPrefill.name || '').slice(0, 100),
-        phone: String(publicContext.visitorPrefill.phone || '').slice(0, 30),
-        city: String(publicContext.visitorPrefill.city || '').slice(0, 60),
-        district: String(publicContext.visitorPrefill.district || '').slice(0, 60),
-        address: String(publicContext.visitorPrefill.address || '').slice(0, 180),
+        isSignedIn: publicContext.visitorPrefill.isSignedIn === true,
+        name: String(publicContext.visitorPrefill.name || '').trim().slice(0, 100),
+        phone: String(publicContext.visitorPrefill.phone || '').trim().slice(0, 30),
+        email: String(publicContext.visitorPrefill.email || '').trim().slice(0, 160),
+        city: String(publicContext.visitorPrefill.city || '').trim().slice(0, 60),
+        district: String(publicContext.visitorPrefill.district || '').trim().slice(0, 60),
+        address: String(publicContext.visitorPrefill.address || '').trim().slice(0, 180),
       }
     : null;
+
+  const signedInProfilePrompt = visitorPrefill?.isSignedIn
+    ? [
+        `ავტორიზებული მომხმარებლის შენახული პროფილი („ჩემი კაბინეტი“, JSON): ${JSON.stringify({
+          name: visitorPrefill.name,
+          phone: visitorPrefill.phone,
+          email: visitorPrefill.email,
+          city: visitorPrefill.city,
+          district: visitorPrefill.district,
+          address: visitorPrefill.address,
+        })}`,
+        'მკაცრი წესი ავტორიზებული მომხმარებლისთვის:',
+        '- არასოდეს ჰკითხო მომხმარებელს სახელი, ტელეფონი, ელფოსტა, ქალაქი, უბანი ან მისამართი, თუ ეს ველი უკვე შევსებულია მის პროფილში! გამოიყენე შენახული მონაცემები ავტომატურად.',
+        '- ჰკითხე მხოლოდ იმ დეტალებზე, რაც ნამდვილად აკლია (მაგ.: სასურველი პროცედურა, თარიღი/დრო, ან უბანი/ქუჩის მისამართი/ტელეფონი მხოლოდ იმ შემთხვევაში, თუ პროფილში ცარიელია).',
+        '- არასოდეს შეცვალო ავტორიზებული მომხმარებლის პროფილში შენახული სახელი (name) ან ტელეფონი (phone) ჩატში დაწერილი სხვა/სახუმარო ტექსტით — bookingDraft-ში ყოველთვის ჩაწერე პროფილის რეალური სახელი, ტელეფონი, ქალაქი, უბანი და მისამართი.',
+      ].join('\n')
+    : visitorPrefill &&
+        (visitorPrefill.name ||
+          visitorPrefill.phone ||
+          visitorPrefill.email ||
+          visitorPrefill.city ||
+          visitorPrefill.district ||
+          visitorPrefill.address)
+      ? `ამავე მომხმარებლის საკუთარი პროფილის მონაცემები (მხოლოდ მისივე ჩაწერის გასამარტივებლად): ${JSON.stringify(visitorPrefill)}`
+      : '';
 
   const sanitizedContents = sanitizeGeminiContents(history, trimmed, {
     maxMessages: 10,
@@ -788,23 +909,21 @@ app.post('/api/public-ai/chat', async (req, res) => {
     allowChatBooking
       ? [
           'ჩაწერის / ზარის მოთხოვნის პროცესი (ჩართულია):',
-          'როცა მომხმარებელს სურს ჩაწერა, შეკვეთა ან ზარის მოთხოვნა, თბილად შეაგროვე:',
-          '1) სახელი (სავალდებულო)',
-          '2) ტელეფონის ნომერი ფორმატით 5XX XX XX XX (სავალდებულო)',
+          'როცა მომხმარებელს სურს ჩაწერა, შეკვეთა ან ზარის მოთხოვნა, თბილად შეაგროვე მხოლოდ ის ინფორმაცია, რაც ჯერ არ გაქვს:',
+          '1) სახელი (სავალდებულო — მხოლოდ თუ ავტორიზებულ პროფილში ცარიელია ან სტუმარია)',
+          '2) ტელეფონის ნომერი ფორმატით 5XX XX XX XX (სავალდებულო — მხოლოდ თუ ავტორიზებულ პროფილში ცარიელია ან სტუმარია)',
           '3) სასურველი პროცედურა (ან „ჯერ არ ვიცი“)',
-          '4) უბანი/მისამართი და სასურველი თარიღი/დრო (ან „დასაზუსტებელია“).',
+          '4) უბანი/მისამართი (მხოლოდ თუ პროფილში ცარიელია) და სასურველი თარიღი/დრო (ან „დასაზუსტებელია“).',
           `დღევანდელი თარიღია ${todayIso}. თუ მომხმარებელი ამბობს „დღეს“, „ხვალ“ ან „ზეგ“ (ან ლათინურად dges/xval/zeg), გამოთვალე YYYY-MM-DD თარიღი.`,
           'როგორც კი დიალოგში (ან ავტორიზებული მომხმარებლის მონაცემებიდან) უკვე გაქვს მინიმუმ სახელი და 9-ნიშნა ქართული მობილურის ნომერი (5XXXXXXXX) და მომხმარებელი ითხოვს ჩაწერას/ზარს, დააბრუნე bookingDraft ობიექტი readyToConfirm: true მნიშვნელობით და უთხარი, რომ შეამოწმოს ქვემოთ მოცემული ბარათი და დააჭიროს „დადასტურება და გაგზავნა“ ღილაკს.',
-          'თუ სახელი ან სწორი ტელეფონის ნომერი ჯერ არ გაქვს, bookingDraft იყოს null და ზრდილობიანად სთხოვე აკლია ინფორმაცია.',
+          'თუ სახელი ან სწორი ტელეფონის ნომერი ჯერ არ გაქვს (არც პროფილში და არც დიალოგში), bookingDraft იყოს null და ზრდილობიანად სთხოვე აკლია ინფორმაცია.',
         ].join('\n')
       : 'ჩატით ჩაწერა დროებით გამორთულია: ყოველთვის დააბრუნე bookingDraft: null და სთხოვე მომხმარებელს ისარგებლოს საიტის „ონლაინ ჩაწერა“ სექციით.',
     adminRules ? `ადმინისტრატორის სპეციალური ინსტრუქცია და პირობები:\n${adminRules}` : '',
     `სამუშაო საათები: ${workingHours}`,
     `საჯარო მომსახურებები (JSON): ${JSON.stringify(safeServices)}`,
     safePosts.length > 0 ? `ბოლო სიახლეები და აქციები (JSON): ${JSON.stringify(safePosts)}` : '',
-    visitorPrefill && (visitorPrefill.name || visitorPrefill.phone)
-      ? `ამავე მომხმარებლის საკუთარი პროფილის მონაცემები (მხოლოდ მისივე ჩაწერის გასამარტივებლად): ${JSON.stringify(visitorPrefill)}`
-      : '',
+    signedInProfilePrompt,
     'უპასუხე მხოლოდ ვალიდური JSON ფორმატით: {"reply":"...","bookingDraft":null | {"readyToConfirm":true,"customerName":"...","customerPhone":"5XX XX XX XX","serviceId":"","serviceName":"...","city":"თბილისი","district":"","address":"","date":"YYYY-MM-DD ან ცარიელი","time":"HH:MM ან ცარიელი","timeUnknown":true,"note":""}}',
   ]
     .filter(Boolean)

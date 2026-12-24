@@ -58,6 +58,27 @@ export function shouldAutoFetchWhatsAppAvatar(
 }
 
 /**
+ * Strips spaces/symbols and normalizes Georgian numbers to international digits-only format:
+ * - `5XXXXXXXX` -> `9955XXXXXXXX`
+ * - `05XXXXXXXX` -> `9955XXXXXXXX`
+ * - `+995 5XX XX XX XX` / `00995...` -> `9955XXXXXXXX`
+ */
+export function normalizeGeorgianWhatsAppPhone(rawPhone: string): string {
+  let digits = String(rawPhone ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00995')) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 10 && digits.startsWith('05')) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 9 && digits.startsWith('5')) {
+    return `995${digits}`;
+  }
+  return digits;
+}
+
+/**
  * Builds the exact WhatsApp Avatar API GET endpoint URL.
  */
 export function buildWhatsAppAvatarRequestUrl(
@@ -66,7 +87,8 @@ export function buildWhatsAppAvatarRequestUrl(
   forceRefresh = false
 ): string {
   const base = normalizeWaAvatarApiUrl(apiUrl);
-  const encodedPhone = encodeURIComponent(phone.trim());
+  const normalizedPhone = normalizeGeorgianWhatsAppPhone(phone);
+  const encodedPhone = encodeURIComponent(normalizedPhone || phone.trim());
   return `${base}/avatar?phone=${encodedPhone}${forceRefresh ? '&refresh=1' : ''}`;
 }
 
