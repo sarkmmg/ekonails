@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   CalendarDays,
   Users,
@@ -21,6 +21,8 @@ import {
   ExternalLink,
   ScanLine,
   Shield,
+  Mic,
+  Loader2,
 } from 'lucide-react';
 import { AdminPermissions, SettingsSubPage, TabId, ThemeMode } from '../types';
 import { ka } from '../locales/ka';
@@ -28,6 +30,7 @@ import { getCurrentAppVersion } from '../services/updater';
 import { isNativePlatformSafe, openExternalUrl } from '../utils/platform';
 import { FULL_SUPER_ADMIN_PERMISSIONS } from '../utils/cmsUtils';
 import { EkoLogo } from './EkoLogo';
+import { AssistantLiveStatus } from './FloatingMessenger';
 
 interface TopBarProps {
   theme: ThemeMode;
@@ -43,6 +46,9 @@ interface TopBarProps {
   onSyncClick?: () => void;
   isAssistantOpen: boolean;
   onToggleAssistant: () => void;
+  assistantStatus?: AssistantLiveStatus;
+  onLongPressAssistantVoice?: () => void;
+  onCancelQuickVoice?: () => void;
   unreadDirectCount?: number;
   onOpenPublicWebsite?: () => void;
   onOpenQrScanner?: () => void;
@@ -68,12 +74,73 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSyncClick,
   isAssistantOpen,
   onToggleAssistant,
+  assistantStatus,
+  onLongPressAssistantVoice,
+  onCancelQuickVoice,
   unreadDirectCount = 0,
   onOpenPublicWebsite,
   onOpenQrScanner,
   permissions = FULL_SUPER_ADMIN_PERMISSIONS,
 }) => {
   const showMessengerBtn = permissions.canUseAdminChat || permissions.canManageGemini;
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+    };
+  }, []);
+
+  const handleAiPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!permissions.canManageGemini || !onLongPressAssistantVoice) return;
+    longPressTriggeredRef.current = false;
+    clearLongPressTimer();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(35);
+      } catch {
+        // ignore if vibration is unsupported
+      }
+      onLongPressAssistantVoice();
+    }, 450);
+  };
+
+  const handleAiPointerEnd = () => {
+    clearLongPressTimer();
+  };
+
+  const handleAiClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (longPressTriggeredRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    onToggleAssistant();
+  };
+
+  const handleAiContextMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+  };
+
+  const aiIsListening = Boolean(assistantStatus?.isListening);
+  const aiIsLoading = Boolean(assistantStatus?.isLoading);
+  const aiIsSpeaking = Boolean(assistantStatus?.isSpeaking);
+  const aiHasUnreadReply = Boolean(assistantStatus?.hasUnreadReply) && !isAssistantOpen;
+  const quickVoiceListening = Boolean(assistantStatus?.quickVoiceListening);
+  const quickVoiceTranscript = assistantStatus?.quickVoiceTranscript || '';
+
   const syncLabel = !isOnline
     ? ka.app.syncOffline
     : isCloudSignedIn
@@ -157,18 +224,64 @@ export const TopBar: React.FC<TopBarProps> = ({
           {showMessengerBtn && (
             <button
               type="button"
-              onClick={onToggleAssistant}
+              onPointerDown={handleAiPointerDown}
+              onPointerUp={handleAiPointerEnd}
+              onPointerCancel={handleAiPointerEnd}
+              onPointerLeave={handleAiPointerEnd}
+              onContextMenu={handleAiContextMenu}
+              onClick={handleAiClick}
               aria-label={ka.assistant.launcherAria}
-              title={ka.assistant.title}
+              title={
+                permissions.canManageGemini
+                  ? `${ka.assistant.title} • დიდხანს დაჭერა: ხმოვანი ბრძანება`
+                  : ka.assistant.title
+              }
               data-testid="mobile-topbar-ai-btn"
-              className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                isAssistantOpen
-                  ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-sm'
-                  : 'bg-surface-card border-outline text-primary-deep hover:bg-surface-variant'
+              className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-all shrink-0 cursor-pointer select-none touch-manipulation ${
+                aiIsListening
+                  ? 'bg-rose-500 text-white border-rose-500 ring-4 ring-rose-500/25 animate-pulse shadow-sm'
+                  : isAssistantOpen || aiIsSpeaking
+                    ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-sm'
+                    : aiIsLoading
+                      ? 'bg-primary-container border-primary/50 text-primary-deep'
+                      : 'bg-surface-card border-outline text-primary-deep hover:bg-surface-variant'
               }`}
             >
-              <Sparkles className="w-[18px] h-[18px]" />
-              {permissions.canUseAdminChat && unreadDirectCount > 0 && (
+              {aiIsListening ? (
+                <Mic className="w-[18px] h-[18px]" />
+              ) : aiIsSpeaking ? (
+                <span
+                  className="flex items-end gap-[2px] h-4 w-4.5 justify-center"
+                  aria-hidden="true"
+                  data-testid="topbar-ai-audio-wave"
+                >
+                  <span className="w-[2.5px] h-2 rounded-full bg-current animate-pulse" />
+                  <span
+                    className="w-[2.5px] h-4 rounded-full bg-current animate-pulse"
+                    style={{ animationDelay: '150ms' }}
+                  />
+                  <span
+                    className="w-[2.5px] h-2.5 rounded-full bg-current animate-pulse"
+                    style={{ animationDelay: '300ms' }}
+                  />
+                </span>
+              ) : aiIsLoading ? (
+                <Loader2 className="w-[18px] h-[18px] animate-spin" />
+              ) : (
+                <Sparkles className="w-[18px] h-[18px]" />
+              )}
+
+              {aiHasUnreadReply && (
+                <span
+                  data-testid="topbar-ai-unread-dot"
+                  className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
+                >
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400 ring-2 ring-surface" />
+                </span>
+              )}
+
+              {!aiHasUnreadReply && permissions.canUseAdminChat && unreadDirectCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center ring-2 ring-surface tabular-nums">
                   {unreadDirectCount > 9 ? '9+' : unreadDirectCount}
                 </span>
@@ -221,6 +334,41 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
       </div>
+
+      {/* Compact Long-Press Quick-Voice Listening Indicator right below TopBar */}
+      {quickVoiceListening && (
+        <div
+          data-testid="topbar-quick-voice-bar"
+          className="border-t border-rose-500/25 bg-rose-500/10 dark:bg-rose-500/15 px-3 py-1.5 flex items-center justify-between gap-2 min-w-0"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500" />
+            </span>
+            <span className="text-xs font-bold text-rose-600 dark:text-rose-300 shrink-0">
+              გისმენთ…
+            </span>
+            {quickVoiceTranscript && (
+              <span className="text-xs text-on-surface truncate min-w-0 flex-1">
+                {quickVoiceTranscript}
+              </span>
+            )}
+          </div>
+          {onCancelQuickVoice && (
+            <button
+              type="button"
+              onClick={onCancelQuickVoice}
+              aria-label="გაუქმება"
+              title="გაუქმება"
+              data-testid="topbar-quick-voice-cancel-btn"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
     </header>
   );
 };

@@ -82,8 +82,13 @@ export interface SpeakAzureTtsParams {
 export interface AzureTtsPlayer {
   speak: (params: SpeakAzureTtsParams) => Promise<boolean>;
   stop: () => void;
+  unlock: () => void;
   isSpeaking: () => boolean;
 }
+
+// 1-sample silent WAV used solely to unlock HTMLAudioElement on mobile/WebView user gestures
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 /**
  * Online Georgian TTS player backed exclusively by Render POST /tts (Azure ka-GE-EkaNeural).
@@ -92,6 +97,8 @@ export interface AzureTtsPlayer {
 export function createAzureTtsPlayer(
   onSpeakingChange?: (speaking: boolean) => void
 ): AzureTtsPlayer {
+  let sharedAudio: HTMLAudioElement | null = null;
+  let audioUnlocked = false;
   let activeAudio: HTMLAudioElement | null = null;
   let activeObjectUrl: string | null = null;
   let activeAbortController: AbortController | null = null;
@@ -125,6 +132,41 @@ export function createAzureTtsPlayer(
         // ignore revoke issues
       }
       activeObjectUrl = null;
+    }
+  };
+
+  const unlock = () => {
+    if (audioUnlocked || speaking || typeof Audio === 'undefined') return;
+    try {
+      const audio = sharedAudio || new Audio();
+      sharedAudio = audio;
+      audio.muted = true;
+      audio.src = SILENT_WAV_DATA_URI;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            audioUnlocked = true;
+            if (!speaking && !activeAudio && audio.src === SILENT_WAV_DATA_URI) {
+              try {
+                audio.pause();
+                audio.currentTime = 0;
+                audio.muted = false;
+              } catch {
+                // ignore
+              }
+            }
+          })
+          .catch(() => {
+            try {
+              audio.muted = false;
+            } catch {
+              // ignore
+            }
+          });
+      }
+    } catch {
+      // ignore unlock errors
     }
   };
 
@@ -206,7 +248,10 @@ export function createAzureTtsPlayer(
       }
 
       const objectUrl = URL.createObjectURL(audioBlob);
-      const audio = new Audio(objectUrl);
+      const audio = sharedAudio || new Audio();
+      sharedAudio = audio;
+      audio.muted = false;
+      audio.src = objectUrl;
       activeObjectUrl = objectUrl;
       activeAudio = audio;
 
@@ -229,6 +274,7 @@ export function createAzureTtsPlayer(
       setSpeaking(true);
       try {
         await audio.play();
+        audioUnlocked = true;
       } catch {
         // Autoplay blocked or decode failed — fail silently and keep text reply
         finishPlayback();
@@ -259,6 +305,7 @@ export function createAzureTtsPlayer(
   return {
     speak,
     stop,
+    unlock,
     isSpeaking: () => speaking,
   };
 }

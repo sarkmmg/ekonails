@@ -20,6 +20,7 @@ import {
   Navigation,
   Bell,
   Mic,
+  Camera,
   ExternalLink,
   Sparkles,
   Pencil,
@@ -108,6 +109,7 @@ interface SettingsHubViewProps {
   onToggleGpsTracking: (nextVal: boolean) => void;
   onRequestGpsPermissions: () => void;
   onRequestMicrophonePermission: () => void;
+  onRequestCameraPermission?: () => void;
   onUpdateRecurringInterval: (minDays: number, maxDays: number) => void;
   onUpdateWorkingHours: (workStartTime: string, workEndTime: string) => void;
   onUpdateWaAvatarConfig: (waAvatarApiUrl: string, waAvatarApiKey: string) => void;
@@ -200,6 +202,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onToggleGpsTracking,
   onRequestGpsPermissions,
   onRequestMicrophonePermission,
+  onRequestCameraPermission,
   onUpdateRecurringInterval,
   onUpdateWorkingHours,
   onUpdateWaAvatarConfig,
@@ -786,7 +789,13 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const lastBackupFormatted = formatBackupDateKa(settings.lastBackupAt);
   const recurringSubtitle = `${settings.recurringMinDays}–${settings.recurringMaxDays} დღე`;
   const workingHoursSubtitle = `${settings.workStartTime} – ${settings.workEndTime}`;
-  const gpsSubtitle = settings.gpsTrackingEnabled ? 'აქტიურია' : 'გამორთულია';
+  const grantedPermissionsCount = [
+    gpsPermissions.location,
+    gpsPermissions.notifications,
+    gpsPermissions.microphone,
+    gpsPermissions.camera,
+  ].filter((status) => status === 'granted').length;
+  const gpsSubtitle = `${grantedPermissionsCount}/4 დაშვებულია`;
   const backupSubtitle = lastBackupFormatted
     ? lastBackupFormatted
     : userEmail
@@ -1415,13 +1424,13 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         </section>
         )}
 
-        {/* Panel 3: Smart GPS & Native Permissions — NATIVE ANDROID ONLY (hidden completely on Web) */}
+        {/* Panel 3: Unified Permissions & Smart GPS — NATIVE ANDROID ONLY (hidden completely on Web) */}
         {isNativeApp && permissions.canManageTransport && (
           <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
             {renderMobileAccordionHeader(
               'gps',
-              <Navigation className="w-5 h-5" />,
-              ka.gps.settingsCardTitle,
+              <ShieldCheck className="w-5 h-5" />,
+              ka.gps.permissionsSectionTitle,
               gpsSubtitle
             )}
 
@@ -1430,10 +1439,22 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 expandedPanels.gps ? 'block border-t border-outline/60' : 'hidden'
               } md:block md:border-t-0 p-4 md:p-5 space-y-4`}
             >
+              {/* Desktop Section Heading */}
+              <div className="hidden md:flex items-center justify-between gap-2 pb-2 border-b border-outline/60">
+                <div className="flex items-center gap-2 text-primary-deep font-bold text-sm">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>{ka.gps.permissionsSectionTitle}</span>
+                </div>
+                <span className="text-[11px] font-semibold text-on-surface-variant tabular-nums">
+                  {gpsSubtitle}
+                </span>
+              </div>
+
+              {/* Separate Smart GPS Control Switch Block at Top */}
               <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm">
-                    <Navigation className="w-4 h-4 shrink-0" />
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-on-surface font-bold text-sm leading-snug">
+                    <Navigation className="w-4 h-4 text-primary-deep shrink-0" />
                     <span>{ka.gps.settingsCardTitle}</span>
                   </div>
                   <p className="text-xs text-on-surface-variant leading-relaxed">
@@ -1456,11 +1477,22 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                 </button>
               </div>
 
-              <div className="space-y-2.5 pt-2 border-t border-outline/70">
-                <div className="flex items-center justify-between gap-2.5 text-xs sm:text-sm">
-                  <span className="flex items-center gap-2 font-medium text-on-surface min-w-0 leading-snug">
+              {/* Divider + All 4 System Permissions */}
+              <div className="space-y-2.5 pt-3 border-t border-outline/70">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (gpsPermissions.location !== 'granted') {
+                      onRequestGpsPermissions();
+                    }
+                  }}
+                  className="w-full flex items-center justify-between gap-2 text-left rounded-xl py-1 -mx-1 px-1 hover:bg-surface-variant/60 active:scale-[0.99] transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     <MapPin className="w-4 h-4 text-primary-deep shrink-0" />
-                    <span>{ka.gps.locationPermLabel}</span>
+                    <span className="min-w-0 flex-1 text-sm leading-tight font-medium text-on-surface">
+                      {ka.gps.locationPermLabel}
+                    </span>
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
@@ -1469,12 +1501,22 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   >
                     {formatPermLabel(gpsPermissions.location)}
                   </span>
-                </div>
+                </button>
 
-                <div className="flex items-center justify-between gap-2.5 text-xs sm:text-sm">
-                  <span className="flex items-center gap-2 font-medium text-on-surface min-w-0 leading-snug">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (gpsPermissions.notifications !== 'granted') {
+                      onRequestGpsPermissions();
+                    }
+                  }}
+                  className="w-full flex items-center justify-between gap-2 text-left rounded-xl py-1 -mx-1 px-1 hover:bg-surface-variant/60 active:scale-[0.99] transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     <Bell className="w-4 h-4 text-primary-deep shrink-0" />
-                    <span>{ka.gps.notificationsPermLabel}</span>
+                    <span className="min-w-0 flex-1 text-sm leading-tight font-medium text-on-surface">
+                      {ka.gps.notificationsPermLabel}
+                    </span>
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
@@ -1483,16 +1525,18 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   >
                     {formatPermLabel(gpsPermissions.notifications)}
                   </span>
-                </div>
+                </button>
 
                 <button
                   type="button"
                   onClick={onRequestMicrophonePermission}
-                  className="w-full flex items-center justify-between gap-2.5 text-xs sm:text-sm text-left rounded-xl py-1 -mx-1 px-1 hover:bg-surface-variant/60 active:scale-[0.99] transition-all cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 text-left rounded-xl py-1 -mx-1 px-1 hover:bg-surface-variant/60 active:scale-[0.99] transition-all cursor-pointer"
                 >
-                  <span className="flex items-center gap-2 font-medium text-on-surface min-w-0 leading-snug">
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     <Mic className="w-4 h-4 text-primary-deep shrink-0" />
-                    <span>{ka.gps.microphonePermLabel}</span>
+                    <span className="min-w-0 flex-1 text-sm leading-tight font-medium text-on-surface">
+                      {ka.gps.microphonePermLabel}
+                    </span>
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
@@ -1503,18 +1547,53 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (gpsPermissions.camera !== 'granted') {
+                      onRequestCameraPermission?.();
+                    }
+                  }}
+                  data-testid="settings-camera-permission-row"
+                  className="w-full flex items-center justify-between gap-2 text-left rounded-xl py-1 -mx-1 px-1 hover:bg-surface-variant/60 active:scale-[0.99] transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
+                    <Camera className="w-4 h-4 text-primary-deep shrink-0" />
+                    <span className="min-w-0 flex-1 leading-tight">
+                      <span className="block text-sm font-medium text-on-surface leading-tight">
+                        {ka.gps.cameraPermLabel}
+                      </span>
+                      <span className="block text-[11px] text-on-surface-variant leading-tight mt-0.5">
+                        QR სკანერისთვის
+                      </span>
+                    </span>
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${getPermBadgeClass(
+                      gpsPermissions.camera
+                    )}`}
+                  >
+                    {formatPermLabel(gpsPermissions.camera)}
+                  </span>
+                </button>
+
                 {(gpsPermissions.location !== 'granted' ||
                   gpsPermissions.notifications !== 'granted' ||
-                  gpsPermissions.microphone !== 'granted') && (
+                  gpsPermissions.microphone !== 'granted' ||
+                  gpsPermissions.camera !== 'granted') && (
                   <div className="space-y-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={onRequestGpsPermissions}
-                      className="w-full h-10 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline/60 cursor-pointer"
-                    >
-                      <Navigation className="w-3.5 h-3.5 text-primary-deep" />
-                      <span>{ka.gps.requestPermsBtn}</span>
-                    </button>
+                    {(gpsPermissions.location !== 'granted' ||
+                      gpsPermissions.notifications !== 'granted' ||
+                      gpsPermissions.microphone !== 'granted') && (
+                      <button
+                        type="button"
+                        onClick={onRequestGpsPermissions}
+                        className="w-full h-10 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border border-outline/60 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-primary-deep" />
+                        <span>{ka.gps.requestPermsBtn}</span>
+                      </button>
+                    )}
                     {gpsPermissions.location === 'denied' && (
                       <p className="text-[11px] text-on-surface-variant leading-relaxed">
                         თუ სისტემა აღარ გიჩვენებთ მოთხოვნას, გახსენით: პარამეტრები → ეკოNail → უფლებები → ლოკაცია.
@@ -1523,6 +1602,11 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                     {gpsPermissions.microphone === 'denied' && (
                       <p className="text-[11px] text-on-surface-variant leading-relaxed">
                         მიკროფონი დაბლოკილია — ჩართეთ: პარამეტრები → ეკოNail → უფლებები → მიკროფონი.
+                      </p>
+                    )}
+                    {gpsPermissions.camera === 'denied' && (
+                      <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                        ჩართეთ კამერა ტელეფონის პარამეტრებში.
                       </p>
                     )}
                   </div>

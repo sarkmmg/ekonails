@@ -469,6 +469,7 @@ export interface GpsPermissionsState {
   location: GpsPermissionStatus;
   notifications: GpsPermissionStatus;
   microphone: GpsPermissionStatus;
+  camera: GpsPermissionStatus;
 }
 
 export interface GpsCheckInState {

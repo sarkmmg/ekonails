@@ -505,6 +505,7 @@ export const ka = {
   },
 
   gps: {
+    permissionsSectionTitle: 'ნებართვები',
     settingsCardTitle: 'ჭკვიანი GPS კონტროლი',
     settingsCardHint:
       'ავტომატურად დააფიქსირებს მომხმარებელთან მისვლას, წასვლისას დაასრულებს ვიზიტს და გაგაფრთხილებს თუ შემდეგთან გაგვიანდება',
@@ -512,6 +513,7 @@ export const ka = {
     locationPermLabel: 'ლოკაცია (GPS)',
     notificationsPermLabel: 'შეტყობინებები',
     microphonePermLabel: 'მიკროფონი',
+    cameraPermLabel: 'კამერა',
     permGranted: 'დაშვებულია',
     permDenied: 'აკრძალულია',
     permPrompt: 'დასადასტურებელია',

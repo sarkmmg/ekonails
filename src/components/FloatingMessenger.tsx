@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -81,6 +89,21 @@ export interface DirectChatOpenTarget {
   nonce: number;
 }
 
+export interface AssistantLiveStatus {
+  isListening: boolean;
+  isLoading: boolean;
+  isSpeaking: boolean;
+  hasUnreadReply: boolean;
+  quickVoiceListening: boolean;
+  quickVoiceTranscript: string;
+}
+
+export interface FloatingMessengerHandle {
+  startQuickVoice: () => void;
+  cancelQuickVoice: () => void;
+  unlockTts: () => void;
+}
+
 export interface FloatingMessengerProps {
   open: boolean;
   minimized?: boolean;
@@ -110,6 +133,8 @@ export interface FloatingMessengerProps {
   onToggleAdminChatOnline?: () => void;
   ttsApiBaseUrl?: string;
   ttsApiKey?: string;
+  onStatusChange?: (status: AssistantLiveStatus) => void;
+  onQuickVoiceError?: (message: string) => void;
 }
 
 function getActionIcon(type: AssistantAction['type']) {
@@ -149,36 +174,42 @@ function formatShortTime(iso: string): string {
   return date.toLocaleTimeString('ka-GE', { hour: '2-digit', minute: '2-digit' });
 }
 
-export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
-  open,
-  minimized,
-  onMinimizedChange,
-  hideLauncher = false,
-  hasActiveWorkspaceModal = false,
-  onOpenChange,
-  messages,
-  isLoading,
-  error,
-  prefillPrompt,
-  openDirectChatTarget = null,
-  onlineCustomerUids,
-  onUnreadCustomersCountChange,
-  onSendMessage,
-  onRetryLastMessage,
-  onClearChat,
-  onExecuteAction,
-  onApproveCmsDraft,
-  onCancelCmsDraft,
-  currentUserUid = null,
-  currentUserName = 'ეკოNail',
-  isAdminAuthorized = false,
-  canUseAdminChat = true,
-  canUseAiAssistant = true,
-  adminChatOnline = true,
-  onToggleAdminChatOnline,
-  ttsApiBaseUrl,
-  ttsApiKey,
-}) => {
+export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMessengerProps>(
+  (
+    {
+      open,
+      minimized,
+      onMinimizedChange,
+      hideLauncher = false,
+      hasActiveWorkspaceModal = false,
+      onOpenChange,
+      messages,
+      isLoading,
+      error,
+      prefillPrompt,
+      openDirectChatTarget = null,
+      onlineCustomerUids,
+      onUnreadCustomersCountChange,
+      onSendMessage,
+      onRetryLastMessage,
+      onClearChat,
+      onExecuteAction,
+      onApproveCmsDraft,
+      onCancelCmsDraft,
+      currentUserUid = null,
+      currentUserName = 'ეკოNail',
+      isAdminAuthorized = false,
+      canUseAdminChat = true,
+      canUseAiAssistant = true,
+      adminChatOnline = true,
+      onToggleAdminChatOnline,
+      ttsApiBaseUrl,
+      ttsApiKey,
+      onStatusChange,
+      onQuickVoiceError,
+    },
+    ref
+  ) => {
   const [activeTab, setActiveTab] = useState<MessengerTab>(() =>
     canUseAiAssistant ? 'ai' : 'customers'
   );
@@ -207,6 +238,10 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   const [isTtsSpeaking, setIsTtsSpeaking] = useState(false);
   const [hasUnreadAiReply, setHasUnreadAiReply] = useState(false);
 
+  // Long-press quick voice command state (works while minimized — auto-sends directly without opening chat)
+  const [quickVoiceListening, setQuickVoiceListening] = useState(false);
+  const [quickVoiceTranscript, setQuickVoiceTranscript] = useState('');
+
   const [inputValue, setInputValue] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
@@ -229,6 +264,12 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   const [sendingDirect, setSendingDirect] = useState(false);
 
   const recognitionHandleRef = useRef<{ stop: () => void } | null>(null);
+  const quickVoiceHandleRef = useRef<{ stop: () => void } | null>(null);
+  const quickVoiceLatestRef = useRef('');
+  const quickVoiceCancelledRef = useRef(false);
+  const quickVoiceSentRef = useRef(false);
+  const desktopLongPressTimerRef = useRef<number | null>(null);
+  const desktopLongPressTriggeredRef = useRef(false);
   const ttsPlayerRef = useRef<AzureTtsPlayer | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const directScrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -249,6 +290,14 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   isPopupVisibleRef.current = isPopupVisible;
   const effectiveTabRef = useRef(effectiveTab);
   effectiveTabRef.current = effectiveTab;
+  const onSendMessageRef = useRef(onSendMessage);
+  onSendMessageRef.current = onSendMessage;
+  const onQuickVoiceErrorRef = useRef(onQuickVoiceError);
+  onQuickVoiceErrorRef.current = onQuickVoiceError;
+  const isLoadingRef = useRef(isLoading);
+  isLoadingRef.current = isLoading;
+  const canUseAiAssistantRef = useRef(canUseAiAssistant);
+  canUseAiAssistantRef.current = canUseAiAssistant;
 
   // Initialize single online Azure TTS player (never uses window.speechSynthesis)
   useEffect(() => {
@@ -310,8 +359,115 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
     saveAiTtsEnabled(next);
     if (!next) {
       ttsPlayerRef.current?.stop();
+    } else {
+      ttsPlayerRef.current?.unlock();
     }
   };
+
+  // Report live AI assistant status up to TopBar AI icon
+  useEffect(() => {
+    onStatusChange?.({
+      isListening: isListening || quickVoiceListening,
+      isLoading,
+      isSpeaking: isTtsSpeaking,
+      hasUnreadReply: hasUnreadAiReply,
+      quickVoiceListening,
+      quickVoiceTranscript,
+    });
+  }, [
+    onStatusChange,
+    isListening,
+    quickVoiceListening,
+    quickVoiceTranscript,
+    isLoading,
+    isTtsSpeaking,
+    hasUnreadAiReply,
+  ]);
+
+  const cancelQuickVoice = useCallback(() => {
+    quickVoiceCancelledRef.current = true;
+    quickVoiceLatestRef.current = '';
+    quickVoiceHandleRef.current?.stop();
+    quickVoiceHandleRef.current = null;
+    setQuickVoiceListening(false);
+    setQuickVoiceTranscript('');
+  }, []);
+
+  const startQuickVoice = useCallback(() => {
+    if (!canUseAiAssistantRef.current || isLoadingRef.current) return;
+
+    // If already listening in quick-voice mode, stop so onEnd sends current transcript
+    if (quickVoiceHandleRef.current) {
+      quickVoiceHandleRef.current.stop();
+      return;
+    }
+
+    // Stop any in-chat recognition or active TTS playback first, and unlock mobile audio
+    if (recognitionHandleRef.current) {
+      recognitionHandleRef.current.stop();
+      recognitionHandleRef.current = null;
+      setIsListening(false);
+    }
+    ttsPlayerRef.current?.stop();
+    if (ttsEnabledRef.current) {
+      ttsPlayerRef.current?.unlock();
+    }
+
+    quickVoiceLatestRef.current = '';
+    quickVoiceCancelledRef.current = false;
+    quickVoiceSentRef.current = false;
+    setQuickVoiceTranscript('');
+
+    const handle = startGeorgianVoiceRecognition({
+      onStart: () => {
+        setQuickVoiceListening(true);
+      },
+      onTranscript: (transcript) => {
+        if (quickVoiceCancelledRef.current) return;
+        quickVoiceLatestRef.current = transcript.trim();
+        setQuickVoiceTranscript(transcript.trim());
+      },
+      onEnd: () => {
+        setQuickVoiceListening(false);
+        quickVoiceHandleRef.current = null;
+        const finalSpoken = quickVoiceLatestRef.current.trim();
+        setQuickVoiceTranscript('');
+        if (!quickVoiceCancelledRef.current && !quickVoiceSentRef.current && finalSpoken) {
+          quickVoiceSentRef.current = true;
+          quickVoiceLatestRef.current = '';
+          // Auto-send directly to AI assistant without opening chat or putting text in editor
+          void onSendMessageRef.current(finalSpoken);
+        }
+      },
+      onError: (msg) => {
+        quickVoiceCancelledRef.current = true;
+        quickVoiceLatestRef.current = '';
+        setQuickVoiceListening(false);
+        setQuickVoiceTranscript('');
+        quickVoiceHandleRef.current = null;
+        onQuickVoiceErrorRef.current?.(msg);
+      },
+    });
+
+    if (handle) {
+      quickVoiceHandleRef.current = handle;
+      setQuickVoiceListening(true);
+    }
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      startQuickVoice,
+      cancelQuickVoice,
+      unlockTts: () => {
+        if (ttsEnabledRef.current) {
+          ttsPlayerRef.current?.unlock();
+        }
+      },
+    }),
+    [startQuickVoice, cancelQuickVoice]
+  );
 
   const activeThread = useMemo(() => {
     if (!activeThreadId) return null;
@@ -487,6 +643,10 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   useEffect(() => {
     return () => {
       recognitionHandleRef.current?.stop();
+      quickVoiceHandleRef.current?.stop();
+      if (desktopLongPressTimerRef.current !== null) {
+        window.clearTimeout(desktopLongPressTimerRef.current);
+      }
     };
   }, []);
 
@@ -664,8 +824,11 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       recognitionHandleRef.current?.stop();
       setIsListening(false);
     }
-    // Stop previous TTS audio before sending a new prompt
+    // Stop previous TTS audio and unlock mobile audio context before sending a new prompt
     ttsPlayerRef.current?.stop();
+    if (ttsEnabledRef.current) {
+      ttsPlayerRef.current?.unlock();
+    }
 
     setLocalError(null);
     setIsEmojiOpen(false);
@@ -722,26 +885,101 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
   const showComposer = effectiveTab === 'ai' || Boolean(activeThread);
   const isBusy = effectiveTab === 'ai' ? isLoading : sendingDirect;
 
+  const clearDesktopLongPress = () => {
+    if (desktopLongPressTimerRef.current !== null) {
+      window.clearTimeout(desktopLongPressTimerRef.current);
+      desktopLongPressTimerRef.current = null;
+    }
+  };
+
+  const handleDesktopLauncherPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!canUseAiAssistant) return;
+    desktopLongPressTriggeredRef.current = false;
+    clearDesktopLongPress();
+    desktopLongPressTimerRef.current = window.setTimeout(() => {
+      desktopLongPressTimerRef.current = null;
+      desktopLongPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(35);
+      } catch {
+        // ignore
+      }
+      startQuickVoice();
+    }, 450);
+  };
+
+  const handleDesktopLauncherClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (desktopLongPressTriggeredRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      desktopLongPressTriggeredRef.current = false;
+      return;
+    }
+    setMinimized(false);
+    onOpenChange(true);
+  };
+
   return (
     <>
-      {/* Compact Floating Minimized Bubble/Pill — works on Mobile, Android APK, AND Desktop */}
-      {open && isMinimized && (
+      {/* Desktop md+ Quick-Voice Listening Indicator (when minimized & triggered via long press) */}
+      {quickVoiceListening && !isPopupVisible && !hideLauncher && (
+        <div
+          data-testid="desktop-quick-voice-bar"
+          className="hidden md:flex fixed right-[20px] bottom-[max(84px,calc(64px+env(safe-area-inset-bottom)))] z-[85] max-w-[340px] items-center gap-2 rounded-2xl border border-rose-500/40 bg-surface-card/95 backdrop-blur-md px-3 py-2 shadow-lg"
+        >
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <span className="text-xs font-bold text-rose-600 dark:text-rose-400">გისმენთ…</span>
+            {quickVoiceTranscript && (
+              <p className="text-xs text-on-surface truncate mt-0.5">{quickVoiceTranscript}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={cancelQuickVoice}
+            aria-label="გაუქმება"
+            title="გაუქმება"
+            className="w-6 h-6 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Sleek Bottom-Right Floating Messenger Launcher (Desktop md+ web ONLY — mobile/APK uses TopBar AI icon exclusively) */}
+      {!isPopupVisible && !hideLauncher && (
         <button
           type="button"
-          onClick={() => {
-            setMinimized(false);
-          }}
-          aria-label="ჩატის გახსნა"
-          title="ჩატის გახსნა"
-          data-testid="floating-messenger-minimized-pill"
-          className="flex fixed right-[12px] sm:right-[20px] bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-[max(20px,env(safe-area-inset-bottom))] z-[85] h-12 sm:h-13 px-3.5 sm:px-4 max-w-[calc(100vw-24px)] rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.45)] border border-white/25 items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+          onPointerDown={handleDesktopLauncherPointerDown}
+          onPointerUp={clearDesktopLongPress}
+          onPointerCancel={clearDesktopLongPress}
+          onPointerLeave={clearDesktopLongPress}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={handleDesktopLauncherClick}
+          aria-label={canUseAiAssistant ? ka.assistant.launcherAria : 'ეკოსთან ჩატი'}
+          title={
+            canUseAiAssistant
+              ? `${ka.assistant.title} • ხანგრძლივი დაჭერა: ხმოვანი ბრძანება`
+              : 'ეკოსთან ჩატი'
+          }
+          data-testid="floating-messenger-launcher"
+          className={`hidden md:flex fixed right-[20px] bottom-[max(20px,env(safe-area-inset-bottom))] z-[70] h-13 px-4 rounded-full shadow-[0_10px_28px_rgba(158,82,66,0.42)] border items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer select-none touch-manipulation ${
+            quickVoiceListening || isListening
+              ? 'bg-rose-500 text-white border-rose-300 animate-pulse'
+              : 'bg-primary-deep text-on-primary-deep border-white/20'
+          }`}
         >
-          <span className="relative flex items-center justify-center shrink-0">
-            {isTtsSpeaking ? (
+          <span className="relative flex items-center justify-center">
+            {quickVoiceListening || isListening ? (
+              <Mic className="w-5 h-5 shrink-0" />
+            ) : isTtsSpeaking ? (
               <span
                 className="flex items-end gap-[2.5px] h-4 w-5 justify-center"
                 aria-hidden="true"
-                data-testid="floating-messenger-audio-wave"
               >
                 <span className="w-[3px] h-2 rounded-full bg-white animate-pulse" />
                 <span
@@ -754,71 +992,34 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                 />
               </span>
             ) : isLoading ? (
-              <Loader2 className="w-4.5 h-4.5 shrink-0 animate-spin" />
-            ) : effectiveTab === 'ai' ? (
-              <Sparkles className="w-4.5 h-4.5 shrink-0" />
+              <Loader2 className="w-5 h-5 shrink-0 animate-spin" />
+            ) : canUseAiAssistant ? (
+              <Sparkles className="w-5 h-5 shrink-0" />
             ) : (
-              <MessageCircle className="w-4.5 h-4.5 shrink-0" />
+              <MessageCircle className="w-5 h-5 shrink-0" />
             )}
-
             {hasUnreadAiReply && (
-              <span
-                data-testid="floating-messenger-unread-dot"
-                className="absolute -top-1.5 -right-1.5 flex h-3 w-3"
-              >
+              <span className="absolute -top-1.5 -right-1.5 flex h-3 w-3">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
                 <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-300 ring-2 ring-primary-deep" />
               </span>
             )}
-
             {!hasUnreadAiReply && totalUnreadCustomers > 0 && (
               <span className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-primary-deep bg-emerald-500 text-white">
                 {totalUnreadCustomers}
               </span>
             )}
           </span>
-
-          <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap truncate">
-            {isTtsSpeaking
-              ? 'ხმოვანი პასუხი'
-              : isLoading
-                ? 'ფიქრობს...'
-                : hasUnreadAiReply
-                  ? 'ახალი პასუხი'
-                  : effectiveTab === 'ai'
+          <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">
+            {quickVoiceListening || isListening
+              ? 'გისმენთ…'
+              : isTtsSpeaking
+                ? 'ხმოვანი პასუხი'
+                : isLoading
+                  ? 'ფიქრობს...'
+                  : canUseAiAssistant
                     ? 'AI ჩატი'
                     : 'ეკოსთან ჩატი'}
-          </span>
-        </button>
-      )}
-
-      {/* Sleek Bottom-Right Floating Messenger Launcher (Desktop lg+ web ONLY when closed) */}
-      {!open && !hideLauncher && (
-        <button
-          type="button"
-          onClick={() => {
-            setMinimized(false);
-            onOpenChange(true);
-          }}
-          aria-label={canUseAiAssistant ? ka.assistant.launcherAria : 'ეკოსთან ჩატი'}
-          title={canUseAiAssistant ? ka.assistant.title : 'ეკოსთან ჩატი'}
-          data-testid="floating-messenger-launcher"
-          className="hidden lg:flex fixed right-[20px] bottom-[max(20px,env(safe-area-inset-bottom))] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
-        >
-          <span className="relative flex items-center justify-center">
-            {canUseAiAssistant ? (
-              <Sparkles className="w-5 h-5 shrink-0" />
-            ) : (
-              <MessageCircle className="w-5 h-5 shrink-0" />
-            )}
-            {totalUnreadCustomers > 0 && (
-              <span className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-primary-deep bg-emerald-500 text-white">
-                {totalUnreadCustomers}
-              </span>
-            )}
-          </span>
-          <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">
-            {canUseAiAssistant ? 'AI ჩატი' : 'ეკოსთან ჩატი'}
           </span>
         </button>
       )}
@@ -1064,7 +1265,13 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                         key={prompt}
                         type="button"
                         disabled={isLoading}
-                        onClick={() => void onSendMessage(prompt)}
+                        onClick={() => {
+                          ttsPlayerRef.current?.stop();
+                          if (ttsEnabledRef.current) {
+                            ttsPlayerRef.current?.unlock();
+                          }
+                          void onSendMessage(prompt);
+                        }}
                         className="text-left px-3 py-2 rounded-xl border border-outline bg-surface-card hover:border-primary/60 hover:bg-primary-container/50 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
                       >
                         {prompt}
@@ -1291,7 +1498,13 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                   {error && onRetryLastMessage && !isLoading && (
                     <button
                       type="button"
-                      onClick={() => void onRetryLastMessage()}
+                      onClick={() => {
+                        ttsPlayerRef.current?.stop();
+                        if (ttsEnabledRef.current) {
+                          ttsPlayerRef.current?.unlock();
+                        }
+                        void onRetryLastMessage();
+                      }}
                       data-testid="admin-ai-retry-btn"
                       className="inline-flex items-center gap-1.5 rounded-lg bg-conflict px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-95 transition-all cursor-pointer"
                     >
@@ -1639,4 +1852,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
       )}
     </>
   );
-};
+  }
+);
+
+FloatingMessenger.displayName = 'FloatingMessenger';

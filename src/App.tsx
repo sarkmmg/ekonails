@@ -191,6 +191,7 @@ import {
 } from './utils/customerProfilesMerge';
 import {
   checkGpsAndNotificationPermissions,
+  requestCameraPermission,
   requestGpsAndNotificationPermissions,
   requestMicrophonePermission,
   sendLocalNotification,
@@ -282,7 +283,12 @@ import {
   DuplicateResolutionChoice,
   IncomingDuplicatePreview,
 } from './components/DuplicatePhoneModal';
-import { DirectChatOpenTarget, FloatingMessenger } from './components/FloatingMessenger';
+import {
+  AssistantLiveStatus,
+  DirectChatOpenTarget,
+  FloatingMessenger,
+  FloatingMessengerHandle,
+} from './components/FloatingMessenger';
 import { GpsOnboardingModal } from './components/GpsOnboardingModal';
 import { GpsSmartBanner } from './components/GpsSmartBanner';
 import { PublicWebsiteView } from './components/PublicWebsiteView';
@@ -624,10 +630,20 @@ function EkoNailsWorkspace() {
     return shouldShowPostUpdateModal(currentVer) ? getReleaseForVersion(currentVer) : null;
   });
 
-  // Built-in AI Assistant & Direct Customer Chat state
+  // Built-in AI Assistant & Direct Customer Chat state (always mounted, minimized by default)
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [isAssistantMinimized, setIsAssistantMinimized] = useState(false);
+  const floatingMessengerRef = useRef<FloatingMessengerHandle | null>(null);
+  const [assistantStatus, setAssistantStatus] = useState<AssistantLiveStatus>({
+    isListening: false,
+    isLoading: false,
+    isSpeaking: false,
+    hasUnreadReply: false,
+    quickVoiceListening: false,
+    quickVoiceTranscript: '',
+  });
   const handleToggleAssistant = useCallback(() => {
+    floatingMessengerRef.current?.unlockTts();
     if (!isAssistantOpen) {
       setIsAssistantOpen(true);
       setIsAssistantMinimized(false);
@@ -852,6 +868,7 @@ function EkoNailsWorkspace() {
     location: 'prompt',
     notifications: 'prompt',
     microphone: 'prompt',
+    camera: 'prompt',
   });
   const [isGpsOnboardingOpen, setIsGpsOnboardingOpen] = useState<boolean>(() => {
     try {
@@ -4026,6 +4043,16 @@ function EkoNailsWorkspace() {
     }
   }, [showToast]);
 
+  const handleRequestCameraPermission = useCallback(async () => {
+    const cameraStatus = await requestCameraPermission();
+    setGpsPermissions((prev) => ({ ...prev, camera: cameraStatus }));
+    if (cameraStatus === 'granted') {
+      showToast('კამერა დაშვებულია ✓');
+    } else if (cameraStatus === 'denied') {
+      showToast('ჩართეთ კამერა ტელეფონის პარამეტრებში', 'error');
+    }
+  }, [showToast]);
+
   const handleToggleGpsTracking = useCallback(
     async (nextVal: boolean) => {
       if (nextVal) {
@@ -6484,6 +6511,9 @@ function EkoNailsWorkspace() {
         onSyncClick={effectivePermissions.canManageBackup ? openBackupDirect : undefined}
         isAssistantOpen={isAssistantOpen && !isAssistantMinimized}
         onToggleAssistant={handleToggleAssistant}
+        assistantStatus={assistantStatus}
+        onLongPressAssistantVoice={() => floatingMessengerRef.current?.startQuickVoice()}
+        onCancelQuickVoice={() => floatingMessengerRef.current?.cancelQuickVoice()}
         unreadDirectCount={effectivePermissions.canUseAdminChat ? unreadDirectTotal : 0}
         onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
         onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
@@ -6650,6 +6680,7 @@ function EkoNailsWorkspace() {
                 onToggleGpsTracking={(nextVal) => void handleToggleGpsTracking(nextVal)}
                 onRequestGpsPermissions={() => void handleRequestGpsPermissions()}
                 onRequestMicrophonePermission={() => void handleRequestMicrophonePermission()}
+                onRequestCameraPermission={() => void handleRequestCameraPermission()}
                 onUpdateRecurringInterval={handleUpdateRecurringInterval}
                 onUpdateWorkingHours={handleUpdateWorkingHours}
                 onUpdateWaAvatarConfig={handleUpdateWaAvatarConfig}
@@ -6909,6 +6940,7 @@ function EkoNailsWorkspace() {
       />
 
       <FloatingMessenger
+        ref={floatingMessengerRef}
         open={isAssistantOpen}
         minimized={isAssistantMinimized}
         onMinimizedChange={setIsAssistantMinimized}
@@ -6946,6 +6978,8 @@ function EkoNailsWorkspace() {
         onToggleAdminChatOnline={handleToggleAdminChatOnline}
         ttsApiBaseUrl={qrBackendUrl}
         ttsApiKey={settings.waAvatarApiKey || ''}
+        onStatusChange={setAssistantStatus}
+        onQuickVoiceError={(msg) => showToast(msg, 'error')}
       />
 
       <GpsOnboardingModal

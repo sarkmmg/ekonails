@@ -77,8 +77,68 @@ export async function requestMicrophonePermission(): Promise<GpsPermissionStatus
   }
 }
 
+export async function checkCameraPermission(): Promise<GpsPermissionStatus> {
+  if (typeof navigator === 'undefined') return 'unsupported';
+  if (
+    'permissions' in navigator &&
+    typeof navigator.permissions?.query === 'function'
+  ) {
+    try {
+      const status = await navigator.permissions.query({
+        name: 'camera' as PermissionName,
+      });
+      return mapCapacitorPermission(status.state);
+    } catch {
+      // Safari / Android WebView may not support permissions.query('camera')
+    }
+  }
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+    return 'prompt';
+  }
+  return 'unsupported';
+}
+
+export async function requestCameraPermission(): Promise<GpsPermissionStatus> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.getUserMedia !== 'function'
+  ) {
+    return 'unsupported';
+  }
+  try {
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+      });
+    } catch (innerErr) {
+      const innerName = innerErr instanceof Error ? innerErr.name : '';
+      if (innerName === 'OverconstrainedError' || innerName === 'ConstraintNotSatisfiedError') {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      } else {
+        throw innerErr;
+      }
+    }
+    stream.getTracks().forEach((track) => track.stop());
+    return 'granted';
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+      return 'denied';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'unsupported';
+    }
+    return 'prompt';
+  }
+}
+
 export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
-  const microphone = await checkMicrophonePermission();
+  const [microphone, camera] = await Promise.all([
+    checkMicrophonePermission(),
+    checkCameraPermission(),
+  ]);
 
   if (Capacitor.isNativePlatform()) {
     let location: GpsPermissionStatus = 'prompt';
@@ -95,7 +155,7 @@ export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissio
     } catch {
       notifications = 'prompt';
     }
-    return { location, notifications, microphone };
+    return { location, notifications, microphone, camera };
   }
 
   // Web browser fallback
@@ -124,7 +184,7 @@ export async function checkGpsAndNotificationPermissions(): Promise<GpsPermissio
     else notifications = 'prompt';
   }
 
-  return { location, notifications, microphone };
+  return { location, notifications, microphone, camera };
 }
 
 export async function requestGpsAndNotificationPermissions(): Promise<GpsPermissionsState> {
@@ -150,8 +210,11 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     } catch {
       notifications = 'denied';
     }
-    const microphone = await requestMicrophonePermission();
-    return { location, notifications, microphone };
+    const [microphone, camera] = await Promise.all([
+      requestMicrophonePermission(),
+      checkCameraPermission(),
+    ]);
+    return { location, notifications, microphone, camera };
   }
 
   // Web browser fallback
@@ -177,8 +240,11 @@ export async function requestGpsAndNotificationPermissions(): Promise<GpsPermiss
     }
   }
 
-  const microphone = await requestMicrophonePermission();
-  return { location, notifications, microphone };
+  const [microphone, camera] = await Promise.all([
+    requestMicrophonePermission(),
+    checkCameraPermission(),
+  ]);
+  return { location, notifications, microphone, camera };
 }
 
 export async function getCurrentGpsPositionOnce(): Promise<GpsCoordinates> {
