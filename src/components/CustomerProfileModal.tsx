@@ -27,6 +27,7 @@ import {
 } from '../utils/avatarUtils';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
+import { RecentAccount } from '../services/qrLogin';
 import { SmartAddressPicker } from './SmartAddressPicker';
 
 export interface SaveCustomerProfileInput {
@@ -53,7 +54,8 @@ interface CustomerProfileModalProps {
   hiddenOrderIdsByCustomer?: string[];
   onClose: () => void;
   onSignOut: () => Promise<void>;
-  onSwitchAccount?: () => Promise<void>;
+  onSwitchAccount?: (loginHint?: string) => Promise<void>;
+  recentAccounts?: RecentAccount[];
   onSaveProfile: (params: SaveCustomerProfileInput) => Promise<void>;
   onCancelBooking: (booking: PublicBooking) => Promise<void>;
   onHideOrdersFromCabinet?: (bookingIds: string[]) => Promise<void> | void;
@@ -107,6 +109,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   onClose,
   onSignOut,
   onSwitchAccount,
+  recentAccounts = [],
   onSaveProfile,
   onCancelBooking,
   onHideOrdersFromCabinet,
@@ -119,6 +122,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [switchingAccount, setSwitchingAccount] = useState(false);
+  const [switchingEmail, setSwitchingEmail] = useState<string | null>(null);
+  const [brokenRecentPhotos, setBrokenRecentPhotos] = useState<Record<string, boolean>>({});
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -1119,7 +1124,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
           )}
         </div>
 
-        {/* Fixed Account Actions Footer: Switch Account + Logout with Confirmation */}
+        {/* Fixed Account Actions Footer: Recent Accounts + Switch Account + Logout with Confirmation */}
         <div className="shrink-0 border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {confirmSignOut ? (
             <div
@@ -1166,43 +1171,120 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5">
-              {onSwitchAccount ? (
+            <div className="space-y-2.5">
+              {onSwitchAccount &&
+                recentAccounts.filter(
+                  (acc) =>
+                    acc.email.toLowerCase() !==
+                    (firebaseUser.email || customerProfile?.email || '').trim().toLowerCase()
+                ).length > 0 && (
+                  <div className="space-y-1.5" data-testid="profile-recent-accounts">
+                    <p className="text-[11px] font-semibold text-[#756A6F] dark:text-[#C2B3AA]">
+                      სწრაფი გადართვა (ბოლო ანგარიშები)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentAccounts
+                        .filter(
+                          (acc) =>
+                            acc.email.toLowerCase() !==
+                            (firebaseUser.email || customerProfile?.email || '').trim().toLowerCase()
+                        )
+                        .slice(0, 3)
+                        .map((acc) => {
+                          const isBusyThis = switchingEmail === acc.email;
+                          const showPhoto = Boolean(acc.photoURL && !brokenRecentPhotos[acc.email]);
+                          return (
+                            <button
+                              key={acc.email}
+                              type="button"
+                              disabled={switchingAccount || signingOut}
+                              onClick={async () => {
+                                setSwitchingAccount(true);
+                                setSwitchingEmail(acc.email);
+                                try {
+                                  await onSwitchAccount(acc.email);
+                                } finally {
+                                  setSwitchingAccount(false);
+                                  setSwitchingEmail(null);
+                                }
+                              }}
+                              title={acc.email}
+                              className="inline-flex min-h-[38px] max-w-full items-center gap-2 rounded-xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#251F1C] px-2.5 py-1.5 text-left transition-colors hover:border-[#9E2A4A]/50 dark:hover:border-[#E598AC]/60 disabled:opacity-60 cursor-pointer"
+                            >
+                              {isBusyThis ? (
+                                <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#9E2A4A] dark:text-[#F4B6C9]" />
+                              ) : showPhoto ? (
+                                <img
+                                  src={acc.photoURL}
+                                  alt={acc.name}
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenRecentPhotos((prev) => ({
+                                      ...prev,
+                                      [acc.email]: true,
+                                    }))
+                                  }
+                                  className="h-6 w-6 shrink-0 rounded-full object-cover"
+                                />
+                              ) : (
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#9E2A4A]/15 text-[10px] font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">
+                                  {getClientInitials(acc.name)}
+                                </span>
+                              )}
+                              <span className="min-w-0 leading-tight">
+                                <span className="block truncate max-w-[140px] text-[11px] font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
+                                  {acc.name}
+                                </span>
+                                <span className="block truncate max-w-[140px] text-[10px] text-[#756A6F] dark:text-[#C2B3AA]">
+                                  {acc.email}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {onSwitchAccount ? (
+                  <button
+                    type="button"
+                    data-testid="profile-switch-account-btn"
+                    disabled={switchingAccount || signingOut}
+                    onClick={async () => {
+                      setSwitchingAccount(true);
+                      setSwitchingEmail(null);
+                      try {
+                        await onSwitchAccount();
+                      } finally {
+                        setSwitchingAccount(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs font-bold text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A]/50 dark:hover:border-[#E598AC]/60 hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {switchingAccount && !switchingEmail ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">ანგარიშის შეცვლა</span>
+                  </button>
+                ) : (
+                  <div />
+                )}
+
                 <button
                   type="button"
-                  data-testid="profile-switch-account-btn"
+                  data-testid="profile-signout-btn"
                   disabled={switchingAccount || signingOut}
-                  onClick={async () => {
-                    setSwitchingAccount(true);
-                    try {
-                      await onSwitchAccount();
-                    } finally {
-                      setSwitchingAccount(false);
-                    }
-                  }}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs font-bold text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A]/50 dark:hover:border-[#E598AC]/60 hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] transition-colors disabled:opacity-60 cursor-pointer"
+                  onClick={() => setConfirmSignOut(true)}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/55 transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  {switchingAccount ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">ანგარიშის შეცვლა</span>
+                  <LogOut className="h-3.5 w-3.5 shrink-0" />
+                  <span>გასვლა</span>
                 </button>
-              ) : (
-                <div />
-              )}
-
-              <button
-                type="button"
-                data-testid="profile-signout-btn"
-                disabled={switchingAccount || signingOut}
-                onClick={() => setConfirmSignOut(true)}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/55 transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5 shrink-0" />
-                <span>გასვლა</span>
-              </button>
+              </div>
             </div>
           )}
         </div>

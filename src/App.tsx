@@ -69,6 +69,15 @@ import {
   subscribeUserSettingsCloud,
 } from './services/firebase';
 import {
+  clearQrLoginParamFromUrl,
+  extractQrLoginSessionIdFromUrl,
+  loadRecentAccounts,
+  RecentAccount,
+  recordRecentAccount,
+  resolveQrLoginBackendUrl,
+} from './services/qrLogin';
+import { QrLoginApprovalModal } from './components/QrLoginComponents';
+import {
   AdminEditPublicBookingInput,
   checkAndLoadAdminAccess,
   createPublicBookingCloud,
@@ -584,6 +593,16 @@ function EkoNailsWorkspace() {
   const [deletedClientIds, setDeletedClientIds] = useState<string[]>(() =>
     loadStoredDeletedClientIds()
   );
+  const [recentAccounts, setRecentAccounts] = useState<RecentAccount[]>(() =>
+    loadRecentAccounts()
+  );
+  const [pendingQrSessionId, setPendingQrSessionId] = useState<string | null>(() => {
+    const valid = extractQrLoginSessionIdFromUrl();
+    if (!valid && typeof window !== 'undefined' && window.location.search.includes('qr_login=')) {
+      clearQrLoginParamFromUrl();
+    }
+    return valid;
+  });
   const deletedClientKeysSet = useMemo(() => new Set(deletedClientIds), [deletedClientIds]);
   const deletedClientKeysRef = useRef<Set<string>>(deletedClientKeysSet);
   deletedClientKeysRef.current = deletedClientKeysSet;
@@ -5146,13 +5165,60 @@ function EkoNailsWorkspace() {
     };
   }, [appointments, mergedClients.length, pendingSiteBookingsCount]);
 
+  const qrBackendUrl = useMemo(
+    () => resolveQrLoginBackendUrl(settings.waAvatarApiUrl),
+    [settings.waAvatarApiUrl]
+  );
+
+  // Record signed-in account metadata locally (ONLY name, email, photoURL — zero tokens/passwords)
+  useEffect(() => {
+    if (!firebaseUser?.email) return;
+    setRecentAccounts(
+      recordRecentAccount({
+        name: customerProfile?.name || firebaseUser.displayName || '',
+        email: firebaseUser.email,
+        photoURL: firebaseUser.photoURL || '',
+      })
+    );
+  }, [firebaseUser?.uid, firebaseUser?.email, firebaseUser?.displayName, firebaseUser?.photoURL, customerProfile?.name]);
+
   // --- Public Customer Website Auth, Profile & Booking Handlers ---
-  const handlePublicGoogleSignIn = async () => {
-    const res = await signInCustomerWithGoogle();
+  const handlePublicGoogleSignIn = async (loginHint?: string) => {
+    const res = await signInCustomerWithGoogle(loginHint ? { loginHint } : undefined);
     if (res.redirected) {
       showToast('გადამისამართება Google-ით შესვლაზე...', 'info');
     }
   };
+
+  const handleQrLoginSuccess = useCallback(
+    (rememberDevice: boolean) => {
+      showToast(
+        rememberDevice
+          ? 'შესვლა QR კოდით წარმატებით შესრულდა — მოწყობილობა დამახსოვრებულია.'
+          : 'შესვლა QR კოდით წარმატებით შესრულდა (დროებითი სესია).',
+        'success'
+      );
+    },
+    [showToast]
+  );
+
+  const handleQrApprovalComplete = useCallback(
+    (outcome: 'approved' | 'rejected' | 'dismissed', rememberDevice?: boolean) => {
+      clearQrLoginParamFromUrl();
+      setPendingQrSessionId(null);
+      if (outcome === 'approved') {
+        showToast(
+          rememberDevice
+            ? 'შესვლა სხვა მოწყობილობაზე დადასტურდა (დამახსოვრებული).'
+            : 'შესვლა სხვა მოწყობილობაზე დადასტურდა (დროებითი სესია).',
+          'success'
+        );
+      } else if (outcome === 'rejected') {
+        showToast('QR შესვლის მოთხოვნა უარყოფილია.', 'info');
+      }
+    },
+    [showToast]
+  );
 
   const handlePublicEmailSignIn = async (email: string, password: string) => {
     await signInWithEmailPassword(email, password);
@@ -6045,33 +6111,52 @@ function EkoNailsWorkspace() {
 
   if (showPublicWebsite) {
     return (
-      <PublicWebsiteView
-        firebaseUser={firebaseUser}
-        isAdmin={isAdminUser}
-        adminAccessResolved={adminAccessResolved}
-        onOpenAdminPanel={() => setWebViewMode('admin')}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        siteSettings={publicSiteSettings}
-        publicAiConfig={publicAiConfig}
-        publicAvailability={publicAvailability}
-        geminiModel={sharedGeminiModel}
-        portfolioItems={publicPortfolio}
-        posts={publicPosts}
-        publicServices={publicServicesCatalog}
-        customerProfile={customerProfile}
-        customerProfileLoaded={customerProfileLoaded}
-        myBookings={myPublicBookings}
-        onSignInGoogle={handlePublicGoogleSignIn}
-        onSignInEmail={handlePublicEmailSignIn}
-        onSignUpEmail={handlePublicEmailSignUp}
-        onSignOut={handleSignOutGoogle}
-        onSaveCustomerProfile={handleSavePublicCustomerProfile}
-        onUpdateCustomerHiddenOrders={handleUpdateCustomerHiddenOrders}
-        onSubmitPublicBooking={handleSubmitPublicBooking}
-        onSubmitAiChatBooking={handleSubmitAiChatBooking}
-        onCancelPublicBooking={handleCancelPublicBooking}
-      />
+      <>
+        <PublicWebsiteView
+          firebaseUser={firebaseUser}
+          isAdmin={isAdminUser}
+          adminAccessResolved={adminAccessResolved}
+          onOpenAdminPanel={() => setWebViewMode('admin')}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          siteSettings={publicSiteSettings}
+          publicAiConfig={publicAiConfig}
+          publicAvailability={publicAvailability}
+          geminiModel={sharedGeminiModel}
+          portfolioItems={publicPortfolio}
+          posts={publicPosts}
+          publicServices={publicServicesCatalog}
+          customerProfile={customerProfile}
+          customerProfileLoaded={customerProfileLoaded}
+          myBookings={myPublicBookings}
+          onSignInGoogle={handlePublicGoogleSignIn}
+          onSignInEmail={handlePublicEmailSignIn}
+          onSignUpEmail={handlePublicEmailSignUp}
+          onSignOut={handleSignOutGoogle}
+          qrBackendUrl={qrBackendUrl}
+          recentAccounts={recentAccounts}
+          onQrLoginSuccess={handleQrLoginSuccess}
+          onSaveCustomerProfile={handleSavePublicCustomerProfile}
+          onUpdateCustomerHiddenOrders={handleUpdateCustomerHiddenOrders}
+          onSubmitPublicBooking={handleSubmitPublicBooking}
+          onSubmitAiChatBooking={handleSubmitAiChatBooking}
+          onCancelPublicBooking={handleCancelPublicBooking}
+        />
+
+        <QrLoginApprovalModal
+          sessionId={pendingQrSessionId}
+          backendUrl={qrBackendUrl}
+          firebaseUser={firebaseUser}
+          onSignInGoogle={() => handlePublicGoogleSignIn()}
+          onComplete={handleQrApprovalComplete}
+        />
+
+        <ToastBanner
+          message={toast?.message || null}
+          tone={toast?.tone}
+          onDismiss={() => setToast(null)}
+        />
+      </>
     );
   }
 
@@ -6569,6 +6654,14 @@ function EkoNailsWorkspace() {
       />
 
       <ConfirmDialog config={confirmDialog} onClose={() => setConfirmDialog(null)} />
+
+      <QrLoginApprovalModal
+        sessionId={pendingQrSessionId}
+        backendUrl={qrBackendUrl}
+        firebaseUser={firebaseUser}
+        onSignInGoogle={() => handlePublicGoogleSignIn()}
+        onComplete={handleQrApprovalComplete}
+      />
 
       {/* Super Admin Preview Mode Sticky Exit Pill (visible ONLY to sarkmmg@gmail.com during Regular Admin Preview) */}
       {isRealSuperAdmin && previewAsRegularAdmin && (

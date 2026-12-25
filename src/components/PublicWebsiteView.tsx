@@ -8,6 +8,7 @@ import {
   MessageCircle,
   Moon,
   Newspaper,
+  QrCode,
   Settings,
   ShoppingBag,
   Sparkles,
@@ -54,7 +55,9 @@ import { CustomerProfileModal, SaveCustomerProfileInput } from './CustomerProfil
 import { EkoLogo } from './EkoLogo';
 import { PublicAiConsultantWidget } from './PublicAiConsultantWidget';
 import { PublicSmartOrdersSection } from './PublicSmartOrdersSection';
+import { QrLoginPanel } from './QrLoginComponents';
 import { SmartAddressPicker } from './SmartAddressPicker';
+import { RecentAccount } from '../services/qrLogin';
 
 interface PublicWebsiteViewProps {
   firebaseUser: User | null;
@@ -73,7 +76,7 @@ interface PublicWebsiteViewProps {
   customerProfile: CustomerProfile | null;
   customerProfileLoaded: boolean;
   myBookings: PublicBooking[];
-  onSignInGoogle: () => Promise<void>;
+  onSignInGoogle: (loginHint?: string) => Promise<void>;
   onSignInEmail: (email: string, password: string) => Promise<void>;
   onSignUpEmail: (params: {
     email: string;
@@ -85,6 +88,9 @@ interface PublicWebsiteViewProps {
     address: string;
   }) => Promise<void>;
   onSignOut: () => Promise<void>;
+  qrBackendUrl: string;
+  recentAccounts?: RecentAccount[];
+  onQrLoginSuccess?: (rememberDevice: boolean) => void;
   onSaveCustomerProfile: (params: SaveCustomerProfileInput) => Promise<void>;
   onUpdateCustomerHiddenOrders?: (patch: {
     hiddenOrderIdsOnMain?: string[];
@@ -165,6 +171,9 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   onSignInEmail,
   onSignUpEmail,
   onSignOut,
+  qrBackendUrl,
+  recentAccounts = [],
+  onQrLoginSuccess,
   onSaveCustomerProfile,
   onUpdateCustomerHiddenOrders,
   onSubmitPublicBooking,
@@ -215,6 +224,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   // Auth modal state
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
+  const [qrLoginActive, setQrLoginActive] = useState(false);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [signupName, setSignupName] = useState('');
@@ -361,6 +371,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
   const openAuthModal = (tab: 'login' | 'signup' = 'login') => {
     setAuthTab(tab);
+    setQrLoginActive(false);
     setAuthEmail('');
     setAuthPassword('');
     setSignupName('');
@@ -546,11 +557,12 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     });
   };
 
-  const handleGoogleAuth = async () => {
+  const handleGoogleAuth = async (loginHint?: string) => {
     setAuthError(null);
     setAuthBusy(true);
     try {
-      await onSignInGoogle();
+      await onSignInGoogle(loginHint);
+      setQrLoginActive(false);
       setAuthModalOpen(false);
     } catch (err) {
       setAuthError(mapFirebaseAuthError(err));
@@ -1185,11 +1197,14 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         </div>
       )}
 
-      {/* Auth Modal (Google + Email/Password — NO Apple) */}
+      {/* Auth Modal (Google + QR Login + Email/Password — NO Apple) */}
       {authModalOpen && publicPerms.enableCustomerAuth && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
-          onClick={() => setAuthModalOpen(false)}
+          onClick={() => {
+            setQrLoginActive(false);
+            setAuthModalOpen(false);
+          }}
         >
           <div
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:p-7"
@@ -1197,69 +1212,146 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
-                {authTab === 'login' ? 'შესვლა ანგარიშში' : 'ახალი რეგისტრაცია'}
+                {qrLoginActive
+                  ? 'QR კოდით შესვლა'
+                  : authTab === 'login'
+                    ? 'შესვლა ანგარიშში'
+                    : 'ახალი რეგისტრაცია'}
               </h3>
               <button
                 type="button"
-                onClick={() => setAuthModalOpen(false)}
+                onClick={() => {
+                  setQrLoginActive(false);
+                  setAuthModalOpen(false);
+                }}
                 className="rounded-lg p-1.5 text-[#756A6F] dark:text-[#C2B3AA] hover:bg-[#F5F0ED] dark:hover:bg-[#251F1C] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[#F5F0ED] dark:bg-[#251F1C] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('login');
-                  setAuthError(null);
+            {qrLoginActive ? (
+              <QrLoginPanel
+                backendUrl={qrBackendUrl}
+                onBack={() => setQrLoginActive(false)}
+                onApproved={(rememberDevice) => {
+                  setQrLoginActive(false);
+                  setAuthModalOpen(false);
+                  onQrLoginSuccess?.(rememberDevice);
                 }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  authTab === 'login'
-                    ? 'bg-white dark:bg-[#322A26] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-sm'
-                    : 'text-[#6B6166] dark:text-[#C2B3AA]'
-                }`}
-              >
-                შესვლა
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('signup');
-                  setSignupName('');
-                  setSignupPhone('');
-                  setAuthEmail('');
-                  setAuthPassword('');
-                  setAuthError(null);
-                }}
-                className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  authTab === 'signup'
-                    ? 'bg-white dark:bg-[#322A26] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-sm'
-                    : 'text-[#6B6166] dark:text-[#C2B3AA]'
-                }`}
-              >
-                რეგისტრაცია
-              </button>
-            </div>
+              />
+            ) : (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[#F5F0ED] dark:bg-[#251F1C] p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('login');
+                      setAuthError(null);
+                    }}
+                    className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      authTab === 'login'
+                        ? 'bg-white dark:bg-[#322A26] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-sm'
+                        : 'text-[#6B6166] dark:text-[#C2B3AA]'
+                    }`}
+                  >
+                    შესვლა
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('signup');
+                      setSignupName('');
+                      setSignupPhone('');
+                      setAuthEmail('');
+                      setAuthPassword('');
+                      setAuthError(null);
+                    }}
+                    className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      authTab === 'signup'
+                        ? 'bg-white dark:bg-[#322A26] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-sm'
+                        : 'text-[#6B6166] dark:text-[#C2B3AA]'
+                    }`}
+                  >
+                    რეგისტრაცია
+                  </button>
+                </div>
 
-            <button
-              type="button"
-              onClick={() => void handleGoogleAuth()}
-              disabled={authBusy}
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-4 py-2.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:bg-[#FAF8F6] dark:hover:bg-[#322A26] disabled:opacity-60 cursor-pointer"
-            >
-              <LogIn className="h-4 w-4 text-[#9E2A4A] dark:text-[#F4B6C9]" />
-              <span>Google-ით გაგრძელება</span>
-            </button>
+                <div className="mt-5 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleAuth()}
+                    disabled={authBusy}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-4 py-2.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:bg-[#FAF8F6] dark:hover:bg-[#322A26] disabled:opacity-60 cursor-pointer"
+                  >
+                    <LogIn className="h-4 w-4 text-[#9E2A4A] dark:text-[#F4B6C9]" />
+                    <span>Google-ით გაგრძელება</span>
+                  </button>
 
-            <div className="my-5 flex items-center gap-3 text-xs text-[#9A8E93] dark:text-[#8E7F78]">
-              <span className="h-px flex-1 bg-[#EAE3DF] dark:bg-[#322A26]" />
-              <span>ან ელ.ფოსტით</span>
-              <span className="h-px flex-1 bg-[#EAE3DF] dark:bg-[#322A26]" />
-            </div>
+                  {authTab === 'login' && (
+                    <button
+                      type="button"
+                      data-testid="open-qr-login-btn"
+                      onClick={() => {
+                        setAuthError(null);
+                        setQrLoginActive(true);
+                      }}
+                      disabled={authBusy}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#9E2A4A]/30 dark:border-[#E598AC]/35 bg-[#FAF4F6] dark:bg-[#26191D] px-4 py-2.5 text-sm font-semibold text-[#9E2A4A] dark:text-[#F4B6C9] transition-colors hover:bg-[#F5E8EC] dark:hover:bg-[#332026] disabled:opacity-60 cursor-pointer"
+                    >
+                      <QrCode className="h-4 w-4 shrink-0" />
+                      <span>📱 QR კოდით შესვლა</span>
+                    </button>
+                  )}
 
-            <form onSubmit={handleEmailAuthSubmit} className="space-y-3.5">
+                  {authTab === 'login' && recentAccounts.length > 0 && (
+                    <div className="pt-1">
+                      <p className="mb-1.5 text-[11px] font-semibold text-[#756A6F] dark:text-[#C2B3AA]">
+                        ბოლო ანგარიშები ამ მოწყობილობაზე
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {recentAccounts.slice(0, 3).map((acc) => (
+                          <button
+                            key={acc.email}
+                            type="button"
+                            disabled={authBusy}
+                            onClick={() => void handleGoogleAuth(acc.email)}
+                            className="inline-flex min-h-[38px] max-w-full items-center gap-2 rounded-xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#251F1C] px-2.5 py-1.5 text-left transition-colors hover:border-[#9E2A4A]/50 disabled:opacity-60 cursor-pointer"
+                          >
+                            {acc.photoURL ? (
+                              <img
+                                src={acc.photoURL}
+                                alt={acc.name}
+                                referrerPolicy="no-referrer"
+                                className="h-6 w-6 shrink-0 rounded-full object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#9E2A4A]/15 text-[10px] font-bold text-[#9E2A4A] dark:text-[#F4B6C9]">
+                                {getClientInitials(acc.name)}
+                              </span>
+                            )}
+                            <span className="min-w-0 leading-tight">
+                              <span className="block truncate max-w-[150px] text-[11px] font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">
+                                {acc.name}
+                              </span>
+                              <span className="block truncate max-w-[150px] text-[10px] text-[#756A6F] dark:text-[#C2B3AA]">
+                                {acc.email}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="my-5 flex items-center gap-3 text-xs text-[#9A8E93] dark:text-[#8E7F78]">
+                  <span className="h-px flex-1 bg-[#EAE3DF] dark:bg-[#322A26]" />
+                  <span>ან ელ.ფოსტით</span>
+                  <span className="h-px flex-1 bg-[#EAE3DF] dark:bg-[#322A26]" />
+                </div>
+
+                <form onSubmit={handleEmailAuthSubmit} className="space-y-3.5">
               {authTab === 'signup' && (
                 <>
                   <div>
@@ -1356,6 +1448,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                     : 'რეგისტრაციის დასრულება'}
               </button>
             </form>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1455,8 +1549,9 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             setReturnToOrdersAfterProfileSave(false);
           }}
           onSignOut={onSignOut}
-          onSwitchAccount={async () => {
-            await onSignInGoogle();
+          recentAccounts={recentAccounts}
+          onSwitchAccount={async (loginHint) => {
+            await onSignInGoogle(loginHint);
             setProfileModalOpen(false);
           }}
           onSaveProfile={handleSaveProfileAndReturn}

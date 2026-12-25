@@ -4,7 +4,11 @@ import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  setPersistence,
   signInWithCredential,
+  signInWithCustomToken,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -325,7 +329,8 @@ async function signInWithGoogleNative(
 
 export async function signInWithGoogle(
   requestCalendarScope = false,
-  requestDriveScope = false
+  requestDriveScope = false,
+  options?: { loginHint?: string }
 ): Promise<{
   user: User | null;
   accessToken: string | null;
@@ -342,8 +347,21 @@ export async function signInWithGoogle(
     return signInWithGoogleNative(auth, requestCalendarScope, requestDriveScope);
   }
 
+  // Ensure standard Google sign-in uses normal local persistence (in case a prior temporary QR session used session persistence)
+  await setPersistence(auth, browserLocalPersistence).catch(() => {
+    // Non-fatal in restricted storage modes
+  });
+
   const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
+  const cleanLoginHint =
+    typeof options?.loginHint === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(options.loginHint.trim())
+      ? options.loginHint.trim().toLowerCase().slice(0, 160)
+      : '';
+  provider.setCustomParameters(
+    cleanLoginHint
+      ? { prompt: 'select_account', login_hint: cleanLoginHint }
+      : { prompt: 'select_account' }
+  );
   if (requestCalendarScope) {
     provider.addScope('https://www.googleapis.com/auth/calendar.events');
   }
@@ -401,13 +419,39 @@ export function getFirebaseInstances(): { auth: Auth | null; db: Firestore | nul
   return { auth, db };
 }
 
-export async function signInCustomerWithGoogle(): Promise<{
+export async function signInCustomerWithGoogle(options?: { loginHint?: string }): Promise<{
   user: User | null;
   accessToken: string | null;
   redirected?: boolean;
 }> {
   // Public customers only need basic email/profile scopes (never Drive/Calendar)
-  return signInWithGoogle(false, false);
+  return signInWithGoogle(false, false, options);
+}
+
+/**
+ * Signs in with a one-time Firebase Custom Token issued by the companion backend QR Login flow.
+ * Sets Firebase Auth persistence FIRST:
+ * - rememberDevice === false (default): browserSessionPersistence (signs out automatically when tab closes)
+ * - rememberDevice === true: browserLocalPersistence
+ */
+export async function signInWithQrCustomToken(
+  customToken: string,
+  rememberDevice: boolean
+): Promise<User> {
+  ensureFirebaseInit();
+  if (!auth) {
+    throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
+  }
+  const cleanToken = String(customToken || '').trim();
+  if (!cleanToken) {
+    throw new Error('ავტორიზაციის ტოკენი არასწორია.');
+  }
+  await setPersistence(
+    auth,
+    rememberDevice ? browserLocalPersistence : browserSessionPersistence
+  );
+  const cred = await signInWithCustomToken(auth, cleanToken);
+  return cred.user;
 }
 
 export async function signUpWithEmailPassword(
@@ -435,6 +479,9 @@ export async function signInWithEmailPassword(email: string, password: string): 
   if (!auth) {
     throw new Error('Firebase ავტორიზაცია არ არის კონფიგურირებული.');
   }
+  await setPersistence(auth, browserLocalPersistence).catch(() => {
+    // Non-fatal in restricted storage modes
+  });
   const cleanEmail = email.trim().toLowerCase();
   const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
   return cred.user;
