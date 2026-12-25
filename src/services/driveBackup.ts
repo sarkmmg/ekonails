@@ -51,7 +51,7 @@ export async function uploadBackupToGoogleDrive(
         name: DRIVE_BACKUP_FILENAME,
         mimeType: 'application/json',
         parents: ['appDataFolder'],
-        description: 'EkoNails full app backup (settings, services, clients, appointments)',
+        description: 'ეკოNail — სრული სარეზერვო ასლი (პარამეტრები, სერვისები, მომხმარებლები, ჩანაწერები)',
       };
 
   const jsonBody = JSON.stringify(payload, null, 2);
@@ -147,7 +147,7 @@ export function downloadBackupJsonLocally(payload: EkoNailsBackupPayload): void 
 }
 
 /**
- * Reads and validates an uploaded local EkoNails JSON backup file.
+ * Reads and validates an uploaded local ეკოNail JSON backup file.
  */
 export async function readLocalBackupJsonFile(
   file: File,

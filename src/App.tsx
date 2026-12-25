@@ -252,7 +252,6 @@ import {
 } from './components/HeaderAndNav';
 import { ScheduleView } from './components/ScheduleView';
 import { ClientsDirectoryView } from './components/ClientsDirectoryView';
-import { ClientScheduleSlot, DistrictsView } from './components/DistrictsView';
 import { BookingsListView } from './components/BookingsListView';
 import { BookingResolutionPayload, BookingSheetModal } from './components/BookingSheetModal';
 import { AiImporterView } from './components/AiImporterView';
@@ -288,6 +287,11 @@ const LS_KEYS = {
   appointments: 'ekonails_appointments_v1',
   gpsOnboardingSeen: 'ekonails_gps_onboarding_seen_v1',
 } as const;
+
+interface ClientScheduleSlot {
+  date: string;
+  time: string;
+}
 
 type PendingDuplicateState =
   | {
@@ -483,7 +487,6 @@ function EkoNailsWorkspace() {
   const appointmentsRef = useRef(appointments);
   appointmentsRef.current = appointments;
   const serviceSaveTimersRef = useRef<Map<string, number>>(new Map());
-  const closeDistrictsModalRef = useRef<(() => boolean) | null>(null);
   const closeClientsInspectorRef = useRef<(() => boolean) | null>(null);
   const inFlightAvatarKeysRef = useRef<Set<string>>(new Set());
   const lastWaRetryAttemptRef = useRef<Map<string, number>>(new Map());
@@ -630,7 +633,7 @@ function EkoNailsWorkspace() {
       if (perms.canManageBookings) return 'schedule';
       if (perms.canManageClients) return 'clients';
       if (perms.canViewStats) return 'analytics';
-      if (perms.canManageSiteContent || perms.canManageTelegram || perms.canManageGemini) {
+      if (perms.canManageSiteContent || perms.canManageGemini) {
         return 'site_cms';
       }
       if (allowSuperAdmin) return 'super_admin';
@@ -655,14 +658,12 @@ function EkoNailsWorkspace() {
         case 'bookings':
           return effectivePermissions.canManageBookings;
         case 'clients':
-        case 'districts':
           return effectivePermissions.canManageClients;
         case 'analytics':
           return effectivePermissions.canViewStats;
         case 'site_cms':
           return (
             effectivePermissions.canManageSiteContent ||
-            effectivePermissions.canManageTelegram ||
             effectivePermissions.canManageGemini
           );
         case 'super_admin':
@@ -969,9 +970,6 @@ function EkoNailsWorkspace() {
           return;
         }
         if (closeClientsInspectorRef.current?.()) {
-          return;
-        }
-        if (closeDistrictsModalRef.current?.()) {
           return;
         }
         if (state.isSettingsOpen) {
@@ -4185,7 +4183,7 @@ function EkoNailsWorkspace() {
         case 'open_districts': {
           setIsBookingOpen(false);
           setIsSettingsOpen(false);
-          setActiveTab('districts');
+          setActiveTab('clients');
           const filterQuery = resolvedSearch || resolvedDistrict || '';
           if (filterQuery) {
             setClientsExternalFilter({ query: filterQuery, nonce: Date.now() });
@@ -5098,7 +5096,6 @@ function EkoNailsWorkspace() {
     setIsAssistantOpen(false);
     setIsBookingOpen(false);
     closeClientsInspectorRef.current?.();
-    closeDistrictsModalRef.current?.();
     const firstAllowed = getFirstAllowedTab(effectivePermissionsRef.current, isEffectiveSuperAdmin);
     if (firstAllowed) {
       setActiveTab(firstAllowed);
@@ -6193,6 +6190,10 @@ function EkoNailsWorkspace() {
                 onUpdateEmailNotifications={handleUpdateEmailNotifications}
                 lastEmailStatus={lastEmailStatus}
                 onEmailStatusChange={handleEmailDeliveryStatus}
+                telegramConfig={telegramConfig}
+                lastTelegramStatus={lastTelegramStatus}
+                onSaveTelegramConfig={handleSaveTelegramConfig}
+                onTelegramStatusChange={handleTelegramDeliveryStatus}
                 onChangeBackupFrequency={handleChangeBackupFrequency}
                 onBackupNowDrive={() => void handleBackupNowDrive()}
                 onRestoreDrive={() => void handleRestoreDrive()}
@@ -6243,6 +6244,12 @@ function EkoNailsWorkspace() {
               previewAsRegularAdmin={previewAsRegularAdmin}
               onTogglePreviewAsRegularAdmin={handleTogglePreviewAsRegularAdmin}
               onUpdatePermissions={handleSaveAdminPermissions}
+              appointments={appointments}
+              clients={mergedClients}
+              publicBookings={allPublicBookings}
+              settings={settings}
+              preferredGeminiModel={sharedGeminiModel}
+              telegramConfig={telegramConfig}
             />
           ) : activeTab === 'schedule' ? (
             <ScheduleView
@@ -6304,25 +6311,6 @@ function EkoNailsWorkspace() {
               closeInspectorRef={closeClientsInspectorRef}
               externalFilter={clientsExternalFilter}
             />
-          ) : activeTab === 'districts' ? (
-            <DistrictsView
-              clients={mergedClients}
-              appointments={appointments}
-              services={services}
-              settings={settings}
-              onSaveClient={handleSaveClient}
-              onDeleteClient={handleDeleteClient}
-              onBookClient={(client) => {
-                if (!effectivePermissions.canManageBookings) return;
-                setEditingAppointment(null);
-                setPrefillClient(client);
-                setAiBookingPrefill(null);
-                setGapStartMinutes(null);
-                setIsBookingOpen(true);
-              }}
-              closeModalRef={closeDistrictsModalRef}
-              externalFilter={clientsExternalFilter}
-            />
           ) : activeTab === 'bookings' ? (
             <BookingsListView
               appointments={appointments}
@@ -6344,13 +6332,9 @@ function EkoNailsWorkspace() {
               customerAvatarsByPhone={customerAvatarMaps.byPhone}
               portfolioItems={publicPortfolio}
               posts={publicPosts}
-              telegramConfig={telegramConfig}
-              lastTelegramStatus={lastTelegramStatus}
               siteSettings={publicSiteSettings}
               publicAiConfig={publicAiConfig}
               geminiModel={sharedGeminiModel}
-              waApiBaseUrl={settings.waAvatarApiUrl || ''}
-              waApiKey={settings.waAvatarApiKey || ''}
               permissions={effectivePermissions}
               onConfirmBooking={handleConfirmSiteBooking}
               onRejectBooking={handleRejectSiteBooking}
@@ -6359,8 +6343,6 @@ function EkoNailsWorkspace() {
               onDeletePortfolioItem={handleDeletePublicPortfolioItem}
               onSavePost={handleSavePublicPost}
               onDeletePost={handleDeletePublicPost}
-              onSaveTelegramConfig={handleSaveTelegramConfig}
-              onTelegramStatusChange={handleTelegramDeliveryStatus}
               onSaveSiteSettings={handleSavePublicSiteSettings}
               onSavePublicAiConfig={handleSavePublicAiConfig}
               onOpenAiAssistantWithPrompt={(promptText) => {

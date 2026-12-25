@@ -1,5 +1,4 @@
 import {
-  PublicBookingStatus,
   TelegramConfig,
   TelegramDeliveryStatus,
   TelegramEventKey,
@@ -286,52 +285,6 @@ export async function notifyTelegramEvent(params: {
     console.warn('[Telegram] notify failed after retries:', status);
   }
   return status;
-}
-
-/**
- * Silent fire-and-forget email notification hook for Admin order actions
- * (`confirmed`, `rejected`, `modified`). Fails gracefully if Render `/email/notify`
- * is not configured yet and NEVER blocks saving!
- */
-export function notifyOrderEmail(params: {
-  to?: string;
-  name: string;
-  status: PublicBookingStatus;
-  date: string;
-  time: string;
-  service: string;
-  adminComment?: string;
-  apiBaseUrl?: string;
-  apiKey?: string;
-}): void {
-  const to = String(params.to || '').trim();
-  if (!to || !to.includes('@')) return;
-
-  try {
-    const baseUrl = resolveTelegramApiBase(params.apiBaseUrl);
-    const apiKey = resolveTelegramApiKey(params.apiKey);
-    void fetch(`${baseUrl}/email/notify`, {
-      method: 'POST',
-      keepalive: true,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(apiKey ? { 'x-api-key': apiKey } : {}),
-      },
-      body: JSON.stringify({
-        to,
-        name: params.name || '',
-        status: params.status,
-        date: params.date || '',
-        time: params.time || '',
-        service: params.service || '',
-        adminComment: params.adminComment || '',
-      }),
-    }).catch(() => {
-      // Silent fallback when email service is not configured yet
-    });
-  } catch {
-    // Silent fallback — never blocks saving
-  }
 }
 
 export interface DetectedTelegramChat {

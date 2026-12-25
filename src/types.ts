@@ -5,7 +5,6 @@ export type ThemeMode = 'light' | 'dark';
 export type TabId =
   | 'schedule'
   | 'clients'
-  | 'districts'
   | 'bookings'
   | 'analytics'
   | 'site_cms'

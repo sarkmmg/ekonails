@@ -45,12 +45,12 @@ export const ConfirmDialog: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="w-full max-w-sm rounded-2xl bg-surface-card border border-outline p-5 shadow-xl space-y-4">
+      <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-2xl bg-surface-card border border-outline p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl space-y-4">
         <div className="flex items-start gap-3">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
@@ -113,7 +113,7 @@ export const ToastBanner: React.FC<{
         : 'bg-fits-container text-on-fits-container border-fits/30';
 
   return (
-    <div className="fixed bottom-[calc(5.25rem+var(--app-safe-bottom))] md:bottom-6 right-3 left-3 md:left-auto md:right-4 md:w-96 z-50 pointer-events-none flex justify-center md:justify-end">
+    <div className="fixed bottom-[max(5.25rem,calc(4.75rem+env(safe-area-inset-bottom)))] md:bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-3 left-3 md:left-auto md:right-4 md:w-96 z-50 pointer-events-none flex justify-center md:justify-end">
       <div
         role="status"
         className={`pointer-events-auto w-full max-w-full flex items-start gap-2.5 px-3.5 py-3 rounded-2xl border shadow-lg text-xs sm:text-sm font-semibold ${toneClasses}`}

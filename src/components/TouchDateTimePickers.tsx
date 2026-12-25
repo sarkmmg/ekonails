@@ -332,7 +332,7 @@ export const TouchDatePicker: React.FC<TouchDatePickerProps> = ({
               left: `${popoverRect.left}px`,
               width: `${popoverRect.width}px`,
             }}
-            className="z-[9999] rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3"
+            className="z-[9999] max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
             {/* Month / Year header */}
             <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -623,7 +623,7 @@ export const TouchTimePicker: React.FC<TouchTimePickerProps> = ({
               left: `${popoverRect.left}px`,
               width: `${popoverRect.width}px`,
             }}
-            className="z-[9999] rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3"
+            className="z-[9999] max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#DCD2CA] dark:border-[#3D3430] bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] shadow-2xl p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-bold opacity-85">აირჩიეთ საათი და წუთი</span>

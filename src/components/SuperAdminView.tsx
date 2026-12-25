@@ -1,28 +1,58 @@
 import React, { useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   BarChart3,
   Bot,
   CalendarDays,
   Car,
+  Check,
+  CheckCircle2,
   Clock,
   Cloud,
+  Copy,
+  Database,
   Eye,
   Flower2,
   Globe,
   Image as ImageIcon,
+  Loader2,
   Lock,
   Mail,
   MessageCircle,
+  Play,
   RotateCcw,
   Send,
+  Server,
   Shield,
   ShieldCheck,
+  Smartphone,
   Sparkles,
+  Stethoscope,
+  Trash2,
   UserCog,
   Users,
+  XCircle,
 } from 'lucide-react';
-import { AdminPermissions } from '../types';
+import {
+  AdminPermissions,
+  Appointment,
+  Client,
+  PublicBooking,
+  TelegramConfig,
+  UserSettings,
+} from '../types';
 import { DEFAULT_ADMIN_PERMISSIONS, SUPER_ADMIN_EMAIL } from '../utils/cmsUtils';
+import {
+  clearDiagnosticErrors,
+  getDiagnosticErrors,
+} from '../services/diagnosticsBuffer';
+import {
+  DiagnosticCategory,
+  DiagnosticStatus,
+  runSelfDiagnostics,
+  SelfDiagnosticsReport,
+} from '../services/selfDiagnostics';
 
 interface SuperAdminViewProps {
   permissions: AdminPermissions;
@@ -30,6 +60,12 @@ interface SuperAdminViewProps {
   previewAsRegularAdmin: boolean;
   onTogglePreviewAsRegularAdmin: () => void;
   onUpdatePermissions: (next: AdminPermissions) => Promise<void>;
+  appointments: Appointment[];
+  clients: Client[];
+  publicBookings: PublicBooking[];
+  settings: UserSettings;
+  preferredGeminiModel?: string;
+  telegramConfig?: TelegramConfig | null;
 }
 
 interface PermissionToggleMeta {
@@ -129,14 +165,109 @@ const TECHNICAL_PERMISSION_ITEMS: PermissionToggleMeta[] = [
   },
 ];
 
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to Android WebView textarea fallback
+    }
+  }
+
+  if (typeof document === 'undefined' || !document.body) return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', 'true');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
+
+function getCategoryIcon(category: DiagnosticCategory): React.ComponentType<{ className?: string }> {
+  switch (category) {
+    case 'firebase':
+      return Database;
+    case 'integrity':
+      return Activity;
+    case 'backend':
+      return Server;
+    case 'gemini':
+      return Bot;
+    case 'runtime':
+      return Smartphone;
+  }
+}
+
+function getStatusBadgeClasses(status: DiagnosticStatus): {
+  cardBorder: string;
+  pillBg: string;
+  dot: string;
+  label: string;
+} {
+  if (status === 'ok') {
+    return {
+      cardBorder: 'border-emerald-200/80 dark:border-emerald-900/60',
+      pillBg: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300',
+      dot: '🟢',
+      label: 'გამართული',
+    };
+  }
+  if (status === 'warn') {
+    return {
+      cardBorder: 'border-amber-200/90 dark:border-amber-900/60',
+      pillBg: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300',
+      dot: '🟡',
+      label: 'ყურადღება',
+    };
+  }
+  return {
+    cardBorder: 'border-rose-200/90 dark:border-rose-900/60',
+    pillBg: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300',
+    dot: '🔴',
+    label: 'ხარვეზი',
+  };
+}
+
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   permissions,
   adminEmails,
   previewAsRegularAdmin,
   onTogglePreviewAsRegularAdmin,
   onUpdatePermissions,
+  appointments,
+  clients,
+  publicBookings,
+  settings,
+  preferredGeminiModel,
+  telegramConfig,
 }) => {
+  const [activeSection, setActiveSection] = useState<'permissions' | 'diagnostics'>('permissions');
   const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  // Self-diagnostics state
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagStageLabel, setDiagStageLabel] = useState('');
+  const [diagProgress, setDiagProgress] = useState(0);
+  const [diagReport, setDiagReport] = useState<SelfDiagnosticsReport | null>(null);
+  const [diagCopyState, setDiagCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [bufferVersion, setBufferVersion] = useState(0);
+
+  const liveBufferErrors = diagReport ? diagReport.runtimeErrors : getDiagnosticErrors();
+  void bufferVersion;
 
   const workEnabledCount = WORK_PERMISSION_ITEMS.filter((item) => permissions[item.key]).length;
   const techEnabledCount = TECHNICAL_PERMISSION_ITEMS.filter(
@@ -167,6 +298,49 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       await onUpdatePermissions({ ...DEFAULT_ADMIN_PERMISSIONS });
     } finally {
       setSavingKey(null);
+    }
+  };
+
+  const handleRunDiagnostics = async () => {
+    if (diagRunning || previewAsRegularAdmin) return;
+    setDiagRunning(true);
+    setDiagCopyState('idle');
+    setDiagProgress(5);
+    setDiagStageLabel('მიმდინარეობს დიაგნოსტიკის დაწყება...');
+    try {
+      const report = await runSelfDiagnostics({
+        appointments,
+        clients,
+        publicBookings,
+        settings,
+        preferredGeminiModel,
+        telegramConfig,
+        onProgress: (label, percent) => {
+          setDiagStageLabel(label);
+          setDiagProgress(percent);
+        },
+      });
+      setDiagReport(report);
+    } finally {
+      setDiagRunning(false);
+    }
+  };
+
+  const handleCopyMarkdownLog = async () => {
+    if (!diagReport) return;
+    const ok = await copyTextWithFallback(diagReport.markdownReport);
+    setDiagCopyState(ok ? 'copied' : 'error');
+    window.setTimeout(() => setDiagCopyState('idle'), 2600);
+  };
+
+  const handleClearErrorBuffer = () => {
+    clearDiagnosticErrors();
+    setBufferVersion((v) => v + 1);
+    if (diagReport) {
+      setDiagReport({
+        ...diagReport,
+        runtimeErrors: [],
+      });
     }
   };
 
@@ -237,7 +411,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   );
 
   return (
-    <div className="space-y-4 md:space-y-5 max-w-5xl mx-auto">
+    <div className="space-y-4 md:space-y-5 max-w-5xl mx-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       {/* Header Banner + Live Preview Switch */}
       <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -248,7 +422,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               </div>
               <div className="min-w-0">
                 <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-on-surface leading-tight">
-                  🛡️ სუპერ ადმინი
+                  სუპერ ადმინი
                 </h1>
                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9E5242] dark:text-[#F2B5A7]">
@@ -262,7 +436,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               </div>
             </div>
             <p className="text-xs sm:text-[13px] text-on-surface-variant leading-relaxed">
-              მართეთ ჩვეულებრივი ადმინის უფლებები რეალურ დროში. გამორთული პუნქტები მყისიერად იმალება მენიუდან, პარამეტრებიდან და ღილაკებიდან — თქვენს ანგარიშს ყოველთვის რჩება 100% წვდომა.
+              მართეთ ჩვეულებრივი ადმინის უფლებები რეალურ დროში და შეამოწმეთ ეკოNail-ის სისტემური გამართულობა წაკითხვის რეჟიმში.
             </p>
           </div>
 
@@ -277,26 +451,64 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               <span>
                 {previewAsRegularAdmin
                   ? 'დაბრუნება სუპერ ადმინზე'
-                  : '👁️ ადმინის ხედით ნახვა'}
+                  : 'ადმინის ხედით ნახვა'}
               </span>
             </button>
 
-            <button
-              type="button"
-              disabled={isDefaultConfig || Boolean(savingKey)}
-              onClick={() => void handleResetDefaults()}
-              title="სტანდარტულ უფლებებზე დაბრუნება"
-              className="h-11 px-3.5 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline/70 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>სტანდარტული</span>
-            </button>
+            {activeSection === 'permissions' && (
+              <button
+                type="button"
+                disabled={isDefaultConfig || Boolean(savingKey)}
+                onClick={() => void handleResetDefaults()}
+                title="სტანდარტულ უფლებებზე დაბრუნება"
+                className="h-11 px-3.5 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline/70 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>სტანდარტული</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Active regular admins strip */}
-        <div className="pt-3 border-t border-outline/70 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {/* Section Tabs: Permissions vs Self-Diagnostics (Diagnostics strictly hidden if previewAsRegularAdmin is ON) */}
+        <div className="pt-3 border-t border-outline/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="inline-flex rounded-2xl bg-surface-variant p-1 gap-1 self-start">
+            <button
+              type="button"
+              onClick={() => setActiveSection('permissions')}
+              className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                activeSection === 'permissions'
+                  ? 'bg-surface-card text-[#9E5242] dark:text-[#F2B5A7] shadow-xs border border-outline/70'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>უფლებების მართვა</span>
+            </button>
+
+            {!previewAsRegularAdmin && (
+              <button
+                type="button"
+                data-testid="super-admin-diagnostics-tab"
+                onClick={() => setActiveSection('diagnostics')}
+                className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                  activeSection === 'diagnostics'
+                    ? 'bg-surface-card text-[#9E5242] dark:text-[#F2B5A7] shadow-xs border border-outline/70'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                <span>თვითდიაგნოსტიკა</span>
+                {diagReport && diagReport.counts.fail > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                    {diagReport.counts.fail}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
             <span className="inline-flex items-center gap-1.5 font-bold text-on-surface">
               <ShieldCheck className="w-4 h-4 text-primary-deep shrink-0" />
               <span>ადმინები ({adminEmails.length}):</span>
@@ -306,70 +518,359 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 {adminEmails.map((email) => (
                   <span
                     key={email}
-                    className="px-2.5 py-0.5 rounded-lg bg-surface-variant border border-outline/70 text-[11px] font-medium text-on-surface truncate max-w-[240px]"
+                    className="px-2.5 py-0.5 rounded-lg bg-surface-variant border border-outline/70 text-[11px] font-medium text-on-surface truncate max-w-[200px]"
                   >
                     {email}
                   </span>
                 ))}
               </div>
             ) : (
-              <span className="text-on-surface-variant">
-                დამატებითი ადმინი ჯერ არ არის დამატებული (პარამეტრები → ადმინისტრატორები)
-              </span>
+              <span className="text-on-surface-variant">დამატებითი ადმინი არ არის</span>
             )}
           </div>
-          <span className="text-[11px] font-semibold text-on-surface-variant tabular-nums shrink-0">
-            ჩართულია {workEnabledCount + techEnabledCount} / 14
-          </span>
         </div>
       </section>
 
-      {/* Two Permission Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-5 items-start">
-        {/* Card 1: Work / Nails Permissions */}
-        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline/70">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
-                <h2 className="text-[15px] font-extrabold text-on-surface">
-                  სამუშაო უფლებები
-                </h2>
+      {/* ================= SECTION 1: PERMISSIONS ================= */}
+      {activeSection === 'permissions' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-5 items-start">
+          {/* Card 1: Work / Nails Permissions */}
+          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline/70">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                  <h2 className="text-[15px] font-extrabold text-on-surface">
+                    სამუშაო უფლებები
+                  </h2>
+                </div>
+                <p className="text-[11.5px] text-on-surface-variant mt-0.5">
+                  ყოველდღიური საქმიანობა · სტანდარტულად ჩართულია ადმინისთვის
+                </p>
               </div>
-              <p className="text-[11.5px] text-on-surface-variant mt-0.5">
-                ყოველდღიური საქმიანობა · სტანდარტულად ჩართულია ადმინისთვის
-              </p>
+              <span className="px-2.5 py-1 rounded-xl bg-fits-container text-on-fits-container text-[11px] font-bold tabular-nums shrink-0">
+                {workEnabledCount} / {WORK_PERMISSION_ITEMS.length}
+              </span>
             </div>
-            <span className="px-2.5 py-1 rounded-xl bg-fits-container text-on-fits-container text-[11px] font-bold tabular-nums shrink-0">
-              {workEnabledCount} / {WORK_PERMISSION_ITEMS.length}
-            </span>
-          </div>
 
-          {renderToggleList(WORK_PERMISSION_ITEMS)}
-        </section>
+            {renderToggleList(WORK_PERMISSION_ITEMS)}
+          </section>
 
-        {/* Card 2: Technical / Site Permissions */}
-        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline/70">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-primary-deep shrink-0" />
-                <h2 className="text-[15px] font-extrabold text-on-surface">
-                  ტექნიკური / საიტის უფლებები
-                </h2>
+          {/* Card 2: Technical / Site Permissions */}
+          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline/70">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-primary-deep shrink-0" />
+                  <h2 className="text-[15px] font-extrabold text-on-surface">
+                    ტექნიკური / საიტის უფლებები
+                  </h2>
+                </div>
+                <p className="text-[11.5px] text-on-surface-variant mt-0.5">
+                  სისტემური პარამეტრები · სტანდარტულად მხოლოდ სუპერ ადმინისთვის
+                </p>
               </div>
-              <p className="text-[11.5px] text-on-surface-variant mt-0.5">
-                სისტემური პარამეტრები · სტანდარტულად მხოლოდ სუპერ ადმინისთვის
-              </p>
+              <span className="px-2.5 py-1 rounded-xl bg-surface-variant text-on-surface-variant text-[11px] font-bold tabular-nums shrink-0">
+                {techEnabledCount} / {TECHNICAL_PERMISSION_ITEMS.length}
+              </span>
             </div>
-            <span className="px-2.5 py-1 rounded-xl bg-surface-variant text-on-surface-variant text-[11px] font-bold tabular-nums shrink-0">
-              {techEnabledCount} / {TECHNICAL_PERMISSION_ITEMS.length}
-            </span>
-          </div>
 
-          {renderToggleList(TECHNICAL_PERMISSION_ITEMS)}
-        </section>
-      </div>
+            {renderToggleList(TECHNICAL_PERMISSION_ITEMS)}
+          </section>
+        </div>
+      )}
+
+      {/* ================= SECTION 2: READ-ONLY SELF-DIAGNOSTICS ================= */}
+      {activeSection === 'diagnostics' && !previewAsRegularAdmin && (
+        <div className="space-y-4 md:space-y-5" data-testid="super-admin-diagnostics-panel">
+          {/* Controls & Privacy Card */}
+          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3.5">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-xl bg-primary-container text-primary-deep flex items-center justify-center shrink-0">
+                    <Stethoscope className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h2 className="text-[15px] sm:text-base font-extrabold text-on-surface leading-tight">
+                      თვითდიაგნოსტიკა (მხოლოდ წაკითხვის რეჟიმი)
+                    </h2>
+                    <p className="text-xs text-on-surface-variant mt-0.5">
+                      ამოწმებს Firestore-ს, მონაცემთა მთლიანობას, Render სერვერს, Gemini AI-ს და APK/UI გარემოს მონაცემების შეცვლის გარეშე.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="diagnostics-run-btn"
+                  disabled={diagRunning}
+                  onClick={() => void handleRunDiagnostics()}
+                  className="h-11 px-4 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-xs sm:text-[13px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_2px_10px_rgba(158,82,66,0.28)] active:scale-[0.98] transition-all disabled:opacity-65 cursor-pointer whitespace-nowrap"
+                >
+                  {diagRunning ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Play className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{diagRunning ? 'მიმდინარეობს...' : 'დიაგნოსტიკის გაშვება'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="diagnostics-copy-log-btn"
+                  disabled={!diagReport || diagRunning}
+                  onClick={() => void handleCopyMarkdownLog()}
+                  className={`h-11 px-4 rounded-xl text-xs sm:text-[13px] font-bold inline-flex items-center justify-center gap-2 border transition-all disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap ${
+                    diagCopyState === 'copied'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-surface-variant hover:bg-outline/60 text-on-surface border-outline'
+                  }`}
+                >
+                  {diagCopyState === 'copied' ? (
+                    <Check className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Copy className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {diagCopyState === 'copied'
+                      ? 'ლოგი დაკოპირდა!'
+                      : diagCopyState === 'error'
+                        ? 'კოპირება ვერ მოხერხდა'
+                        : 'ლოგის კოპირება'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Live Progress Bar */}
+            {diagRunning && (
+              <div className="rounded-2xl bg-primary-container/50 border border-primary/25 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary-deep">
+                  <span className="truncate">{diagStageLabel}</span>
+                  <span className="tabular-nums shrink-0">{diagProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-surface-card overflow-hidden border border-outline/60">
+                  <div
+                    className="h-full rounded-full bg-[#9E5242] transition-all duration-300"
+                    style={{ width: `${Math.max(8, Math.min(100, diagProgress))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Privacy Note */}
+            <div className="flex items-center gap-2 rounded-xl bg-surface-variant/75 border border-outline/70 px-3 py-2 text-[11.5px] text-on-surface-variant">
+              <Lock className="w-3.5 h-3.5 text-primary-deep shrink-0" />
+              <span>
+                ლოგში არ ხვდება API გასაღებები, ტოკენები და მომხმარებლების პირადი მონაცემები.
+              </span>
+            </div>
+
+            {/* Summary Metrics Bar (when report exists) */}
+            {diagReport && (
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-900/60 font-bold tabular-nums">
+                    <span>🔴 კრიტიკული: {diagReport.counts.fail}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-900/60 font-bold tabular-nums">
+                    <span>🟡 ყურადღება: {diagReport.counts.warn}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-900/60 font-bold tabular-nums">
+                    <span>🟢 გამართული: {diagReport.counts.ok}</span>
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-on-surface-variant tabular-nums">
+                  {diagReport.generatedAtLabelKa} · {diagReport.totalDurationMs} ms · v
+                  {diagReport.environment.appVersion}
+                </span>
+              </div>
+            )}
+          </section>
+
+          {/* AI / System Verdict Card */}
+          {diagReport && (
+            <section
+              data-testid="diagnostics-verdict-card"
+              className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-outline/70">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                  <h3 className="text-[15px] font-extrabold text-on-surface">
+                    AI / სისტემის დასკვნა
+                  </h3>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-lg bg-surface-variant border border-outline/70 text-[11px] font-semibold text-on-surface-variant">
+                  {diagReport.aiVerdictSource === 'gemini'
+                    ? `Gemini AI (${diagReport.aiVerdictModel || 'auto'})`
+                    : 'სისტემური წესების დასკვნა'}
+                </span>
+              </div>
+
+              {diagReport.aiVerdict && (
+                <div className="rounded-2xl bg-[#FAF4F1] dark:bg-[#231B18] border border-[#E7CFC6] dark:border-[#42302A] p-3.5 text-xs sm:text-[13px] text-on-surface leading-relaxed whitespace-pre-line">
+                  {diagReport.aiVerdict}
+                </div>
+              )}
+
+              {/* Structured Deterministic Breakdown */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 p-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-700 dark:text-rose-300">
+                    <XCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>კრიტიკული</span>
+                  </div>
+                  <ul className="space-y-1 text-[11.5px] text-on-surface-variant leading-relaxed">
+                    {diagReport.deterministicVerdict.critical.map((item, idx) => (
+                      <li key={idx} className="break-words">
+                        • {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 p-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>გასაუმჯობესებელი</span>
+                  </div>
+                  <ul className="space-y-1 text-[11.5px] text-on-surface-variant leading-relaxed">
+                    {diagReport.deterministicVerdict.improvements.map((item, idx) => (
+                      <li key={idx} className="break-words">
+                        • {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/50 p-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>გამართული</span>
+                  </div>
+                  <ul className="space-y-1 text-[11.5px] text-on-surface-variant leading-relaxed">
+                    {diagReport.deterministicVerdict.healthy.map((item, idx) => (
+                      <li key={idx} className="break-words">
+                        • {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Individual Live Check Cards */}
+          {diagReport && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {diagReport.checks.map((check) => {
+                const badge = getStatusBadgeClasses(check.status);
+                const CatIcon = getCategoryIcon(check.category);
+                return (
+                  <article
+                    key={check.id}
+                    data-testid={`diag-check-${check.id}`}
+                    className={`rounded-2xl bg-surface-card border p-4 shadow-[0_1px_2px_rgba(44,34,30,0.03)] space-y-2.5 ${badge.cardBorder}`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-surface-variant text-on-surface-variant flex items-center justify-center shrink-0 mt-0.5">
+                          <CatIcon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10.5px] font-bold uppercase tracking-wide text-on-surface-variant">
+                            {check.categoryLabelKa}
+                          </span>
+                          <h4 className="text-[13.5px] font-bold text-on-surface leading-snug">
+                            {check.titleKa}
+                          </h4>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {check.latencyMs !== null && (
+                          <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-[10.5px] font-semibold text-on-surface-variant tabular-nums">
+                            {check.latencyMs} ms
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold whitespace-nowrap ${badge.pillBg}`}
+                        >
+                          {badge.dot} {badge.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-on-surface-variant leading-relaxed break-words">
+                      {check.summaryKa}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Sanitized Runtime Error Buffer Card */}
+          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <h3 className="text-sm font-extrabold text-on-surface">
+                  Runtime შეცდომების ბუფერი ({liveBufferErrors.length} / 25)
+                </h3>
+              </div>
+
+              {liveBufferErrors.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearErrorBuffer}
+                  className="h-8 px-3 rounded-xl bg-surface-variant hover:bg-outline/60 text-on-surface-variant text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>გასუფთავება</span>
+                </button>
+              )}
+            </div>
+
+            {liveBufferErrors.length === 0 ? (
+              <p className="text-xs text-on-surface-variant">
+                მიმდინარე სესიაში runtime შეცდომები არ დაფიქსირებულა.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                {liveBufferErrors
+                  .slice()
+                  .reverse()
+                  .map((err) => (
+                    <div
+                      key={err.id}
+                      className="rounded-xl bg-surface-variant/70 border border-outline/70 px-3 py-2 text-[11.5px] space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10.5px] text-on-surface-variant tabular-nums">
+                        <span className="font-bold text-rose-700 dark:text-rose-300">
+                          {err.source}
+                        </span>
+                        <span>{err.timestamp.slice(11, 19)}</span>
+                      </div>
+                      <p className="text-on-surface break-words [overflow-wrap:anywhere]">
+                        {err.message}
+                      </p>
+                      {err.detail && (
+                        <p className="text-[10.5px] text-on-surface-variant break-words [overflow-wrap:anywhere]">
+                          {err.detail}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 };

@@ -23,9 +23,8 @@ import {
   resolvePlaceAddressComponents,
   reverseGeocodeCoords,
 } from '../services/routing';
-import { filterStreets, resolveLocationCoords } from '../utils/scheduling';
+import { filterCities, filterDistricts, filterStreets, resolveLocationCoords } from '../utils/scheduling';
 import { LocationAutocompleteInput } from './CommonUI';
-import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
 
 export interface SmartAddressValue {
   address: string;
@@ -706,28 +705,34 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
     return combined.slice(0, 14);
   }, [address, city, district, extraLocalSuggestions]);
 
-  const cityOptions = useMemo<ComboboxOption[]>(
+  const citySuggestions = useMemo<PlaceSuggestion[]>(
     () =>
-      GEORGIA_CITIES.map((c) => ({
-        id: c.name,
-        label: c.name,
-        subtitle: c.region,
+      filterCities(city).map((c) => ({
+        id: `city-${c.name}`,
+        mainText: c.name,
+        secondaryText: c.region,
+        source: 'offline',
+        city: c.name,
+        lat: c.lat,
+        lng: c.lng,
       })),
-    []
+    [city]
   );
 
-  const districtOptions = useMemo<ComboboxOption[]>(() => {
-    const cleanCity = city.trim().toLowerCase();
-    const filtered = cleanCity
-      ? GEORGIA_DISTRICTS.filter((d) => d.city.toLowerCase() === cleanCity)
-      : GEORGIA_DISTRICTS;
-    const pool = filtered.length > 0 ? filtered : GEORGIA_DISTRICTS;
-    return pool.map((d) => ({
-      id: `${d.city}-${d.name}`,
-      label: d.name,
-      subtitle: d.city,
-    }));
-  }, [city]);
+  const districtSuggestions = useMemo<PlaceSuggestion[]>(
+    () =>
+      filterDistricts(city, district).map((d) => ({
+        id: `dist-${d.city}-${d.name}`,
+        mainText: d.name,
+        secondaryText: d.city,
+        source: 'offline',
+        city: d.city,
+        district: d.name,
+        lat: d.lat,
+        lng: d.lng,
+      })),
+    [city, district]
+  );
 
   const handleCoordResolution = useCallback(
     async (coords: { lat: number; lng: number }) => {
@@ -900,23 +905,15 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
         )}
       </div>
 
-      {/* City & District Searchable Comboboxes */}
+      {/* City & District Autocomplete Inputs */}
       {showCityDistrict && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label
-              className={`block font-semibold mb-1 ${
-                compact ? 'text-[11px]' : 'text-xs'
-              } ${
-                isPublic
-                  ? 'text-[#574E52] dark:text-[#C2B3AA]'
-                  : 'text-on-surface-variant'
-              }`}
-            >
-              {cityLabel}
-            </label>
-            <SearchableCombobox
+            <LocationAutocompleteInput
+              label={cityLabel}
               value={city}
+              placeholder="მაგ: თბილისი"
+              localSuggestions={citySuggestions}
               onChange={(nextCity) => {
                 const trimmed = nextCity.trim();
                 const currentDistMatches =
@@ -932,28 +929,31 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
                   district: currentDistMatches ? district : '',
                 });
               }}
-              options={cityOptions}
-              placeholder="მაგ: თბილისი"
-              ariaLabel={cityLabel}
+              onSelect={(item) => {
+                const nextCity = item.mainText;
+                const currentDistMatches =
+                  !district.trim() ||
+                  GEORGIA_DISTRICTS.some(
+                    (d) =>
+                      d.city.toLowerCase() === nextCity.trim().toLowerCase() &&
+                      d.name.toLowerCase() === district.trim().toLowerCase()
+                  );
+                onChange({
+                  address,
+                  city: nextCity,
+                  district: currentDistMatches ? district : '',
+                });
+              }}
               disabled={disabled}
               variant={variant}
-              allowCustom
             />
           </div>
           <div>
-            <label
-              className={`block font-semibold mb-1 ${
-                compact ? 'text-[11px]' : 'text-xs'
-              } ${
-                isPublic
-                  ? 'text-[#574E52] dark:text-[#C2B3AA]'
-                  : 'text-on-surface-variant'
-              }`}
-            >
-              {districtLabel}
-            </label>
-            <SearchableCombobox
+            <LocationAutocompleteInput
+              label={districtLabel}
               value={district}
+              placeholder="მაგ: საბურთალო"
+              localSuggestions={districtSuggestions}
               onChange={(nextDistrict) => {
                 const owner = GEORGIA_DISTRICTS.find(
                   (d) => d.name.toLowerCase() === nextDistrict.trim().toLowerCase()
@@ -964,12 +964,19 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
                   district: nextDistrict,
                 });
               }}
-              options={districtOptions}
-              placeholder="მაგ: საბურთალო"
-              ariaLabel={districtLabel}
+              onSelect={(item) => {
+                const nextDistrict = item.mainText;
+                const owner = GEORGIA_DISTRICTS.find(
+                  (d) => d.name.toLowerCase() === nextDistrict.trim().toLowerCase()
+                );
+                onChange({
+                  address,
+                  city: item.city || owner?.city || city || 'თბილისი',
+                  district: nextDistrict,
+                });
+              }}
               disabled={disabled}
               variant={variant}
-              allowCustom
             />
           </div>
         </div>

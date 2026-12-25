@@ -622,7 +622,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
           aria-label={canUseAiAssistant ? ka.assistant.launcherAria : 'ეკოსთან ჩატი'}
           title={canUseAiAssistant ? ka.assistant.title : 'ეკოსთან ჩატი'}
           data-testid="floating-messenger-launcher"
-          className="hidden lg:flex fixed right-[20px] bottom-[20px] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
+          className="hidden lg:flex fixed right-[20px] bottom-[max(20px,env(safe-area-inset-bottom))] z-[70] h-13 px-4 rounded-full bg-primary-deep text-on-primary-deep shadow-[0_10px_28px_rgba(158,82,66,0.42)] border border-white/20 items-center gap-2 hover:brightness-105 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer"
         >
           <span className="relative flex items-center justify-center">
             {canUseAiAssistant ? (
@@ -659,10 +659,10 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onPaste={handlePaste}
-          className={`fixed right-[12px] sm:right-[20px] bottom-[12px] sm:bottom-[20px] z-[80] flex flex-col overflow-hidden rounded-[18px] border border-outline/90 bg-surface-card shadow-[0_16px_48px_rgba(0,0,0,0.35)] transition-[width,height] duration-200 ${
+          className={`fixed right-[12px] sm:right-[20px] bottom-[max(12px,env(safe-area-inset-bottom))] sm:bottom-[max(20px,env(safe-area-inset-bottom))] z-[80] flex flex-col overflow-hidden rounded-[18px] border border-outline/90 bg-surface-card shadow-[0_16px_48px_rgba(0,0,0,0.35)] transition-[width,height] duration-200 max-h-[90dvh] ${
             isExpanded
-              ? 'w-[min(560px,calc(100vw-24px))] h-[min(740px,calc(100vh-48px))]'
-              : 'w-[min(390px,calc(100vw-24px))] h-[min(560px,calc(100vh-96px))]'
+              ? 'w-[min(560px,calc(100vw-24px))] h-[min(740px,calc(100dvh-48px))]'
+              : 'w-[min(390px,calc(100vw-24px))] h-[min(560px,calc(100dvh-96px))]'
           }`}
         >
           {/* Drag & Drop Visual Overlay */}
@@ -1331,7 +1331,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
               {/* Single-Row Composer Bar: 📎 Attach | 😊 Emoji | Text Input | 🎤 Mic | ➤ Send */}
               <form
                 onSubmit={handleSubmit}
-                className="p-2.5 flex items-center gap-1.5"
+                className="px-2.5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center gap-1.5"
               >
                 <input
                   ref={fileInputRef}

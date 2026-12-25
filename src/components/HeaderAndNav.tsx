@@ -299,7 +299,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
   const syncLabel = !isOnline
     ? ka.app.syncOffline
     : isCloudSignedIn
-      ? 'Google Sync'
+      ? 'Google სინქი'
       : ka.app.syncLocal;
 
   const wrap = (fn: () => void) => () => {
@@ -308,9 +308,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
   };
 
   const canOpenSiteCms =
-    permissions.canManageSiteContent ||
-    permissions.canManageTelegram ||
-    permissions.canManageGemini;
+    permissions.canManageSiteContent || permissions.canManageGemini;
 
   const mainNavItems: Array<{
     key: string;
@@ -319,7 +317,6 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
     active: boolean;
     onClick: () => void;
     badgeCount?: number;
-    isExternal?: boolean;
   }> = [
     ...(permissions.canManageBookings
       ? [
@@ -348,13 +345,6 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
             active: !isSettingsOpen && activeTab === 'clients',
             onClick: wrap(() => onSelectTab('clients')),
           },
-          {
-            key: 'districts',
-            label: 'უბნები',
-            icon: MapPin,
-            active: !isSettingsOpen && activeTab === 'districts',
-            onClick: wrap(() => onSelectTab('districts')),
-          },
         ]
       : []),
     ...(permissions.canViewStats
@@ -365,6 +355,28 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
             icon: BarChart3,
             active: !isSettingsOpen && activeTab === 'analytics',
             onClick: wrap(() => onSelectTab('analytics')),
+          },
+        ]
+      : []),
+  ];
+
+  const managementNavItems: Array<{
+    key: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    active: boolean;
+    onClick: () => void;
+    badgeCount?: number;
+    isExternal?: boolean;
+  }> = [
+    ...(permissions.canManageServices
+      ? [
+          {
+            key: 'shortcut-services',
+            label: 'სერვისები და ფასები',
+            icon: Flower2,
+            active: isSettingsOpen && settingsSubPage === 'services',
+            onClick: wrap(onOpenServicesDirect),
           },
         ]
       : []),
@@ -380,6 +392,15 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
           },
         ]
       : []),
+    {
+      key: 'shortcut-settings',
+      label: ka.nav.settings,
+      icon: Settings,
+      active:
+        isSettingsOpen &&
+        settingsSubPage !== 'services',
+      onClick: wrap(onOpenSettings),
+    },
     ...(isSuperAdminView
       ? [
           {
@@ -393,7 +414,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
       : []),
     {
       key: 'view_public_site',
-      label: 'საიტის ნახვა',
+      label: '🌐 საიტის ნახვა',
       icon: Globe,
       active: false,
       isExternal: true,
@@ -409,79 +430,6 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
           void openExternalUrl(publicSiteUrl);
         }
       }),
-    },
-  ];
-
-  const shortcutItems: Array<{
-    key: string;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    active: boolean;
-    onClick: () => void;
-    badge?: string;
-  }> = [
-    ...(permissions.canManageServices
-      ? [
-          {
-            key: 'shortcut-services',
-            label: 'სერვისები და ფასები',
-            icon: Flower2,
-            active: isSettingsOpen && settingsSubPage === 'services',
-            onClick: wrap(onOpenServicesDirect),
-          },
-        ]
-      : []),
-    ...(permissions.canManageTransport
-      ? [
-          {
-            key: 'shortcut-transport',
-            label: 'ტრანსპორტი და ხარჯები',
-            icon: Car,
-            active: isSettingsOpen && settingsSubPage === 'transport',
-            onClick: wrap(onOpenTransportDirect),
-          },
-        ]
-      : []),
-    ...(permissions.canManageBackup
-      ? [
-          {
-            key: 'shortcut-import',
-            label: 'ტექსტიდან იმპორტი (AI)',
-            icon: Sparkles,
-            active: isSettingsOpen && settingsSubPage === 'import',
-            onClick: wrap(onOpenImporterDirect),
-          },
-          {
-            key: 'shortcut-backup',
-            label: 'რეზერვი და სინქრონიზაცია',
-            icon: Cloud,
-            active:
-              isSettingsOpen && settingsSubPage === 'hub' && activeSettingsFocus === 'backup',
-            onClick: wrap(onOpenBackupDirect),
-          },
-        ]
-      : []),
-    ...(permissions.canUseAdminChat || permissions.canManageGemini
-      ? [
-          {
-            key: 'shortcut-assistant',
-            label: permissions.canManageGemini ? ka.assistant.title : 'ეკოსთან ჩატი',
-            icon: Bot,
-            active: isAssistantOpen,
-            onClick: wrap(onToggleAssistant),
-            badge: permissions.canManageGemini ? 'AI' : undefined,
-          },
-        ]
-      : []),
-    {
-      key: 'shortcut-settings',
-      label: ka.nav.settings,
-      icon: Settings,
-      active:
-        isSettingsOpen &&
-        settingsSubPage === 'hub' &&
-        activeSettingsFocus !== 'backup',
-      onClick: wrap(onOpenSettings),
     },
   ];
 
@@ -529,45 +477,45 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
         )}
 
         {/* Section 1: მთავარი */}
-        <nav aria-label="მთავარი მენიუ" className="space-y-0.5">
-          <div className="px-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wider text-on-surface-variant/80">
-            მთავარი
-          </div>
-          {mainNavItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={item.onClick}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer text-left ${
-                  item.active
-                    ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
-                    : 'text-on-surface-variant hover:bg-surface-variant/80 hover:text-on-surface'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-[16px] h-[16px] shrink-0" />
-                  <span className="leading-snug whitespace-normal break-words">{item.label}</span>
-                </span>
-                {item.badgeCount && item.badgeCount > 0 ? (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shrink-0">
-                    {item.badgeCount}
+        {mainNavItems.length > 0 && (
+          <nav aria-label="მთავარი მენიუ" className="space-y-0.5">
+            <div className="px-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wider text-on-surface-variant/80">
+              მთავარი
+            </div>
+            {mainNavItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={item.onClick}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[13px] font-semibold transition-colors cursor-pointer text-left ${
+                    item.active
+                      ? 'bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7]'
+                      : 'text-on-surface-variant hover:bg-surface-variant/80 hover:text-on-surface'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-[16px] h-[16px] shrink-0" />
+                    <span className="leading-snug whitespace-normal break-words">{item.label}</span>
                   </span>
-                ) : item.isExternal ? (
-                  <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+                  {item.badgeCount && item.badgeCount > 0 ? (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shrink-0">
+                      {item.badgeCount}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
-        {/* Section 2: სწრაფი მიმართვები */}
-        <nav aria-label="სწრაფი მიმართვები" className="space-y-0.5 pt-2 border-t border-outline/75">
+        {/* Section 2: მართვა */}
+        <nav aria-label="მართვის მენიუ" className="space-y-0.5 pt-2 border-t border-outline/75">
           <div className="px-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wider text-on-surface-variant/80">
-            სწრაფი მიმართვები
+            მართვა
           </div>
-          {shortcutItems.map((item) => {
+          {managementNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -585,30 +533,21 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
                   <Icon className="w-[15px] h-[15px] shrink-0" />
                   <span className="leading-snug whitespace-normal break-words">{item.label}</span>
                 </span>
-                {item.badge && (
-                  <span className="text-[10px] font-bold tracking-wide px-1.5 py-0.5 rounded-md bg-primary-container/80 text-on-primary-container shrink-0">
-                    {item.badge}
+                {item.badgeCount && item.badgeCount > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white shrink-0">
+                    {item.badgeCount}
                   </span>
-                )}
+                ) : item.isExternal ? (
+                  <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                ) : null}
               </button>
             );
           })}
         </nav>
       </div>
 
-      {/* Bottom Footer: Public Website switch (Web only), Google account status, theme toggle, app version */}
+      {/* Bottom Footer: Google account status, theme toggle, app version */}
       <div className="pt-3 mt-3 border-t border-outline space-y-2 shrink-0">
-        {!isNativePlatformSafe() && onOpenPublicWebsite && (
-          <button
-            type="button"
-            onClick={wrap(onOpenPublicWebsite)}
-            data-testid="drawer-public-site-btn"
-            className="w-full h-9 px-2.5 rounded-xl border border-outline bg-surface-variant/70 hover:bg-primary-container/60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Globe className="w-3.5 h-3.5 text-primary-deep shrink-0" />
-            <span>მთავარი საიტი</span>
-          </button>
-        )}
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"

@@ -28,7 +28,7 @@ export const GpsOnboardingModal: React.FC<GpsOnboardingModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
       onClick={onLater}
     >
       <div
@@ -36,9 +36,9 @@ export const GpsOnboardingModal: React.FC<GpsOnboardingModalProps> = ({
         aria-modal="true"
         aria-label={ka.gps.onboardingTitle}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden"
       >
-        <div className="p-5 pb-4 flex items-start justify-between gap-3">
+        <div className="p-5 pb-4 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-primary-deep text-on-primary-deep flex items-center justify-center shrink-0 shadow-sm">
               <MapPin className="w-5 h-5" />
@@ -62,7 +62,7 @@ export const GpsOnboardingModal: React.FC<GpsOnboardingModalProps> = ({
           </button>
         </div>
 
-        <div className="px-5 pb-5 space-y-3">
+        <div className="px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3 overflow-y-auto flex-1 min-h-0">
           <div className="p-3.5 rounded-2xl bg-surface-variant border border-outline/70 flex items-start gap-3">
             <CheckCircle2 className="w-4 h-4 text-fits shrink-0 mt-0.5" />
             <div>

@@ -51,7 +51,6 @@ import {
   ClientAvatarUploader,
   NumericInput,
 } from './CommonUI';
-import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
 import { SmartAddressPicker } from './SmartAddressPicker';
 import { TouchDatePicker, TouchTimePicker } from './TouchDateTimePickers';
 import { matchGeorgianOrTranslitRank } from '../utils/georgianKeyboard';
@@ -607,18 +606,25 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     return results;
   }, [city, street, clients, appointments]);
 
-  const clientComboboxOptions = useMemo<ComboboxOption<Client>[]>(
-    () =>
-      clients.map((c) => ({
-        id: c.id,
-        label: c.name,
-        subtitle: [c.phone, [c.city, c.district].filter(Boolean).join(', ')].filter(Boolean).join(' · '),
-        keywords: `${c.phone} ${c.city} ${c.district} ${c.street}`,
-        leading: <ClientAvatar client={c} name={c.name} size="sm" />,
-        data: c,
-      })),
-    [clients]
-  );
+  const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
+
+  const filteredClientsForPicker = useMemo(() => {
+    const q = clientName.trim();
+    if (!q) return clients.slice(0, 14);
+    const ranked = clients
+      .map((c) => {
+        const nameRank = matchGeorgianOrTranslitRank(c.name, q);
+        const extraRank = matchGeorgianOrTranslitRank(
+          `${c.phone} ${c.city} ${c.district} ${c.street}`,
+          q
+        );
+        const rank = Math.max(nameRank * 2, extraRank);
+        return { client: c, rank };
+      })
+      .filter((item) => item.rank > 0)
+      .sort((a, b) => b.rank - a.rank);
+    return ranked.slice(0, 14).map((item) => item.client);
+  }, [clients, clientName]);
 
   if (!isOpen) return null;
 
@@ -809,7 +815,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       aria-labelledby="booking-sheet-title"
     >
       <div
-        className={`w-full max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl md:rounded-2xl bg-surface-card border border-outline shadow-2xl ${
+        className={`w-full max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl md:rounded-2xl bg-surface-card border border-outline shadow-2xl ${
           dockedBesideAssistant
             ? 'max-w-xl md:max-w-full lg:max-w-4xl'
             : 'max-w-xl md:max-w-3xl lg:max-w-5xl'
@@ -835,7 +841,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSaveDirect} className="p-5 md:p-6 space-y-5">
+        <form onSubmit={handleSaveDirect} className="p-5 md:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5">
           {validationError && (
             <div
               role="alert"
@@ -908,31 +914,85 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                       {ka.booking.clientNameLabel} *
                     </label>
                     {!editingAppointment ? (
-                      <SearchableCombobox<Client>
-                        value={clientName}
-                        onChange={(nextVal) => {
-                          setClientName(nextVal);
-                          if (selectedClientId) {
-                            const current = clients.find((c) => c.id === selectedClientId);
-                            if (current && current.name !== nextVal) {
-                              setSelectedClientId('');
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={clientName}
+                          aria-label={ka.booking.clientNameLabel}
+                          autoComplete="off"
+                          onFocus={() => setClientDropdownOpen(true)}
+                          onBlur={() => {
+                            window.setTimeout(() => setClientDropdownOpen(false), 160);
+                          }}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setClientName(nextVal);
+                            setClientDropdownOpen(true);
+                            if (selectedClientId) {
+                              const current = clients.find((c) => c.id === selectedClientId);
+                              if (current && current.name !== nextVal) {
+                                setSelectedClientId('');
+                              }
                             }
-                          }
-                        }}
-                        options={clientComboboxOptions}
-                        onSelectOption={(opt) => {
-                          if (opt.data) {
-                            setClientMode('existing');
-                            handleSelectExistingClient(opt.data.id);
-                          }
-                        }}
-                        placeholder="მოძებნეთ ან შეიყვანეთ მომხმარებელი..."
-                        emptyText="მომხმარებელი ვერ მოიძებნა — შეგიძლიათ შექმნათ ახალი"
-                        allowCustom
-                        customActionLabel={(q) => `ახალი მომხმარებელი: „${q}“`}
-                        minCharsToFilter={1}
-                        ariaLabel={ka.booking.clientNameLabel}
-                      />
+                          }}
+                          placeholder="მოძებნეთ ან შეიყვანეთ მომხმარებელი..."
+                          className="w-full h-11 px-3.5 rounded-xl bg-surface-variant text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40"
+                        />
+                        {clientDropdownOpen && (filteredClientsForPicker.length > 0 || clientName.trim()) && (
+                          <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-60 overflow-y-auto rounded-2xl bg-[#FFFFFF] dark:bg-[#1E1A18] border border-outline shadow-xl py-1">
+                            {filteredClientsForPicker.map((c) => {
+                              const subtitle = [
+                                c.phone,
+                                [c.city, c.district].filter(Boolean).join(', '),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ');
+                              return (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setClientMode('existing');
+                                    handleSelectExistingClient(c.id);
+                                    setClientDropdownOpen(false);
+                                  }}
+                                  className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-surface-variant/80 transition-colors cursor-pointer"
+                                >
+                                  <ClientAvatar client={c} name={c.name} size="sm" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-sm font-semibold text-on-surface truncate">
+                                      {c.name}
+                                    </div>
+                                    {subtitle && (
+                                      <div className="text-[11px] text-on-surface-variant truncate">
+                                        {subtitle}
+                                      </div>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                            {clientName.trim() &&
+                              !filteredClientsForPicker.some(
+                                (c) => c.name.trim().toLowerCase() === clientName.trim().toLowerCase()
+                              ) && (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setClientMode('new');
+                                    setSelectedClientId('');
+                                    setClientDropdownOpen(false);
+                                  }}
+                                  className="w-full text-left px-3 py-2 text-xs font-semibold text-primary-deep hover:bg-primary-container/50 border-t border-outline/60 cursor-pointer"
+                                >
+                                  + ახალი მომხმარებელი: „{clientName.trim()}“
+                                </button>
+                              )}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <input
                         type="text"
@@ -1568,12 +1628,12 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       {/* Off-Hours Confirmation Dialog */}
       {pendingOffHoursPayload && (
         <div
-          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="off-hours-dialog-title"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-surface-card border border-outline p-5 space-y-4 shadow-2xl">
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-surface-card border border-outline p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl">
             <div className="flex items-center gap-2.5 text-tight">
               <div className="w-10 h-10 rounded-2xl bg-tight-container text-on-tight-container flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />

@@ -57,6 +57,8 @@ import {
   HomeBaseConfig,
   ServiceItem,
   SettingsSubPage,
+  TelegramConfig,
+  TelegramDeliveryStatus,
   UserSettings,
 } from '../types';
 import { ka } from '../locales/ka';
@@ -69,18 +71,10 @@ import {
   formatHomeBaseLabel,
   hasConfiguredHomeBase,
 } from '../utils/settingsSync';
-import {
-  GEORGIA_CITIES,
-  GEORGIA_DISTRICTS,
-  GEORGIA_STREETS,
-} from '../data/georgiaLocations';
 import { getCurrentGpsPositionOnce } from '../services/gpsService';
-import {
-  fetchPlaceAutocomplete,
-  PlaceSuggestion,
-  reverseGeocodeCoords,
-} from '../services/routing';
-import { ComboboxOption, SearchableCombobox } from './SearchableCombobox';
+import { reverseGeocodeCoords } from '../services/routing';
+import { SmartAddressPicker } from './SmartAddressPicker';
+import { TelegramSettingsPanel } from './TelegramSettingsPanel';
 import { TouchTimePicker } from './TouchDateTimePickers';
 import { getCurrentAppVersion, LATEST_RELEASE_URL } from '../services/updater';
 import {
@@ -125,6 +119,10 @@ interface SettingsHubViewProps {
   ) => Promise<void> | void;
   lastEmailStatus?: EmailDeliveryStatus | null;
   onEmailStatusChange?: (status: EmailDeliveryStatus) => void;
+  telegramConfig?: TelegramConfig;
+  lastTelegramStatus?: TelegramDeliveryStatus | null;
+  onSaveTelegramConfig?: (config: TelegramConfig) => Promise<void>;
+  onTelegramStatusChange?: (status: TelegramDeliveryStatus) => void;
   onChangeBackupFrequency: (frequency: BackupFrequency) => void;
   onBackupNowDrive: () => void;
   onRestoreDrive: () => void;
@@ -146,6 +144,7 @@ type CollapsiblePanelKey =
   | 'workingHours'
   | 'gps'
   | 'backup'
+  | 'notifications'
   | 'integrations';
 
 const BACKUP_FREQ_OPTIONS: BackupFrequency[] = ['1w', '2w', '1m', '2m', '6m', '1y'];
@@ -209,6 +208,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   onUpdateEmailNotifications,
   lastEmailStatus = null,
   onEmailStatusChange,
+  telegramConfig,
+  lastTelegramStatus = null,
+  onSaveTelegramConfig,
+  onTelegramStatusChange,
   onChangeBackupFrequency,
   onBackupNowDrive,
   onRestoreDrive,
@@ -226,9 +229,6 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupSectionRef = useRef<HTMLElement>(null);
   const homeBaseSectionRef = useRef<HTMLElement>(null);
-  const homeAutocompleteTokenRef = useRef<string>(
-    `home-${Math.random().toString(36).slice(2, 10)}`
-  );
   const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
   const effectiveVersion = getCurrentAppVersion();
 
@@ -239,6 +239,7 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
     workingHours: false,
     gps: false,
     backup: false,
+    notifications: false,
     integrations: false,
   });
 
@@ -368,7 +369,6 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
   const [draftIncludeReturnTrip, setDraftIncludeReturnTrip] = useState<boolean>(
     currentHomeBase.includeReturnTrip
   );
-  const [liveHomeSuggestions, setLiveHomeSuggestions] = useState<PlaceSuggestion[]>([]);
   const [gpsDetectBusy, setGpsDetectBusy] = useState(false);
   const [gpsDetectMessage, setGpsDetectMessage] = useState<string | null>(null);
   const [gpsDetectError, setGpsDetectError] = useState<string | null>(null);
@@ -388,99 +388,10 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         typeof currentHomeBase.lng === 'number' ? String(currentHomeBase.lng) : ''
       );
       setDraftIncludeReturnTrip(currentHomeBase.includeReturnTrip);
-      setLiveHomeSuggestions([]);
       setGpsDetectMessage(null);
       setGpsDetectError(null);
     }
   }, [currentHomeBase, editingHomeBase]);
-
-  // Debounced live Google Places autocomplete for Home Address when in edit mode
-  useEffect(() => {
-    if (!editingHomeBase || !mapsConfigured) {
-      setLiveHomeSuggestions([]);
-      return;
-    }
-    const query = draftHomeAddress.trim();
-    if (query.length < 2) {
-      setLiveHomeSuggestions([]);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void fetchPlaceAutocomplete({
-        input: query,
-        city: draftHomeCity.trim() || undefined,
-        type: 'street',
-        sessionToken: homeAutocompleteTokenRef.current,
-      }).then((results) => {
-        if (!cancelled) setLiveHomeSuggestions(results);
-      });
-    }, 280);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [editingHomeBase, mapsConfigured, draftHomeAddress, draftHomeCity]);
-
-  const homeCityOptions = useMemo<ComboboxOption[]>(
-    () =>
-      GEORGIA_CITIES.map((c) => ({
-        id: `home-city-${c.name}`,
-        label: c.name,
-        subtitle: c.region !== c.name ? c.region : undefined,
-      })),
-    []
-  );
-
-  const homeDistrictOptions = useMemo<ComboboxOption[]>(() => {
-    const cleanCity = draftHomeCity.trim().toLowerCase();
-    const filtered = cleanCity
-      ? GEORGIA_DISTRICTS.filter((d) => d.city.toLowerCase() === cleanCity)
-      : GEORGIA_DISTRICTS;
-    const list = filtered.length > 0 ? filtered : GEORGIA_DISTRICTS;
-    return list.map((d) => ({
-      id: `home-dist-${d.city}-${d.name}`,
-      label: d.name,
-      subtitle: d.city,
-    }));
-  }, [draftHomeCity]);
-
-  const homeStreetOptions = useMemo<ComboboxOption[]>(() => {
-    const cleanCity = draftHomeCity.trim().toLowerCase();
-    const cleanDistrict = draftHomeDistrict.trim().toLowerCase();
-    const byCityAndDistrict = GEORGIA_STREETS.filter((s) => {
-      const cityMatch = !cleanCity || s.city.toLowerCase() === cleanCity;
-      const distMatch = !cleanDistrict || s.district.toLowerCase() === cleanDistrict;
-      return cityMatch && distMatch;
-    });
-    const list =
-      byCityAndDistrict.length > 0
-        ? byCityAndDistrict
-        : cleanCity
-          ? GEORGIA_STREETS.filter((s) => s.city.toLowerCase() === cleanCity)
-          : GEORGIA_STREETS;
-
-    const liveOpts: ComboboxOption[] = liveHomeSuggestions.map((p) => ({
-      id: `home-live-${p.id}`,
-      label: p.mainText,
-      subtitle: p.secondaryText || 'Google Maps',
-      keywords: `${p.mainText} ${p.secondaryText}`,
-    }));
-    const seen = new Set(liveOpts.map((o) => o.label.toLowerCase()));
-    const localOpts: ComboboxOption[] = [];
-    for (const s of list) {
-      if (seen.has(s.name.toLowerCase())) continue;
-      seen.add(s.name.toLowerCase());
-      localOpts.push({
-        id: `home-st-${s.city}-${s.district}-${s.name}`,
-        label: s.name,
-        subtitle: `${s.district}, ${s.city}`,
-        keywords: `${s.district} ${s.city}`,
-        data: s,
-      });
-    }
-    return [...liveOpts, ...localOpts];
-  }, [draftHomeCity, draftHomeDistrict, liveHomeSuggestions]);
 
   const handleStartEditHomeBase = () => {
     setDraftHomeCity(currentHomeBase.city);
@@ -1109,98 +1020,34 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </div>
                 )}
 
-                {/* City & District Autocomplete */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="min-w-0">
-                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                      ქალაქი
-                    </label>
-                    <SearchableCombobox
-                      value={draftHomeCity}
-                      onChange={(val) => {
-                        setDraftHomeCity(val);
-                        setDraftHomeLat(null);
-                        setDraftHomeLng(null);
-                        setDraftHomeLatText('');
-                        setDraftHomeLngText('');
-                      }}
-                      options={homeCityOptions}
-                      placeholder="მაგ.: თბილისი"
-                      allowCustom
-                      variant="admin"
-                      ariaLabel="საწყისი ქალაქი"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                      უბანი / რაიონი
-                    </label>
-                    <SearchableCombobox
-                      value={draftHomeDistrict}
-                      onChange={(val) => {
-                        setDraftHomeDistrict(val);
-                        setDraftHomeLat(null);
-                        setDraftHomeLng(null);
-                        setDraftHomeLatText('');
-                        setDraftHomeLngText('');
-                      }}
-                      options={homeDistrictOptions}
-                      onSelectOption={(opt) => {
-                        setDraftHomeDistrict(opt.label);
-                        if (!draftHomeCity.trim() && opt.subtitle) {
-                          setDraftHomeCity(opt.subtitle);
-                        }
-                        setDraftHomeLat(null);
-                        setDraftHomeLng(null);
-                        setDraftHomeLatText('');
-                        setDraftHomeLngText('');
-                      }}
-                      placeholder="მაგ.: საბურთალო"
-                      allowCustom
-                      variant="admin"
-                      ariaLabel="საწყისი უბანი"
-                    />
-                  </div>
-                </div>
-
-                {/* Street / Full Address Autocomplete */}
-                <div className="min-w-0">
-                  <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                    მისამართი / ქუჩა
-                  </label>
-                  <SearchableCombobox
-                    value={draftHomeAddress}
-                    onChange={(val) => {
-                      setDraftHomeAddress(val);
+                {/* Unified SmartAddressPicker for Home Base */}
+                <SmartAddressPicker
+                  variant="admin"
+                  compact
+                  address={draftHomeAddress}
+                  city={draftHomeCity}
+                  district={draftHomeDistrict}
+                  addressLabel="მისამართი / ქუჩა"
+                  addressPlaceholder="მაგ.: პეკინის გამზირი 24 ან კოორდინატები"
+                  cityLabel="ქალაქი"
+                  districtLabel="უბანი / რაიონი"
+                  onChange={(next) => {
+                    setDraftHomeAddress(next.address);
+                    setDraftHomeCity(next.city);
+                    setDraftHomeDistrict(next.district);
+                    if (typeof next.lat === 'number' && typeof next.lng === 'number') {
+                      setDraftHomeLat(next.lat);
+                      setDraftHomeLng(next.lng);
+                      setDraftHomeLatText(String(next.lat));
+                      setDraftHomeLngText(String(next.lng));
+                    } else {
                       setDraftHomeLat(null);
                       setDraftHomeLng(null);
                       setDraftHomeLatText('');
                       setDraftHomeLngText('');
-                    }}
-                    options={homeStreetOptions}
-                    onSelectOption={(opt) => {
-                      setDraftHomeAddress(opt.label);
-                      const streetData = opt.data as
-                        | { city?: string; district?: string; lat?: number; lng?: number }
-                        | undefined;
-                      if (streetData?.city) setDraftHomeCity(streetData.city);
-                      if (streetData?.district) setDraftHomeDistrict(streetData.district);
-                      if (
-                        typeof streetData?.lat === 'number' &&
-                        typeof streetData?.lng === 'number'
-                      ) {
-                        setDraftHomeLat(streetData.lat);
-                        setDraftHomeLng(streetData.lng);
-                        setDraftHomeLatText(String(streetData.lat));
-                        setDraftHomeLngText(String(streetData.lng));
-                      }
-                    }}
-                    placeholder="მაგ.: პეკინის გამზირი 24"
-                    allowCustom
-                    variant="admin"
-                    ariaLabel="საწყისი მისამართი"
-                  />
-                </div>
+                    }
+                  }}
+                />
 
                 {/* Optional Saved Coordinates (lat, lng) */}
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1827,6 +1674,349 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         </section>
         )}
 
+        {/* Unified Panel: Notifications (Telegram + Brevo Email) */}
+        {(permissions.canManageTelegram || permissions.canManageEmail) && (
+          <section
+            data-testid="unified-notifications-settings-section"
+            className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]"
+          >
+            {renderMobileAccordionHeader(
+              'notifications',
+              <Bell className="w-5 h-5" />,
+              'შეტყობინებები',
+              [
+                permissions.canManageTelegram
+                  ? `Telegram: ${telegramConfig?.enabled ? 'ჩართულია' : 'გამორთულია'}`
+                  : null,
+                permissions.canManageEmail
+                  ? `Email: ${currentEmailNotifyEnabled ? 'ჩართულია' : 'გამორთულია'}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            )}
+
+            <div
+              className={`${
+                expandedPanels.notifications ? 'block border-t border-outline/60' : 'hidden'
+              } md:block md:border-t-0 p-4 md:p-5 space-y-4`}
+            >
+              <div className="hidden md:flex items-center gap-2 text-primary-deep font-bold text-sm">
+                <Bell className="w-4 h-4" />
+                <span>შეტყობინებები (Telegram და Email)</span>
+              </div>
+
+              {permissions.canManageTelegram && telegramConfig && onSaveTelegramConfig && (
+                <TelegramSettingsPanel
+                  telegramConfig={telegramConfig}
+                  lastTelegramStatus={lastTelegramStatus}
+                  waApiBaseUrl={settings.waAvatarApiUrl || ''}
+                  waApiKey={settings.waAvatarApiKey || ''}
+                  onSaveTelegramConfig={onSaveTelegramConfig}
+                  onTelegramStatusChange={onTelegramStatusChange}
+                />
+              )}
+
+              {permissions.canManageEmail && (
+                <div
+                  data-testid="email-notifications-settings-card"
+                  data-readonly={editingEmailNotify ? 'false' : 'true'}
+                  className="rounded-2xl bg-surface-variant/45 border border-outline/80 p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-on-surface font-bold text-xs sm:text-[13px] min-w-0">
+                      <Mail className="w-4 h-4 text-primary-deep shrink-0" />
+                      <span className="truncate">📧 იმეილ შეტყობინებები (Brevo)</span>
+                    </div>
+                    {!editingEmailNotify && (
+                      <button
+                        type="button"
+                        data-testid="email-notify-edit-btn"
+                        onClick={handleStartEditEmailNotify}
+                        className="h-7 px-2.5 rounded-lg bg-surface-card border border-outline/80 hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Pencil className="w-3 h-3 shrink-0" />
+                        <span>{ka.common.edit}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-card/85 border border-outline/60 px-3 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold text-on-surface">
+                          ავტომატური იმეილ შეტყობინებები
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
+                            (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                              ? 'bg-fits-container text-on-fits-container'
+                              : 'bg-surface-variant text-on-surface-variant'
+                          }`}
+                        >
+                          {(editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                            ? 'ჩართულია'
+                            : 'გამორთულია'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-on-surface-variant leading-snug mt-0.5">
+                        მომხმარებელს ავტომატურად ეგზავნება ქართული წერილი ჩაწერის, გადატანის ან გაუქმებისას.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={
+                        editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled
+                      }
+                      aria-label="იმეილ შეტყობინებების ჩართვა ან გამორთვა"
+                      disabled={!editingEmailNotify}
+                      onClick={() => setDraftEmailNotifyEnabled((prev) => !prev)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                          ? 'bg-[#9E5242]'
+                          : 'bg-outline'
+                      } ${editingEmailNotify ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
+                            ? 'translate-x-6'
+                            : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Optional Admin Copy Emails */}
+                  <div className="rounded-xl bg-surface-card/85 border border-outline/60 p-3 space-y-2">
+                    <div>
+                      <p className="text-xs font-bold text-on-surface">
+                        ადმინის მეილები (ახალი შეკვეთის ასლი)
+                      </p>
+                      <p className="text-[11px] text-on-surface-variant leading-snug mt-0.5">
+                        არასავალდებულო — ახალი შეკვეთის შემოსვლისას ასლი გაეგზავნება მითითებულ ელ.ფოსტებზე Telegram-თან ერთად.
+                      </p>
+                    </div>
+
+                    {(editingEmailNotify ? draftAdminNotifyEmails : currentAdminNotifyEmails).length > 0 ? (
+                      <div className="space-y-1.5">
+                        {(editingEmailNotify ? draftAdminNotifyEmails : currentAdminNotifyEmails).map(
+                          (email) => (
+                            <div
+                              key={email}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-surface-variant/45 border border-outline/60 px-2.5 py-1.5 text-xs"
+                            >
+                              <span className="text-on-surface truncate">{email}</span>
+                              {editingEmailNotify && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveDraftAdminNotifyEmail(email)}
+                                  className="p-1 rounded-md text-conflict hover:bg-conflict-container transition-colors cursor-pointer shrink-0"
+                                  aria-label={`${email} წაშლა`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-on-surface-variant/80">
+                        მეილები ჯერ არ არის დამატებული (გაგზავნა მხოლოდ მომხმარებელთან).
+                      </p>
+                    )}
+
+                    {editingEmailNotify && (
+                      <div className="flex gap-1.5 pt-1">
+                        <input
+                          type="email"
+                          data-no-ka="true"
+                          value={newAdminNotifyEmailInput}
+                          onChange={(e) => setNewAdminNotifyEmailInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddDraftAdminNotifyEmail();
+                            }
+                          }}
+                          placeholder="მაგ: eko@gmail.com"
+                          className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddDraftAdminNotifyEmail}
+                          className="h-9 px-3 rounded-xl bg-surface-card border border-outline hover:bg-primary-container hover:text-primary-deep text-on-surface text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>დამატება</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {editingEmailNotify && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        data-testid="email-notify-save-btn"
+                        disabled={savingEmailNotify}
+                        onClick={() => void handleSaveEmailNotify()}
+                        className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>{savingEmailNotify ? 'ინახება...' : ka.common.save}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="email-notify-cancel-btn"
+                        disabled={savingEmailNotify}
+                        onClick={handleCancelEmailNotify}
+                        className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant disabled:opacity-60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>{ka.common.cancel}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Visible Last Email Delivery Status */}
+                  <div
+                    data-testid="last-email-status-card"
+                    className="rounded-xl bg-surface-card/85 border border-outline/60 p-3 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-on-surface">
+                        ბოლო იმეილის სტატუსი
+                      </span>
+                      {lastEmailStatus ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                            lastEmailStatus.status === 'sent'
+                              ? 'bg-fits-container text-on-fits-container'
+                              : lastEmailStatus.status === 'skipped'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-conflict-container text-on-conflict-container'
+                          }`}
+                        >
+                          {lastEmailStatus.status === 'sent'
+                            ? '✓ გაიგზავნა'
+                            : lastEmailStatus.status === 'skipped'
+                              ? 'გამოტოვებულია'
+                              : '✕ შეცდომა'}
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-surface-variant px-2 py-0.5 text-[10.5px] font-semibold text-on-surface-variant">
+                          ჩანაწერი ჯერ არ არის
+                        </span>
+                      )}
+                    </div>
+
+                    {lastEmailStatus ? (
+                      <div className="space-y-1 text-[11.5px] text-on-surface-variant">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span className="min-w-0 break-all">
+                            <strong className="text-on-surface">მიმღები:</strong>{' '}
+                            {lastEmailStatus.to || 'ელ.ფოსტა არ არის მითითებული'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span>
+                            <strong className="text-on-surface">მოვლენა:</strong>{' '}
+                            {EMAIL_EVENT_LABELS[lastEmailStatus.event] || lastEmailStatus.event}
+                          </span>
+                          <span>
+                            <strong className="text-on-surface">დრო:</strong>{' '}
+                            {(() => {
+                              try {
+                                return new Date(lastEmailStatus.timestamp).toLocaleString('ka-GE', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                });
+                              } catch {
+                                return lastEmailStatus.timestamp;
+                              }
+                            })()}
+                          </span>
+                          {typeof lastEmailStatus.httpStatus === 'number' && (
+                            <span className="font-mono text-[10.5px]">
+                              HTTP {lastEmailStatus.httpStatus}
+                            </span>
+                          )}
+                        </div>
+                        {lastEmailStatus.reason && (
+                          <p className="text-[11px] leading-snug text-on-surface-variant break-words">
+                            {lastEmailStatus.reason}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-on-surface-variant leading-snug">
+                        როგორც კი ჩაწერაზე, დადასტურებაზე, გადატანაზე, გაუქმებაზე ან ტესტზე იმეილი გაიგზავნება, ზუსტი სტატუსი აქ გამოჩნდება.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Test Email Action */}
+                  <div className="space-y-2 pt-1 border-t border-outline/60">
+                    <div>
+                      <label
+                        htmlFor="settings-test-email-to"
+                        className="block text-[11px] font-semibold text-on-surface-variant mb-1"
+                      >
+                        სატესტო მიმღების ელ.ფოსტა
+                      </label>
+                      <input
+                        id="settings-test-email-to"
+                        type="email"
+                        data-no-ka="true"
+                        value={testEmailTarget}
+                        onChange={(e) => setTestEmailTarget(e.target.value)}
+                        placeholder={userEmail || SUPER_ADMIN_EMAIL}
+                        className="w-full h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="email-notify-test-btn"
+                      disabled={sendingTestEmail}
+                      onClick={() => void handleSendTestEmail()}
+                      className="w-full h-9 px-3 rounded-xl bg-surface-card hover:bg-primary-container hover:text-primary-deep border border-outline text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {sendingTestEmail ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {sendingTestEmail ? 'იგზავნება...' : '✉️ ტესტ წერილის გაგზავნა'}
+                      </span>
+                    </button>
+
+                    {testEmailFeedback && (
+                      <p
+                        role="status"
+                        className={`rounded-xl px-3 py-2 text-[11.5px] font-medium leading-snug border ${
+                          testEmailFeedback.type === 'ok'
+                            ? 'bg-fits-container/70 border-fits/30 text-on-fits-container'
+                            : 'bg-conflict-container/70 border-conflict/30 text-on-conflict-container'
+                        }`}
+                      >
+                        {testEmailFeedback.text}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Panel 5: Integrations & Auto-Update (Collapsible on Mobile < 768px, Expanded on md+) */}
         <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
           {renderMobileAccordionHeader(
@@ -2213,304 +2403,6 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
                   </div>
                 </div>
               )}
-            </div>
-            )}
-
-            {/* Compact Read-Only Card: Customer Email Notifications (Brevo) */}
-            {permissions.canManageEmail && (
-            <div
-              data-testid="email-notifications-settings-card"
-              data-readonly={editingEmailNotify ? 'false' : 'true'}
-              className="rounded-2xl bg-surface-variant/45 border border-outline/80 p-3.5 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-on-surface font-bold text-xs sm:text-[13px] min-w-0">
-                  <Mail className="w-4 h-4 text-primary-deep shrink-0" />
-                  <span className="truncate">📧 იმეილ შეტყობინებები (Brevo)</span>
-                </div>
-                {!editingEmailNotify && (
-                  <button
-                    type="button"
-                    data-testid="email-notify-edit-btn"
-                    onClick={handleStartEditEmailNotify}
-                    className="h-7 px-2.5 rounded-lg bg-surface-card border border-outline/80 hover:bg-primary-container hover:text-primary-deep text-on-surface text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Pencil className="w-3 h-3 shrink-0" />
-                    <span>{ka.common.edit}</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-card/85 border border-outline/60 px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-bold text-on-surface">
-                      ავტომატური იმეილ შეტყობინებები
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
-                        (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
-                          ? 'bg-fits-container text-on-fits-container'
-                          : 'bg-surface-variant text-on-surface-variant'
-                      }`}
-                    >
-                      {(editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
-                        ? 'ჩართულია'
-                        : 'გამორთულია'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-on-surface-variant leading-snug mt-0.5">
-                    მომხმარებელს ავტომატურად ეგზავნება ქართული წერილი ჩაწერის, გადატანის ან გაუქმებისას.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={
-                    editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled
-                  }
-                  aria-label="იმეილ შეტყობინებების ჩართვა ან გამორთვა"
-                  disabled={!editingEmailNotify}
-                  onClick={() => setDraftEmailNotifyEnabled((prev) => !prev)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                    (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
-                      ? 'bg-[#9E5242]'
-                      : 'bg-outline'
-                  } ${editingEmailNotify ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'}`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                      (editingEmailNotify ? draftEmailNotifyEnabled : currentEmailNotifyEnabled)
-                        ? 'translate-x-6'
-                        : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* Optional Admin Copy Emails */}
-              <div className="rounded-xl bg-surface-card/85 border border-outline/60 p-3 space-y-2">
-                <div>
-                  <p className="text-xs font-bold text-on-surface">
-                    ადმინის მეილები (ახალი შეკვეთის ასლი)
-                  </p>
-                  <p className="text-[11px] text-on-surface-variant leading-snug mt-0.5">
-                    არასავალდებულო — ახალი შეკვეთის შემოსვლისას ასლი გაეგზავნება მითითებულ ელ.ფოსტებზე Telegram-თან ერთად.
-                  </p>
-                </div>
-
-                {(editingEmailNotify ? draftAdminNotifyEmails : currentAdminNotifyEmails).length > 0 ? (
-                  <div className="space-y-1.5">
-                    {(editingEmailNotify ? draftAdminNotifyEmails : currentAdminNotifyEmails).map(
-                      (email) => (
-                        <div
-                          key={email}
-                          className="flex items-center justify-between gap-2 rounded-lg bg-surface-variant/45 border border-outline/60 px-2.5 py-1.5 text-xs"
-                        >
-                          <span className="text-on-surface truncate">{email}</span>
-                          {editingEmailNotify && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDraftAdminNotifyEmail(email)}
-                              className="p-1 rounded-md text-conflict hover:bg-conflict-container transition-colors cursor-pointer shrink-0"
-                              aria-label={`${email} წაშლა`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-on-surface-variant/80">
-                    მეილები ჯერ არ არის დამატებული (გაგზავნა მხოლოდ მომხმარებელთან).
-                  </p>
-                )}
-
-                {editingEmailNotify && (
-                  <div className="flex gap-1.5 pt-1">
-                    <input
-                      type="email"
-                      data-no-ka="true"
-                      value={newAdminNotifyEmailInput}
-                      onChange={(e) => setNewAdminNotifyEmailInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddDraftAdminNotifyEmail();
-                        }
-                      }}
-                      placeholder="მაგ: eko@gmail.com"
-                      className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddDraftAdminNotifyEmail}
-                      className="h-9 px-3 rounded-xl bg-surface-card border border-outline hover:bg-primary-container hover:text-primary-deep text-on-surface text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>დამატება</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {editingEmailNotify && (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="email-notify-save-btn"
-                    disabled={savingEmailNotify}
-                    onClick={() => void handleSaveEmailNotify()}
-                    className="h-9 px-3 rounded-xl bg-[#9E5242] hover:bg-[#8A4436] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>{savingEmailNotify ? 'ინახება...' : ka.common.save}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="email-notify-cancel-btn"
-                    disabled={savingEmailNotify}
-                    onClick={handleCancelEmailNotify}
-                    className="h-9 px-3 rounded-xl bg-surface-card hover:bg-surface-variant disabled:opacity-60 text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-outline transition-colors cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5 shrink-0" />
-                    <span>{ka.common.cancel}</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Visible Last Email Delivery Status */}
-              <div
-                data-testid="last-email-status-card"
-                className="rounded-xl bg-surface-card/85 border border-outline/60 p-3 space-y-1.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-on-surface">
-                    ბოლო იმეილის სტატუსი
-                  </span>
-                  {lastEmailStatus ? (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
-                        lastEmailStatus.status === 'sent'
-                          ? 'bg-fits-container text-on-fits-container'
-                          : lastEmailStatus.status === 'skipped'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                            : 'bg-conflict-container text-on-conflict-container'
-                      }`}
-                    >
-                      {lastEmailStatus.status === 'sent'
-                        ? '✓ გაიგზავნა'
-                        : lastEmailStatus.status === 'skipped'
-                          ? 'გამოტოვებულია'
-                          : '✕ შეცდომა'}
-                    </span>
-                  ) : (
-                    <span className="rounded-md bg-surface-variant px-2 py-0.5 text-[10.5px] font-semibold text-on-surface-variant">
-                      ჩანაწერი ჯერ არ არის
-                    </span>
-                  )}
-                </div>
-
-                {lastEmailStatus ? (
-                  <div className="space-y-1 text-[11.5px] text-on-surface-variant">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                      <span className="min-w-0 break-all">
-                        <strong className="text-on-surface">მიმღები:</strong>{' '}
-                        {lastEmailStatus.to || 'ელ.ფოსტა არ არის მითითებული'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                      <span>
-                        <strong className="text-on-surface">მოვლენა:</strong>{' '}
-                        {EMAIL_EVENT_LABELS[lastEmailStatus.event] || lastEmailStatus.event}
-                      </span>
-                      <span>
-                        <strong className="text-on-surface">დრო:</strong>{' '}
-                        {(() => {
-                          try {
-                            return new Date(lastEmailStatus.timestamp).toLocaleString('ka-GE', {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            });
-                          } catch {
-                            return lastEmailStatus.timestamp;
-                          }
-                        })()}
-                      </span>
-                      {typeof lastEmailStatus.httpStatus === 'number' && (
-                        <span className="font-mono text-[10.5px]">
-                          HTTP {lastEmailStatus.httpStatus}
-                        </span>
-                      )}
-                    </div>
-                    {lastEmailStatus.reason && (
-                      <p className="text-[11px] leading-snug text-on-surface-variant break-words">
-                        {lastEmailStatus.reason}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-on-surface-variant leading-snug">
-                    როგორც კი ჩაწერაზე, დადასტურებაზე, გადატანაზე, გაუქმებაზე ან ტესტზე იმეილი გაიგზავნება, ზუსტი სტატუსი აქ გამოჩნდება.
-                  </p>
-                )}
-              </div>
-
-              {/* Test Email Action */}
-              <div className="space-y-2 pt-1 border-t border-outline/60">
-                <div>
-                  <label
-                    htmlFor="settings-test-email-to"
-                    className="block text-[11px] font-semibold text-on-surface-variant mb-1"
-                  >
-                    სატესტო მიმღების ელ.ფოსტა
-                  </label>
-                  <input
-                    id="settings-test-email-to"
-                    type="email"
-                    data-no-ka="true"
-                    value={testEmailTarget}
-                    onChange={(e) => setTestEmailTarget(e.target.value)}
-                    placeholder={userEmail || SUPER_ADMIN_EMAIL}
-                    className="w-full h-9 px-3 rounded-xl bg-surface-card border border-outline text-xs text-on-surface focus:outline-none focus:border-primary-deep"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="email-notify-test-btn"
-                  disabled={sendingTestEmail}
-                  onClick={() => void handleSendTestEmail()}
-                  className="w-full h-9 px-3 rounded-xl bg-surface-card hover:bg-primary-container hover:text-primary-deep border border-outline text-on-surface text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {sendingTestEmail ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>
-                    {sendingTestEmail ? 'იგზავნება...' : '✉️ ტესტ წერილის გაგზავნა'}
-                  </span>
-                </button>
-
-                {testEmailFeedback && (
-                  <p
-                    role="status"
-                    className={`rounded-xl px-3 py-2 text-[11.5px] font-medium leading-snug border ${
-                      testEmailFeedback.type === 'ok'
-                        ? 'bg-fits-container/70 border-fits/30 text-on-fits-container'
-                        : 'bg-conflict-container/70 border-conflict/30 text-on-conflict-container'
-                    }`}
-                  >
-                    {testEmailFeedback.text}
-                  </p>
-                )}
-              </div>
             </div>
             )}
 

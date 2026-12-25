@@ -6,7 +6,7 @@ import { getClientRenewalStatus } from './smartScheduling';
 export type ClientDirectoryStatus = 'due' | 'active' | 'new';
 export type ClientStatusFilter = 'all' | 'online' | ClientDirectoryStatus;
 export type ClientSortKey = 'name' | 'lastVisit' | 'visitCount';
-export type ClientViewMode = 'cards' | 'list' | 'table';
+export type ClientViewMode = 'cards' | 'list' | 'table' | 'districts';
 
 export interface EnrichedDirectoryClient {
   client: Client;

@@ -151,7 +151,7 @@ export function getClientInitials(name: string | undefined | null): string {
     .replace(/[^\p{L}\s]/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');
-  if (!cleaned) return 'კ';
+  if (!cleaned) return 'მ';
   const parts = cleaned.split(' ').filter(Boolean);
   const raw =
     parts.length >= 2

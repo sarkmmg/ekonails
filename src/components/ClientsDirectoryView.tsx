@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
+  CalendarPlus,
+  ChevronDown,
+  ChevronRight,
   LayoutGrid,
   List,
   MapPin,
@@ -55,7 +59,7 @@ interface ClientsDirectoryViewProps {
 
 const STATUS_FILTER_OPTIONS: Array<{ id: ClientStatusFilter; label: string }> = [
   { id: 'all', label: 'ყველა' },
-  { id: 'online', label: 'Online' },
+  { id: 'online', label: 'ონლაინ' },
   { id: 'due', label: 'დრო მოუწია' },
   { id: 'active', label: 'აქტიური' },
   { id: 'new', label: 'ახალი' },
@@ -75,6 +79,7 @@ const VIEW_MODE_OPTIONS: Array<{
   { id: 'cards', label: 'ბარათები', icon: LayoutGrid },
   { id: 'list', label: 'სია', icon: List },
   { id: 'table', label: 'ცხრილი', icon: Table2 },
+  { id: 'districts', label: 'უბნებით', icon: Building2 },
 ];
 
 function getStatusBadgeClass(status: ClientDirectoryStatus): string {
@@ -110,6 +115,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<ClientStatusFilter>('all');
   const [sortBy, setSortBy] = useState<ClientSortKey>('name');
   const [viewMode, setViewMode] = useState<ClientViewMode>('cards');
+  const [collapsedDistrictKeys, setCollapsedDistrictKeys] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
@@ -445,7 +451,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                       <ClientAvatar client={client} name={client.name} size="sm" />
                       {entry.isOnline && (
                         <span
-                          title="მომხმარებელი ახლა საიტზეა (Online)"
+                          title="მომხმარებელი ახლა საიტზეა (ონლაინ)"
                           className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-surface-card"
                         />
                       )}
@@ -475,7 +481,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                         {entry.isOnline && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 text-[10px] font-semibold shrink-0 whitespace-nowrap">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            Online
+                            ონლაინ
                           </span>
                         )}
                       </div>
@@ -558,7 +564,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                     <ClientAvatar client={client} name={client.name} size="sm" />
                     {entry.isOnline && (
                       <span
-                        title="Online"
+                        title="ონლაინ"
                         className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card"
                       />
                     )}
@@ -576,7 +582,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                         )}
                         {entry.isOnline && (
                           <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0 whitespace-nowrap">
-                            Online
+                            ონლაინ
                           </span>
                         )}
                       </div>
@@ -623,6 +629,190 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
               );
             })}
           </div>
+        ) : viewMode === 'districts' ? (
+          /* 4. GROUPED BY DISTRICTS VIEW */
+          (() => {
+            const groupedMap = new Map<string, EnrichedDirectoryClient[]>();
+            for (const entry of visibleClients) {
+              const cityText = entry.client.city?.trim() || '';
+              const districtText = entry.client.district?.trim() || '';
+              let groupLabel = 'მისამართის გარეშე';
+              if (cityText && districtText) {
+                groupLabel = `${cityText} · ${districtText}`;
+              } else if (districtText) {
+                groupLabel = districtText;
+              } else if (cityText) {
+                groupLabel = cityText;
+              }
+              const list = groupedMap.get(groupLabel);
+              if (list) list.push(entry);
+              else groupedMap.set(groupLabel, [entry]);
+            }
+
+            const districtGroups = Array.from(groupedMap.entries()).sort((a, b) => {
+              if (a[0] === 'მისამართის გარეშე') return 1;
+              if (b[0] === 'მისამართის გარეშე') return -1;
+              if (b[1].length !== a[1].length) return b[1].length - a[1].length;
+              return a[0].localeCompare(b[0], 'ka');
+            });
+
+            return (
+              <div
+                data-testid="clients-districts-view"
+                className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start"
+              >
+                {districtGroups.map(([groupLabel, groupEntries]) => {
+                  const isCollapsed = Boolean(collapsedDistrictKeys[groupLabel]);
+                  return (
+                    <div
+                      key={groupLabel}
+                      className="rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.03)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedDistrictKeys((prev) => ({
+                            ...prev,
+                            [groupLabel]: !prev[groupLabel],
+                          }))
+                        }
+                        className="w-full px-3.5 py-2.5 bg-surface-variant/45 hover:bg-surface-variant/75 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MapPin className="w-4 h-4 text-primary-deep shrink-0" />
+                          <span className="text-sm font-bold text-on-surface truncate">
+                            {groupLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2 py-0.5 rounded-full bg-primary-container/80 text-primary-deep text-[11px] font-bold tabular-nums">
+                            {groupEntries.length}
+                          </span>
+                          {isCollapsed ? (
+                            <ChevronRight className="w-4 h-4 text-on-surface-variant" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-on-surface-variant" />
+                          )}
+                        </div>
+                      </button>
+
+                      {!isCollapsed && (
+                        <div className="divide-y divide-outline/75">
+                          {groupEntries.map((entry) => {
+                            const { client } = entry;
+                            const isSelected = !isCreatingNew && selectedClientId === client.id;
+                            const canDirectChat = Boolean(client.customerUid && onOpenDirectChat);
+                            const unreadCount = client.customerUid
+                              ? unreadByCustomerUid?.[client.customerUid] || 0
+                              : 0;
+                            return (
+                              <div
+                                key={client.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => handleSelectClient(client.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    handleSelectClient(client.id);
+                                  }
+                                }}
+                                data-testid={`client-district-row-${client.id}`}
+                                className={`px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#F9EDE9]/65 dark:bg-[#2B1F1B]/75'
+                                    : 'hover:bg-surface-variant/40'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <div className="relative shrink-0">
+                                    <ClientAvatar client={client} name={client.name} size="sm" />
+                                    {entry.isOnline && (
+                                      <span
+                                        title="ონლაინ"
+                                        className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card"
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className="text-sm font-semibold text-on-surface truncate">
+                                        {client.name}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${getStatusBadgeClass(
+                                          entry.directoryStatus
+                                        )}`}
+                                      >
+                                        {entry.statusLabelKa}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-on-surface-variant mt-0.5">
+                                      {client.street?.trim() && (
+                                        <span className="truncate max-w-[200px]">
+                                          {client.street.trim()}
+                                          {client.apartment?.trim() ? `, ${client.apartment.trim()}` : ''}
+                                        </span>
+                                      )}
+                                      {client.phone && (
+                                        <span className="tabular-nums shrink-0">{client.phone}</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {canDirectChat && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenDirectChat?.(client);
+                                      }}
+                                      title="პირადი ჩატი"
+                                      className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#F9EDE9] dark:bg-[#2B1F1B] text-[#9E5242] dark:text-[#F2B5A7] border border-[#E7C9C0] dark:border-[#4A322C] text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      <MessageCircle className="w-3 h-3" />
+                                      {unreadCount > 0 && (
+                                        <span className="px-1 min-w-[14px] h-3.5 rounded-full bg-rose-500 text-white text-[9.5px] font-bold inline-flex items-center justify-center">
+                                          {unreadCount}
+                                        </span>
+                                      )}
+                                    </button>
+                                  )}
+                                  {client.phone && (
+                                    <a
+                                      href={`tel:${client.phone.replace(/[^\d+]/g, '')}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      title="დარეკვა"
+                                      className="w-7 h-7 rounded-lg bg-surface-variant/80 hover:bg-primary-container hover:text-primary-deep text-on-surface-variant inline-flex items-center justify-center transition-colors"
+                                    >
+                                      <Phone className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onBookClient(client);
+                                    }}
+                                    title="ვიზიტის ჩაწერა"
+                                    className="w-7 h-7 rounded-lg bg-primary-container/80 hover:bg-primary-deep hover:text-on-primary-deep text-primary-deep inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <CalendarPlus className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()
         ) : (
           /* 3. STRUCTURED TABLE VIEW */
           <div
@@ -664,7 +854,7 @@ export const ClientsDirectoryView: React.FC<ClientsDirectoryViewProps> = ({
                               <ClientAvatar client={client} name={client.name} size="sm" />
                               {entry.isOnline && (
                                 <span
-                                  title="Online"
+                                  title="ონლაინ"
                                   className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-surface-card"
                                 />
                               )}

@@ -363,8 +363,8 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
       onStepChange('cart');
       setSubmitSuccess(
         visitGroups.length > 1
-          ? `✓ ${visitGroups.length} შეკვეთა წარმატებით გაიგზავნა! ეკო მალე დაგიკავშირდებათ დასადასტურებლად.`
-          : '✓ თქვენი შეკვეთა წარმატებით გაიგზავნა! ეკო მალე დაგიკავშირდებათ დასადასტურებლად.'
+          ? `${visitGroups.length} შეკვეთა წარმატებით გაიგზავნა! ეკო მალე დაგიკავშირდებათ დასადასტურებლად.`
+          : 'თქვენი შეკვეთა წარმატებით გაიგზავნა! ეკო მალე დაგიკავშირდებათ დასადასტურებლად.'
       );
     } catch (err) {
       setSubmitError(
@@ -833,7 +833,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                           }`}
                         >
                           <Clock className="w-3.5 h-3.5" />
-                          <span>⏳ დრო დასაზუსტებელია (ეკო დამიკავშირდეს)</span>
+                          <span>დრო დასაზუსტებელია (ეკო დამიკავშირდეს)</span>
                         </button>
 
                         {/* Custom Touch Date & Time Pickers (optional override) */}
@@ -1015,8 +1015,8 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                     <Check className="w-4 h-4" />
                     <span>
                       {visitGroups.length > 1
-                        ? `✓ ${visitGroups.length} შეკვეთის გაგზავნა`
-                        : '✓ შეკვეთის გაგზავნა'}
+                        ? `${visitGroups.length} შეკვეთის გაგზავნა`
+                        : 'შეკვეთის გაგზავნა'}
                     </span>
                   </>
                 )}

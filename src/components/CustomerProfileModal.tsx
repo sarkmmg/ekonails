@@ -489,7 +489,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         aria-modal="true"
         aria-label="ჩემი კაბინეტი"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-2xl sm:max-w-xl sm:rounded-3xl"
+        className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-2xl sm:max-w-xl sm:rounded-3xl"
       >
         {/* Top Modal Header */}
         <div className="shrink-0 border-b border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-5 pb-4 pt-5 sm:px-6">
@@ -572,7 +572,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6">
           {error && (
             <div
               role="alert"

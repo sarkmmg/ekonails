@@ -1055,11 +1055,11 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       {/* Lightbox Modal */}
       {lightboxItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
           onClick={() => setLightboxItem(null)}
         >
           <div
-            className="relative w-full max-w-2xl overflow-hidden rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] shadow-2xl"
+            className="relative w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -1107,11 +1107,11 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       {/* Auth Modal (Google + Email/Password — NO Apple) */}
       {authModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
           onClick={() => setAuthModalOpen(false)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA] p-6 shadow-2xl sm:p-7"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#1E1B1E] dark:text-[#F5EFEA] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:p-7"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -1281,7 +1281,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
       {/* Compact Sticky Bottom Cart Bar (when items selected) */}
       {totalCartCount > 0 && (
-        <div className="fixed bottom-4 left-4 right-20 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 pointer-events-none">
+        <div className="fixed bottom-[calc(82px+env(safe-area-inset-bottom))] left-3 right-3 sm:bottom-[max(1rem,env(safe-area-inset-bottom))] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 pointer-events-none">
           <div className="pointer-events-auto flex items-center justify-between gap-3 rounded-2xl bg-[#2A141D]/95 backdrop-blur-xl border border-[#C98A9C]/35 text-white px-4 py-2.5 shadow-[0_14px_40px_rgba(30,10,18,0.45)] max-w-md mx-auto">
             <div className="min-w-0 flex items-center gap-2.5">
               <span className="w-8 h-8 rounded-xl bg-[#9E2A4A] flex items-center justify-center shrink-0">
@@ -1309,13 +1309,13 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       {/* Duplicate Service Confirmation Dialog */}
       {duplicateConfirmService && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
           onClick={() => setDuplicateConfirmService(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-sm rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-6 shadow-2xl space-y-4"
+            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl border border-transparent dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">

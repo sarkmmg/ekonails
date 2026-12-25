@@ -179,13 +179,12 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-      style={{ paddingBottom: 'max(20px, calc(env(safe-area-inset-bottom, 0px) + 20px))' }}
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="update-available-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[82dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-4 pt-4 pb-3 sm:px-5 sm:pt-5 sm:pb-4 border-b border-outline flex items-start justify-between gap-2.5 shrink-0">
           <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
@@ -267,7 +266,7 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-t border-outline bg-surface/60 flex flex-col gap-2 shrink-0">
+        <div className="px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-5 sm:pt-4 border-t border-outline bg-surface/60 flex flex-col gap-2 shrink-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
             <button
               type="button"
@@ -326,13 +325,12 @@ export const PostUpdateWhatsNewModal: React.FC<PostUpdateWhatsNewModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-      style={{ paddingBottom: 'max(20px, calc(env(safe-area-inset-bottom, 0px) + 20px))' }}
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="post-update-whats-new-title"
     >
-      <div className="w-full max-w-lg max-h-[82dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl bg-surface-card border border-outline shadow-2xl overflow-hidden">
         {/* Header (fixed) */}
         <div className="px-4 pt-4 pb-3 sm:px-5 sm:pt-5 sm:pb-4 border-b border-outline flex items-start justify-between gap-2.5 shrink-0">
           <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
@@ -378,7 +376,7 @@ export const PostUpdateWhatsNewModal: React.FC<PostUpdateWhatsNewModalProps> = (
         </div>
 
         {/* Primary "გასაგებია" Button (fixed footer) */}
-        <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-t border-outline bg-surface/60 shrink-0">
+        <div className="px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-5 sm:pt-4 border-t border-outline bg-surface/60 shrink-0">
           <button
             type="button"
             onClick={onDismiss}

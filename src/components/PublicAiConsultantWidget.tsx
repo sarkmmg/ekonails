@@ -610,7 +610,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
           aria-label="ეკოს კონსულტანტი"
           title="ეკოს კონსულტანტი"
           data-testid="public-ai-launcher-btn"
-          className="group fixed bottom-[18px] right-[18px] z-[70] flex h-[54px] min-w-[54px] items-center justify-end rounded-full border border-[#DFC7BF]/55 bg-gradient-to-br from-[#9E2A4A] to-[#741A33] p-0 text-white shadow-[0_14px_34px_-8px_rgba(116,26,51,0.62)] transition-all duration-[280ms] ease-out hover:-translate-y-0.5 hover:shadow-[0_18px_40px_-8px_rgba(116,26,51,0.75)] active:scale-95 cursor-pointer"
+          className="group fixed bottom-[max(18px,calc(12px+env(safe-area-inset-bottom)))] right-[18px] z-[70] flex h-[54px] min-w-[54px] items-center justify-end rounded-full border border-[#DFC7BF]/55 bg-gradient-to-br from-[#9E2A4A] to-[#741A33] p-0 text-white shadow-[0_14px_34px_-8px_rgba(116,26,51,0.62)] transition-all duration-[280ms] ease-out hover:-translate-y-0.5 hover:shadow-[0_18px_40px_-8px_rgba(116,26,51,0.75)] active:scale-95 cursor-pointer"
         >
           <span
             className={`overflow-hidden whitespace-nowrap text-[13px] font-bold tracking-tight transition-[max-width,padding,opacity] duration-[280ms] ease-out ${
@@ -647,7 +647,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
       {isPopupVisible && (
         <section
           aria-label="ეკოს კონსულტანტი და ჩატი"
-          className="fixed bottom-3 right-3 z-[70] flex h-[min(580px,calc(100vh-84px))] w-[min(395px,calc(100vw-24px))] flex-col overflow-hidden rounded-[20px] border border-[#E5DDD8] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-[0_20px_54px_-14px_rgba(30,27,30,0.42)] dark:shadow-[0_20px_54px_-14px_rgba(0,0,0,0.75)] sm:bottom-5 sm:right-5"
+          className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] right-3 z-[70] flex max-h-[90dvh] h-[min(580px,calc(100dvh-84px))] w-[min(395px,calc(100vw-24px))] flex-col overflow-hidden rounded-[20px] border border-[#E5DDD8] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#110E0D] text-[#1E1B1E] dark:text-[#F5EFEA] shadow-[0_20px_54px_-14px_rgba(30,27,30,0.42)] dark:shadow-[0_20px_54px_-14px_rgba(0,0,0,0.75)] sm:bottom-[max(20px,env(safe-area-inset-bottom))] sm:right-5"
         >
           {/* Header */}
           <div className="shrink-0 bg-gradient-to-r from-[#9E2A4A] to-[#741A33] px-4 pt-3 pb-2.5 text-white">
@@ -1046,7 +1046,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 <span>
                                   {isSubmittingThis
                                     ? 'იგზავნება...'
-                                    : '✓ დადასტურება და გაგზავნა'}
+                                    : 'დადასტურება და გაგზავნა'}
                                 </span>
                               </button>
                               <button
@@ -1056,7 +1056,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                                 className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#D9CFC9] dark:border-[#3D332E] bg-[#FAF8F6] dark:bg-[#251F1C] px-3 py-2 text-xs font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] disabled:opacity-60 cursor-pointer"
                               >
                                 <Pencil className="h-3 w-3" />
-                                <span>✏️ ჩასწორება</span>
+                                <span>ჩასწორება</span>
                               </button>
                             </div>
                           )}
@@ -1241,7 +1241,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
           {/* Composer Footer with Emoji Picker */}
           {(activeTab === 'ai' || Boolean(firebaseUser)) && (
-          <div className="relative shrink-0 border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3 py-2.5">
+          <div className="relative shrink-0 border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#1B1614] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {isEmojiOpen && (
               <div
                 ref={emojiPopoverRef}
