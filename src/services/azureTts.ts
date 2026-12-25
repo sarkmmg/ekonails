@@ -2,9 +2,36 @@ import { DEFAULT_BACKEND_API_URL } from '../utils/cmsUtils';
 import { normalizeWaAvatarApiUrl } from './whatsappAvatar';
 
 export const AI_TTS_STORAGE_KEY = 'ekonail_ai_tts_enabled';
-export const AI_TTS_VOICE = 'ka-GE-EkaNeural';
+export const AI_TTS_VOICE_STORAGE_KEY = 'ekonail_ai_tts_voice';
+export const AI_TTS_SPEED_STORAGE_KEY = 'ekonail_ai_tts_speed';
+export const AI_TTS_SETTINGS_EVENT = 'ekonail-ai-tts-settings-changed';
+
+export type AiTtsVoiceId = 'ka-GE-EkaNeural' | 'ka-GE-GiorgiNeural';
+
+export const AI_TTS_VOICE: AiTtsVoiceId = 'ka-GE-EkaNeural';
+export const AI_TTS_DEFAULT_VOICE: AiTtsVoiceId = 'ka-GE-EkaNeural';
+export const AI_TTS_DEFAULT_SPEED = 1.15;
+export const AI_TTS_MIN_SPEED = 0.8;
+export const AI_TTS_MAX_SPEED = 1.5;
+export const AI_TTS_SPEED_STEP = 0.05;
+export const AI_TTS_TEST_PHRASE = 'გამარჯობა! ეკოNail-ის ასისტენტი მზად არის.';
 export const AI_TTS_MAX_CHARS = 550;
 const AI_TTS_TIMEOUT_MS = 18000;
+
+function notifyAiTtsSettingsChanged(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(AI_TTS_SETTINGS_EVENT));
+  } catch {
+    // ignore event dispatch errors
+  }
+}
+
+export function clampAiTtsSpeed(value: number): number {
+  if (!Number.isFinite(value)) return AI_TTS_DEFAULT_SPEED;
+  const clamped = Math.min(AI_TTS_MAX_SPEED, Math.max(AI_TTS_MIN_SPEED, value));
+  return Math.round(clamped * 100) / 100;
+}
 
 export function loadAiTtsEnabled(): boolean {
   try {
@@ -19,9 +46,61 @@ export function loadAiTtsEnabled(): boolean {
 export function saveAiTtsEnabled(enabled: boolean): void {
   try {
     window.localStorage.setItem(AI_TTS_STORAGE_KEY, enabled ? 'true' : 'false');
+    notifyAiTtsSettingsChanged();
   } catch {
     // ignore storage errors
   }
+}
+
+export function loadAiTtsVoice(): AiTtsVoiceId {
+  try {
+    const raw = (window.localStorage.getItem(AI_TTS_VOICE_STORAGE_KEY) || '').trim();
+    if (raw === 'ka-GE-GiorgiNeural' || raw === 'ka-GE-EkaNeural') {
+      return raw;
+    }
+    return AI_TTS_DEFAULT_VOICE;
+  } catch {
+    return AI_TTS_DEFAULT_VOICE;
+  }
+}
+
+export function saveAiTtsVoice(voice: AiTtsVoiceId): void {
+  try {
+    window.localStorage.setItem(AI_TTS_VOICE_STORAGE_KEY, voice);
+    notifyAiTtsSettingsChanged();
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadAiTtsSpeed(): number {
+  try {
+    const raw = window.localStorage.getItem(AI_TTS_SPEED_STORAGE_KEY);
+    if (raw === null || raw.trim() === '') return AI_TTS_DEFAULT_SPEED;
+    const parsed = Number.parseFloat(raw);
+    return clampAiTtsSpeed(parsed);
+  } catch {
+    return AI_TTS_DEFAULT_SPEED;
+  }
+}
+
+export function saveAiTtsSpeed(speed: number): void {
+  try {
+    const clean = clampAiTtsSpeed(speed);
+    window.localStorage.setItem(AI_TTS_SPEED_STORAGE_KEY, clean.toFixed(2));
+    notifyAiTtsSettingsChanged();
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatAiTtsVoiceShortName(voice: AiTtsVoiceId): string {
+  return voice === 'ka-GE-GiorgiNeural' ? 'გიორგი' : 'ეკა';
+}
+
+export function formatAiTtsSpeedLabel(speed: number): string {
+  const clean = clampAiTtsSpeed(speed);
+  return `${clean.toFixed(2).replace(/0$/, '')}x`;
 }
 
 export function prepareTextForAzureTts(
@@ -76,7 +155,8 @@ export interface SpeakAzureTtsParams {
   text: string;
   apiBaseUrl?: string;
   apiKey?: string;
-  voice?: string;
+  voice?: AiTtsVoiceId | string;
+  speed?: number;
 }
 
 export interface AzureTtsPlayer {
@@ -184,11 +264,29 @@ export function createAzureTtsPlayer(
     setSpeaking(false);
   };
 
+  const applyNaturalPlaybackRate = (audio: HTMLAudioElement, rate: number) => {
+    try {
+      const pitched = audio as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+      };
+      if ('preservesPitch' in pitched) pitched.preservesPitch = true;
+      if ('mozPreservesPitch' in pitched) pitched.mozPreservesPitch = true;
+      if ('webkitPreservesPitch' in pitched) pitched.webkitPreservesPitch = true;
+      audio.defaultPlaybackRate = rate;
+      audio.playbackRate = rate;
+    } catch {
+      // ignore unsupported playbackRate/preservesPitch properties
+    }
+  };
+
   const speak = async ({
     text,
     apiBaseUrl,
     apiKey,
-    voice = AI_TTS_VOICE,
+    voice,
+    speed,
   }: SpeakAzureTtsParams): Promise<boolean> => {
     // Always stop previous playback or in-flight request first
     stop();
@@ -199,6 +297,12 @@ export function createAzureTtsPlayer(
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return false;
     }
+
+    const effectiveVoice = (voice || '').trim() || loadAiTtsVoice();
+    const effectiveSpeed =
+      typeof speed === 'number' && Number.isFinite(speed)
+        ? clampAiTtsSpeed(speed)
+        : loadAiTtsSpeed();
 
     const baseUrl = normalizeWaAvatarApiUrl(apiBaseUrl || '') || DEFAULT_BACKEND_API_URL;
     const currentSeq = requestSeq;
@@ -227,7 +331,7 @@ export function createAzureTtsPlayer(
         headers,
         body: JSON.stringify({
           text: preparedText,
-          voice,
+          voice: effectiveVoice,
         }),
         signal: controller.signal,
       });
@@ -252,6 +356,7 @@ export function createAzureTtsPlayer(
       sharedAudio = audio;
       audio.muted = false;
       audio.src = objectUrl;
+      applyNaturalPlaybackRate(audio, effectiveSpeed);
       activeObjectUrl = objectUrl;
       activeAudio = audio;
 
@@ -274,6 +379,7 @@ export function createAzureTtsPlayer(
       setSpeaking(true);
       try {
         await audio.play();
+        applyNaturalPlaybackRate(audio, effectiveSpeed);
         audioUnlocked = true;
       } catch {
         // Autoplay blocked or decode failed — fail silently and keep text reply

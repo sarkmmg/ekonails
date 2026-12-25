@@ -143,6 +143,23 @@
         "notes", "status", "createdAt", "updatedAt"
       ]
     },
+    "SharedExpense": {
+      "title": "SharedExpense",
+      "description": "Shared studio expense record (fuel, parking, taxi, transit, supplies, other) accessible by all authorized admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "category": { "type": "string", "enum": ["fuel", "parking", "taxi", "transit", "supplies", "other"] },
+        "amount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "appointmentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "date", "category", "amount", "note", "createdAt", "updatedAt"]
+    },
     "AdminsConfig": {
       "title": "AdminsConfig",
       "description": "Dynamic list of authorized admin email addresses (excluding immutable Super Admin).",
@@ -227,6 +244,7 @@
         "homeLng": { "type": ["number", "null"] },
         "includeReturnTripHome": { "type": "boolean" },
         "deletedClientIds": { "type": "array", "description": "Up to 500 deleted client ID/phone/name keys to prevent resurrection on reload" },
+        "migratedLegacyUids": { "type": "array", "description": "Up to 30 admin UIDs whose legacy per-user collections have been migrated to shared top-level collections" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["updatedAt"]
@@ -423,9 +441,25 @@
     }
   },
   "firestore": {
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceItem" },
+      "description": "Shared studio catalog of nail and pedicure services accessible by Super Admin and all authorized admins."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Shared studio client directory accessible live by Super Admin and all authorized admins."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Shared studio schedule of appointments, revenue, and visit metrics accessible live by Super Admin and all authorized admins."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SharedExpense" },
+      "description": "Shared studio expense ledger accessible live by Super Admin and all authorized admins."
+    },
     "/users/{userId}/settings/{docId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
-      "description": "Per-user private preferences document (docId = 'preferences')."
+      "description": "Legacy per-user private preferences document retained for automatic migration (docId = 'preferences')."
     },
     "/users/{userId}/profile/{docId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
@@ -433,15 +467,15 @@
     },
     "/users/{userId}/services/{serviceId}": {
       "schema": { "$ref": "#/entities/ServiceItem" },
-      "description": "Per-user catalog of nail and pedicure services."
+      "description": "Legacy per-user catalog retained for automatic migration to /services/{serviceId}."
     },
     "/users/{userId}/clients/{clientId}": {
       "schema": { "$ref": "#/entities/Client" },
-      "description": "Per-user private user directory containing addresses, phone numbers, and nail care notes."
+      "description": "Legacy per-user client directory retained for automatic migration to /clients/{clientId}."
     },
     "/users/{userId}/appointments/{appointmentId}": {
       "schema": { "$ref": "#/entities/Appointment" },
-      "description": "Per-user scheduled mobile visits with timing, pricing, parking, and travel metrics."
+      "description": "Legacy per-user appointments retained for automatic migration to /appointments/{appointmentId}."
     },
     "/config/admins": {
       "schema": { "$ref": "#/entities/AdminsConfig" },
@@ -469,7 +503,7 @@
     },
     "/ekonails_shared/{docId}": {
       "schema": { "$ref": "#/entities/SharedAppState" },
-      "description": "Shared runtime state document (docId = 'state') holding the admin-configured remote Gemini AI model ID."
+      "description": "Shared runtime state and workspace documents ('state', 'workspace_settings', 'workspace_backup')."
     },
     "/public_availability/{docId}": {
       "schema": { "$ref": "#/entities/PublicAvailability" },

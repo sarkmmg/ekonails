@@ -54,6 +54,7 @@ import {
   getGoogleAccessToken,
   loadBackupCloud,
   loadUserSettingsCloud,
+  migrateLegacyUserDataToSharedCloud,
   saveAppointmentCloud,
   saveBackupCloud,
   saveClientCloud,
@@ -739,10 +740,20 @@ function EkoNailsWorkspace() {
     () => sanitizeAdminPermissions(publicSiteSettings.adminPermissions),
     [publicSiteSettings.adminPermissions]
   );
-  const effectivePermissions: AdminPermissions = useMemo(
-    () => (isEffectiveSuperAdmin ? FULL_SUPER_ADMIN_PERMISSIONS : liveAdminPermissions),
-    [isEffectiveSuperAdmin, liveAdminPermissions]
-  );
+  const effectivePermissions: AdminPermissions = useMemo(() => {
+    if (isEffectiveSuperAdmin) return FULL_SUPER_ADMIN_PERMISSIONS;
+    // Core operational workspace permissions are ALWAYS active for authorized admins (e.g. Eko)
+    // so schedule, bookings, clients, services, revenue/expenses stats, and chat are never blocked.
+    return {
+      ...liveAdminPermissions,
+      canManageBookings: true,
+      canManageClients: true,
+      canManageServices: true,
+      canManageRestDays: true,
+      canViewStats: true,
+      canUseAdminChat: true,
+    };
+  }, [isEffectiveSuperAdmin, liveAdminPermissions]);
   const effectivePermissionsRef = useRef<AdminPermissions>(effectivePermissions);
   effectivePermissionsRef.current = effectivePermissions;
 
@@ -1258,17 +1269,18 @@ function EkoNailsWorkspace() {
       cloudClients: Client[],
       cloudAppointments: Appointment[]
     ) => {
-      const storageFlag = `${REAL_SEED_MIGRATION_FLAG}_cloud_${uid}`;
+      const storageFlag = `${REAL_SEED_MIGRATION_FLAG}_shared_v1`;
       const hasDemoInCloud = containsLegacyDemoData(cloudClients, cloudAppointments);
-      let alreadyPurgedCloud = false;
-      try {
-        alreadyPurgedCloud = localStorage.getItem(storageFlag) === '1';
-      } catch {
-        alreadyPurgedCloud = false;
+      if (!hasDemoInCloud) {
+        try {
+          localStorage.setItem(storageFlag, '1');
+        } catch {
+          // ignore
+        }
+        return;
       }
-      if (!hasDemoInCloud && alreadyPurgedCloud) return;
-      if (cloudPurgeRanForUidRef.current.has(uid)) return;
-      cloudPurgeRanForUidRef.current.add(uid);
+      if (cloudPurgeRanForUidRef.current.has('shared')) return;
+      cloudPurgeRanForUidRef.current.add('shared');
 
       try {
         const demoClients = cloudClients.filter((c) => isLegacyDemoName(c.name));
@@ -1283,14 +1295,8 @@ function EkoNailsWorkspace() {
         ]);
 
         const cleaned = filterOutLegacyDemoRecords(cloudClients, cloudAppointments);
-        const seedClients =
-          cleaned.clients.length > 0
-            ? cleaned.clients
-            : createDefaultClients(uid).map((c) => ({ ...c, ownerId: uid }));
-        const seedAppointments =
-          cleaned.appointments.length > 0
-            ? cleaned.appointments
-            : createDefaultAppointments(uid).map((a) => ({ ...a, ownerId: uid }));
+        const seedClients = cleaned.clients;
+        const seedAppointments = cleaned.appointments;
         const vikaClean = migrateVitaToVika(seedClients, seedAppointments);
         const reconciledClean = reconcileClientsFromAppointments(
           vikaClean.clients,
@@ -1354,7 +1360,7 @@ function EkoNailsWorkspace() {
           // ignore
         }
       } catch {
-        cloudPurgeRanForUidRef.current.delete(uid);
+        cloudPurgeRanForUidRef.current.delete('shared');
       }
     };
 
@@ -1678,259 +1684,268 @@ function EkoNailsWorkspace() {
           }
         });
 
-        const localCurrent = settingsRef.current;
-        void loadUserSettingsCloud(user.uid, localCurrent.theme)
-          .then((loaded) => {
+        // 4. Zero-data-loss one-time migration from legacy `users/{uid}/...` into shared top-level collections,
+        //    then attach live shared `onSnapshot` listeners so Super Admin & all Admins stay 100% in sync!
+        void migrateLegacyUserDataToSharedCloud(user.uid)
+          .catch(() => null)
+          .then(() => {
             if (currentEpoch !== authEpoch) return;
-            if (loaded) {
-              const hasLoadedHome = Boolean(
-                loaded.settings.homeAddress ||
-                  loaded.settings.homeDistrict ||
-                  loaded.settings.homeCity ||
-                  typeof loaded.settings.homeLat === 'number'
-              );
-              const mergedSettings: UserSettings = {
-                ...loaded.settings,
-                customGeminiApiKey:
-                  loaded.settings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
-                waAvatarApiUrl:
-                  loaded.settings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
-                waAvatarApiKey:
-                  loaded.settings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
-                emailNotificationsEnabled:
-                  typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
-                    ? settingsRef.current.emailNotificationsEnabled
-                    : true,
-                adminNotificationEmails: sanitizeNotificationEmailsList(
-                  settingsRef.current.adminNotificationEmails
-                ),
-                ...(hasLoadedHome
-                  ? {}
-                  : {
-                      homeAddress: settingsRef.current.homeAddress,
-                      homeCity: settingsRef.current.homeCity,
-                      homeDistrict: settingsRef.current.homeDistrict,
-                      homeLat: settingsRef.current.homeLat,
-                      homeLng: settingsRef.current.homeLng,
-                      includeReturnTripHome: settingsRef.current.includeReturnTripHome,
-                    }),
-              };
-              setSettings(mergedSettings);
-              setAdminCloudSettingsLoaded(true);
-              setTheme(mergedSettings.theme);
-              localStorage.setItem(LS_KEYS.theme, mergedSettings.theme);
-              localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedSettings));
-              if (loaded.migratedFromLegacy) {
-                void saveUserSettingsCloud(user.uid, mergedSettings).catch(console.error);
-              }
-              const loadedHoursSig = `${mergedSettings.workStartTime}-${mergedSettings.workEndTime}`;
-              if (
-                lastSyncedPublicWorkHoursSigRef.current !== loadedHoursSig ||
-                publicSiteSettingsRef.current.workStart !== mergedSettings.workStartTime ||
-                publicSiteSettingsRef.current.workEnd !== mergedSettings.workEndTime
-              ) {
-                lastSyncedPublicWorkHoursSigRef.current = loadedHoursSig;
-                void savePublicWorkingHoursCloud(
-                  mergedSettings.workStartTime,
-                  mergedSettings.workEndTime,
-                  publicSiteSettingsRef.current
-                ).catch((err) => {
-                  lastSyncedPublicWorkHoursSigRef.current = '';
-                  console.warn('[EkoNails] site_settings working hours sync failed:', err);
-                });
-              }
-            } else {
-              const initialCloud = normalizeUserSettings(
-                { ...settingsRef.current, ownerId: user.uid },
-                user.uid,
-                settingsRef.current.theme
-              );
-              setSettings(initialCloud);
-              setAdminCloudSettingsLoaded(true);
-              void saveUserSettingsCloud(user.uid, initialCloud).catch(console.error);
-              const initialHoursSig = `${initialCloud.workStartTime}-${initialCloud.workEndTime}`;
-              if (
-                lastSyncedPublicWorkHoursSigRef.current !== initialHoursSig ||
-                publicSiteSettingsRef.current.workStart !== initialCloud.workStartTime ||
-                publicSiteSettingsRef.current.workEnd !== initialCloud.workEndTime
-              ) {
-                lastSyncedPublicWorkHoursSigRef.current = initialHoursSig;
-                void savePublicWorkingHoursCloud(
-                  initialCloud.workStartTime,
-                  initialCloud.workEndTime,
-                  publicSiteSettingsRef.current
-                ).catch((err) => {
-                  lastSyncedPublicWorkHoursSigRef.current = '';
-                  console.warn('[EkoNails] site_settings working hours sync failed:', err);
-                });
-              }
-            }
-          })
-          .catch(() => {
-            // Keep local offline cache if offline
-            setAdminCloudSettingsLoaded(true);
-          });
 
-        unsubSettings = subscribeUserSettingsCloud(
-          user.uid,
-          (liveSettings) => {
-            const hasLiveHome = Boolean(
-              liveSettings.homeAddress ||
-                liveSettings.homeDistrict ||
-                liveSettings.homeCity ||
-                typeof liveSettings.homeLat === 'number'
-            );
-            const mergedLive: UserSettings = {
-              ...liveSettings,
-              customGeminiApiKey:
-                liveSettings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
-              waAvatarApiUrl:
-                liveSettings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
-              ...(hasLiveHome
-                ? {}
-                : {
-                    homeAddress: settingsRef.current.homeAddress,
-                    homeCity: settingsRef.current.homeCity,
-                    homeDistrict: settingsRef.current.homeDistrict,
-                    homeLat: settingsRef.current.homeLat,
-                    homeLng: settingsRef.current.homeLng,
-                    includeReturnTripHome: settingsRef.current.includeReturnTripHome,
-                  }),
-              waAvatarApiKey:
-                liveSettings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
-              emailNotificationsEnabled:
-                typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
-                  ? settingsRef.current.emailNotificationsEnabled
-                  : true,
-              adminNotificationEmails: sanitizeNotificationEmailsList(
-                settingsRef.current.adminNotificationEmails
-              ),
-            };
-            setSettings(mergedLive);
-            setAdminCloudSettingsLoaded(true);
-            setTheme(mergedLive.theme);
-            localStorage.setItem(LS_KEYS.theme, mergedLive.theme);
-            localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedLive));
-            const liveHoursSig = `${mergedLive.workStartTime}-${mergedLive.workEndTime}`;
-            if (
-              lastSyncedPublicWorkHoursSigRef.current !== liveHoursSig ||
-              publicSiteSettingsRef.current.workStart !== mergedLive.workStartTime ||
-              publicSiteSettingsRef.current.workEnd !== mergedLive.workEndTime
-            ) {
-              lastSyncedPublicWorkHoursSigRef.current = liveHoursSig;
-              void savePublicWorkingHoursCloud(
-                mergedLive.workStartTime,
-                mergedLive.workEndTime,
-                publicSiteSettingsRef.current
-              ).catch((err) => {
-                lastSyncedPublicWorkHoursSigRef.current = '';
-                console.warn('[EkoNails] site_settings working hours live sync failed:', err);
+            const localCurrent = settingsRef.current;
+            void loadUserSettingsCloud(user.uid, localCurrent.theme)
+              .then((loaded) => {
+                if (currentEpoch !== authEpoch) return;
+                if (loaded) {
+                  const hasLoadedHome = Boolean(
+                    loaded.settings.homeAddress ||
+                      loaded.settings.homeDistrict ||
+                      loaded.settings.homeCity ||
+                      typeof loaded.settings.homeLat === 'number'
+                  );
+                  const deviceTheme = settingsRef.current.theme;
+                  const mergedSettings: UserSettings = {
+                    ...loaded.settings,
+                    theme: deviceTheme,
+                    customGeminiApiKey:
+                      loaded.settings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
+                    waAvatarApiUrl:
+                      loaded.settings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
+                    waAvatarApiKey:
+                      loaded.settings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+                    emailNotificationsEnabled:
+                      typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
+                        ? settingsRef.current.emailNotificationsEnabled
+                        : true,
+                    adminNotificationEmails: sanitizeNotificationEmailsList(
+                      settingsRef.current.adminNotificationEmails
+                    ),
+                    ...(hasLoadedHome
+                      ? {}
+                      : {
+                          homeAddress: settingsRef.current.homeAddress,
+                          homeCity: settingsRef.current.homeCity,
+                          homeDistrict: settingsRef.current.homeDistrict,
+                          homeLat: settingsRef.current.homeLat,
+                          homeLng: settingsRef.current.homeLng,
+                          includeReturnTripHome: settingsRef.current.includeReturnTripHome,
+                        }),
+                  };
+                  setSettings(mergedSettings);
+                  setAdminCloudSettingsLoaded(true);
+                  localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedSettings));
+                  if (loaded.migratedFromLegacy) {
+                    void saveUserSettingsCloud(user.uid, mergedSettings).catch(console.error);
+                  }
+                  const loadedHoursSig = `${mergedSettings.workStartTime}-${mergedSettings.workEndTime}`;
+                  if (
+                    lastSyncedPublicWorkHoursSigRef.current !== loadedHoursSig ||
+                    publicSiteSettingsRef.current.workStart !== mergedSettings.workStartTime ||
+                    publicSiteSettingsRef.current.workEnd !== mergedSettings.workEndTime
+                  ) {
+                    lastSyncedPublicWorkHoursSigRef.current = loadedHoursSig;
+                    void savePublicWorkingHoursCloud(
+                      mergedSettings.workStartTime,
+                      mergedSettings.workEndTime,
+                      publicSiteSettingsRef.current
+                    ).catch((err) => {
+                      lastSyncedPublicWorkHoursSigRef.current = '';
+                      console.warn('[EkoNails] site_settings working hours sync failed:', err);
+                    });
+                  }
+                } else {
+                  const initialCloud = normalizeUserSettings(
+                    { ...settingsRef.current, ownerId: user.uid },
+                    user.uid,
+                    settingsRef.current.theme
+                  );
+                  setSettings(initialCloud);
+                  setAdminCloudSettingsLoaded(true);
+                  void saveUserSettingsCloud(user.uid, initialCloud).catch(console.error);
+                  const initialHoursSig = `${initialCloud.workStartTime}-${initialCloud.workEndTime}`;
+                  if (
+                    lastSyncedPublicWorkHoursSigRef.current !== initialHoursSig ||
+                    publicSiteSettingsRef.current.workStart !== initialCloud.workStartTime ||
+                    publicSiteSettingsRef.current.workEnd !== initialCloud.workEndTime
+                  ) {
+                    lastSyncedPublicWorkHoursSigRef.current = initialHoursSig;
+                    void savePublicWorkingHoursCloud(
+                      initialCloud.workStartTime,
+                      initialCloud.workEndTime,
+                      publicSiteSettingsRef.current
+                    ).catch((err) => {
+                      lastSyncedPublicWorkHoursSigRef.current = '';
+                      console.warn('[EkoNails] site_settings working hours sync failed:', err);
+                    });
+                  }
+                }
+              })
+              .catch(() => {
+                // Keep local offline cache if offline
+                setAdminCloudSettingsLoaded(true);
               });
-            }
-          },
-          (err) => {
-            console.error(err);
-          },
-          localCurrent.theme
-        );
 
-        let syncedLocalServicesOnce = false;
-        let latestCloudClients: Client[] = [];
-        let latestCloudApts: Appointment[] = [];
-        let sawClientsSnapshot = false;
-        let sawAptsSnapshot = false;
-
-        unsubData = subscribeUserCollections(user.uid, {
-          onServices: (cloudServices) => {
-            if (cloudServices.length > 0) {
-              setServices(cloudServices);
-              void syncPublicServicesCloud(cloudServices);
-            } else if (!syncedLocalServicesOnce && servicesRef.current.length > 0) {
-              syncedLocalServicesOnce = true;
-              servicesRef.current.forEach((srv) => {
-                void saveServiceCloud(user.uid, { ...srv, ownerId: user.uid }, true).catch(
-                  console.error
+            unsubSettings = subscribeUserSettingsCloud(
+              user.uid,
+              (liveSettings) => {
+                if (currentEpoch !== authEpoch) return;
+                const hasLiveHome = Boolean(
+                  liveSettings.homeAddress ||
+                    liveSettings.homeDistrict ||
+                    liveSettings.homeCity ||
+                    typeof liveSettings.homeLat === 'number'
                 );
-              });
-              void syncPublicServicesCloud(servicesRef.current);
-            }
-          },
-          onClients: (cloudClients) => {
-            sawClientsSnapshot = true;
-            latestCloudClients = cloudClients;
-            const cleanedClients = cloudClients.filter((c) => !isLegacyDemoName(c.name));
-            const localById = new Map(clientsRef.current.map((c) => [c.id, c]));
-            const hydrated = cleanedClients.map((cloudCli) => {
-              const localCli = localById.get(cloudCli.id);
-              return {
-                ...cloudCli,
-                avatarDataUrl:
-                  cloudCli.avatarDataUrl ||
-                  localCli?.avatarDataUrl ||
-                  cloudCli.avatar128 ||
-                  cloudCli.avatar64 ||
-                  '',
-                avatarUpdatedAt: cloudCli.avatarUpdatedAt ?? localCli?.avatarUpdatedAt,
-              };
+                const deviceTheme = settingsRef.current.theme;
+                const mergedLive: UserSettings = {
+                  ...liveSettings,
+                  theme: deviceTheme,
+                  customGeminiApiKey:
+                    liveSettings.customGeminiApiKey || settingsRef.current.customGeminiApiKey,
+                  waAvatarApiUrl:
+                    liveSettings.waAvatarApiUrl || settingsRef.current.waAvatarApiUrl || '',
+                  ...(hasLiveHome
+                    ? {}
+                    : {
+                        homeAddress: settingsRef.current.homeAddress,
+                        homeCity: settingsRef.current.homeCity,
+                        homeDistrict: settingsRef.current.homeDistrict,
+                        homeLat: settingsRef.current.homeLat,
+                        homeLng: settingsRef.current.homeLng,
+                        includeReturnTripHome: settingsRef.current.includeReturnTripHome,
+                      }),
+                  waAvatarApiKey:
+                    liveSettings.waAvatarApiKey || settingsRef.current.waAvatarApiKey || '',
+                  emailNotificationsEnabled:
+                    typeof settingsRef.current.emailNotificationsEnabled === 'boolean'
+                      ? settingsRef.current.emailNotificationsEnabled
+                      : true,
+                  adminNotificationEmails: sanitizeNotificationEmailsList(
+                    settingsRef.current.adminNotificationEmails
+                  ),
+                };
+                setSettings(mergedLive);
+                setAdminCloudSettingsLoaded(true);
+                localStorage.setItem(LS_KEYS.settings, JSON.stringify(mergedLive));
+                const liveHoursSig = `${mergedLive.workStartTime}-${mergedLive.workEndTime}`;
+                if (
+                  lastSyncedPublicWorkHoursSigRef.current !== liveHoursSig ||
+                  publicSiteSettingsRef.current.workStart !== mergedLive.workStartTime ||
+                  publicSiteSettingsRef.current.workEnd !== mergedLive.workEndTime
+                ) {
+                  lastSyncedPublicWorkHoursSigRef.current = liveHoursSig;
+                  void savePublicWorkingHoursCloud(
+                    mergedLive.workStartTime,
+                    mergedLive.workEndTime,
+                    publicSiteSettingsRef.current
+                  ).catch((err) => {
+                    lastSyncedPublicWorkHoursSigRef.current = '';
+                    console.warn('[EkoNails] site_settings working hours live sync failed:', err);
+                  });
+                }
+              },
+              (err) => {
+                console.error(err);
+              },
+              localCurrent.theme
+            );
+
+            let syncedLocalServicesOnce = false;
+            let latestCloudClients: Client[] = [];
+            let latestCloudApts: Appointment[] = [];
+            let sawClientsSnapshot = false;
+            let sawAptsSnapshot = false;
+
+            unsubData = subscribeUserCollections(user.uid, {
+              onServices: (cloudServices) => {
+                if (currentEpoch !== authEpoch) return;
+                if (cloudServices.length > 0) {
+                  setServices(cloudServices);
+                  void syncPublicServicesCloud(cloudServices);
+                } else if (!syncedLocalServicesOnce && servicesRef.current.length > 0) {
+                  syncedLocalServicesOnce = true;
+                  servicesRef.current.forEach((srv) => {
+                    void saveServiceCloud(user.uid, { ...srv, ownerId: user.uid }, true).catch(
+                      console.error
+                    );
+                  });
+                  void syncPublicServicesCloud(servicesRef.current);
+                }
+              },
+              onClients: (cloudClients) => {
+                if (currentEpoch !== authEpoch) return;
+                sawClientsSnapshot = true;
+                latestCloudClients = cloudClients;
+                const cleanedClients = cloudClients.filter((c) => !isLegacyDemoName(c.name));
+                const localById = new Map(clientsRef.current.map((c) => [c.id, c]));
+                const hydrated = cleanedClients.map((cloudCli) => {
+                  const localCli = localById.get(cloudCli.id);
+                  return {
+                    ...cloudCli,
+                    avatarDataUrl:
+                      cloudCli.avatarDataUrl ||
+                      localCli?.avatarDataUrl ||
+                      cloudCli.avatar128 ||
+                      cloudCli.avatar64 ||
+                      '',
+                    avatarUpdatedAt: cloudCli.avatarUpdatedAt ?? localCli?.avatarUpdatedAt,
+                  };
+                });
+                const aptsSource = sawAptsSnapshot
+                  ? latestCloudApts.filter((a) => !isLegacyDemoName(a.clientName))
+                  : appointmentsRef.current;
+                const nonDeletedHydrated = hydrated.filter(
+                  (c) => !isClientDeletedByKeys(c, deletedClientKeysRef.current)
+                );
+                const vikaLocal = migrateVitaToVika(nonDeletedHydrated, aptsSource);
+                const reconciledLocal = reconcileClientsFromAppointments(
+                  vikaLocal.clients,
+                  vikaLocal.appointments,
+                  user.uid,
+                  getLocalIsoDate(0),
+                  deletedClientKeysRef.current
+                );
+                setClients(reconciledLocal.clients);
+                if (sawClientsSnapshot && sawAptsSnapshot) {
+                  void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
+                    () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
+                  );
+                }
+              },
+              onAppointments: (cloudApts) => {
+                if (currentEpoch !== authEpoch) return;
+                sawAptsSnapshot = true;
+                latestCloudApts = cloudApts;
+                const cleanedApts = cloudApts.filter((a) => !isLegacyDemoName(a.clientName));
+                const clientsSource = sawClientsSnapshot
+                  ? latestCloudClients.filter(
+                      (c) =>
+                        !isLegacyDemoName(c.name) &&
+                        !isClientDeletedByKeys(c, deletedClientKeysRef.current)
+                    )
+                  : clientsRef.current;
+                const vikaLocal = migrateVitaToVika(clientsSource, cleanedApts);
+                const reconciledLocal = reconcileClientsFromAppointments(
+                  vikaLocal.clients,
+                  vikaLocal.appointments,
+                  user.uid,
+                  getLocalIsoDate(0),
+                  deletedClientKeysRef.current
+                );
+                const mergedApts = applyPendingAppointmentMutations(reconciledLocal.appointments);
+                commitAppointmentsState(mergedApts);
+                if (reconciledLocal.clients.length > 0 && reconciledLocal.addedClients.length > 0) {
+                  setClients(reconciledLocal.clients);
+                }
+                if (sawClientsSnapshot && sawAptsSnapshot) {
+                  void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
+                    () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
+                  );
+                }
+              },
+              onError: (err) => {
+                console.error(err);
+              },
             });
-            const aptsSource = sawAptsSnapshot
-              ? latestCloudApts.filter((a) => !isLegacyDemoName(a.clientName))
-              : appointmentsRef.current;
-            const nonDeletedHydrated = hydrated.filter(
-              (c) => !isClientDeletedByKeys(c, deletedClientKeysRef.current)
-            );
-            const vikaLocal = migrateVitaToVika(nonDeletedHydrated, aptsSource);
-            const reconciledLocal = reconcileClientsFromAppointments(
-              vikaLocal.clients,
-              vikaLocal.appointments,
-              user.uid,
-              getLocalIsoDate(0),
-              deletedClientKeysRef.current
-            );
-            setClients(reconciledLocal.clients);
-            if (sawClientsSnapshot && sawAptsSnapshot) {
-              void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
-                () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
-              );
-            }
-          },
-          onAppointments: (cloudApts) => {
-            const hadAptsSnapshotBefore = sawAptsSnapshot;
-            sawAptsSnapshot = true;
-            latestCloudApts = cloudApts;
-            const cleanedApts = cloudApts.filter((a) => !isLegacyDemoName(a.clientName));
-            const clientsSource = sawClientsSnapshot
-              ? latestCloudClients.filter(
-                  (c) =>
-                    !isLegacyDemoName(c.name) &&
-                    !isClientDeletedByKeys(c, deletedClientKeysRef.current)
-                )
-              : clientsRef.current;
-            const vikaLocal = migrateVitaToVika(clientsSource, cleanedApts);
-            const reconciledLocal = reconcileClientsFromAppointments(
-              vikaLocal.clients,
-              vikaLocal.appointments,
-              user.uid,
-              getLocalIsoDate(0),
-              deletedClientKeysRef.current
-            );
-            const mergedApts = applyPendingAppointmentMutations(reconciledLocal.appointments);
-            if (mergedApts.length > 0 || hadAptsSnapshotBefore) {
-              commitAppointmentsState(mergedApts);
-            }
-            if (reconciledLocal.clients.length > 0 && reconciledLocal.addedClients.length > 0) {
-              setClients(reconciledLocal.clients);
-            }
-            if (sawClientsSnapshot && sawAptsSnapshot) {
-              void runOneTimeCloudDemoPurge(user.uid, latestCloudClients, latestCloudApts).then(
-                () => runCloudVikaAndClientReconcile(user.uid, latestCloudClients, latestCloudApts)
-              );
-            }
-          },
-          onError: (err) => {
-            console.error(err);
-          },
-        });
+          });
       });
     });
 
@@ -1973,9 +1988,12 @@ function EkoNailsWorkspace() {
 
   const handleToggleTheme = () => {
     const nextTheme: ThemeMode = theme === 'dark' ? 'light' : 'dark';
-    persistSettingsChange({
-      ...settingsRef.current,
-      theme: nextTheme,
+    setTheme(nextTheme);
+    localStorage.setItem(LS_KEYS.theme, nextTheme);
+    setSettings((prev) => {
+      const next = { ...prev, theme: nextTheme };
+      localStorage.setItem(LS_KEYS.settings, JSON.stringify(next));
+      return next;
     });
   };
 

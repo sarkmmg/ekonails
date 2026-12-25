@@ -35,7 +35,27 @@ import {
   Loader2,
   Mail,
   Send,
+  Volume2,
+  Square,
 } from 'lucide-react';
+import {
+  AI_TTS_MAX_SPEED,
+  AI_TTS_MIN_SPEED,
+  AI_TTS_SETTINGS_EVENT,
+  AI_TTS_SPEED_STEP,
+  AI_TTS_TEST_PHRASE,
+  AiTtsVoiceId,
+  AzureTtsPlayer,
+  createAzureTtsPlayer,
+  formatAiTtsSpeedLabel,
+  formatAiTtsVoiceShortName,
+  loadAiTtsEnabled,
+  loadAiTtsSpeed,
+  loadAiTtsVoice,
+  saveAiTtsEnabled,
+  saveAiTtsSpeed,
+  saveAiTtsVoice,
+} from '../services/azureTts';
 import {
   FULL_SUPER_ADMIN_PERMISSIONS,
   SUPER_ADMIN_EMAIL,
@@ -248,6 +268,94 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
 
   // Desktop right-column Services panel is strictly on-demand (closed by default)
   const [desktopServicesOpen, setDesktopServicesOpen] = useState(false);
+
+  // Compact collapsible AI Voice Assistant card (collapsed by default on all viewports)
+  const [aiVoiceCardOpen, setAiVoiceCardOpen] = useState(false);
+  const [aiTtsEnabled, setAiTtsEnabled] = useState<boolean>(() => loadAiTtsEnabled());
+  const [aiTtsVoice, setAiTtsVoice] = useState<AiTtsVoiceId>(() => loadAiTtsVoice());
+  const [aiTtsSpeed, setAiTtsSpeed] = useState<number>(() => loadAiTtsSpeed());
+  const [aiTtsTesting, setAiTtsTesting] = useState(false);
+  const [aiTtsTestSpeaking, setAiTtsTestSpeaking] = useState(false);
+  const [aiTtsTestError, setAiTtsTestError] = useState<string | null>(null);
+  const aiTestPlayerRef = useRef<AzureTtsPlayer | null>(null);
+
+  useEffect(() => {
+    const player = createAzureTtsPlayer((speaking) => {
+      setAiTtsTestSpeaking(speaking);
+    });
+    aiTestPlayerRef.current = player;
+    return () => {
+      player.stop();
+      aiTestPlayerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncLocalTts = () => {
+      setAiTtsEnabled(loadAiTtsEnabled());
+      setAiTtsVoice(loadAiTtsVoice());
+      setAiTtsSpeed(loadAiTtsSpeed());
+    };
+    window.addEventListener(AI_TTS_SETTINGS_EVENT, syncLocalTts);
+    window.addEventListener('storage', syncLocalTts);
+    return () => {
+      window.removeEventListener(AI_TTS_SETTINGS_EVENT, syncLocalTts);
+      window.removeEventListener('storage', syncLocalTts);
+    };
+  }, []);
+
+  const handleToggleAiTtsEnabled = () => {
+    const next = !aiTtsEnabled;
+    setAiTtsEnabled(next);
+    saveAiTtsEnabled(next);
+    setAiTtsTestError(null);
+    if (!next) {
+      aiTestPlayerRef.current?.stop();
+    }
+  };
+
+  const handleSelectAiTtsVoice = (voice: AiTtsVoiceId) => {
+    setAiTtsVoice(voice);
+    saveAiTtsVoice(voice);
+    setAiTtsTestError(null);
+  };
+
+  const handleChangeAiTtsSpeed = (speed: number) => {
+    setAiTtsSpeed(speed);
+    saveAiTtsSpeed(speed);
+    setAiTtsTestError(null);
+  };
+
+  const handleTestAiTts = async () => {
+    setAiTtsTestError(null);
+    const player = aiTestPlayerRef.current;
+    if (!player) return;
+    if (aiTtsTestSpeaking || aiTtsTesting) {
+      player.stop();
+      setAiTtsTesting(false);
+      return;
+    }
+    player.unlock();
+    setAiTtsTesting(true);
+    try {
+      const ok = await player.speak({
+        text: AI_TTS_TEST_PHRASE,
+        voice: aiTtsVoice,
+        speed: aiTtsSpeed,
+        apiBaseUrl: settings.waAvatarApiUrl,
+        apiKey: settings.waAvatarApiKey,
+      });
+      if (!ok) {
+        setAiTtsTestError('ხმოვანი სერვისი დროებით მიუწვდომელია.');
+      }
+    } finally {
+      setAiTtsTesting(false);
+    }
+  };
+
+  const aiVoiceSummarySubtitle = aiTtsEnabled
+    ? `${formatAiTtsVoiceShortName(aiTtsVoice)} · ${formatAiTtsSpeedLabel(aiTtsSpeed)}`
+    : `გამორთულია · ${formatAiTtsVoiceShortName(aiTtsVoice)} · ${formatAiTtsSpeedLabel(aiTtsSpeed)}`;
 
   useEffect(() => {
     if (!permissions.canManageServices) {
@@ -1615,6 +1723,161 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
             </div>
           </section>
         )}
+
+        {/* Compact Collapsible Accordion: AI Voice Assistant (collapsed by default on all screens) */}
+        <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline overflow-hidden shadow-[0_1px_2px_rgba(44,34,30,0.04)]">
+          <button
+            type="button"
+            onClick={() => setAiVoiceCardOpen((prev) => !prev)}
+            aria-expanded={aiVoiceCardOpen}
+            className="w-full px-4 py-3.5 md:px-5 md:py-4 flex items-center justify-between gap-3 text-left hover:bg-surface-variant/50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-10 h-10 rounded-2xl bg-primary-container/80 text-primary-deep flex items-center justify-center shrink-0">
+                <Volume2 className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-on-surface leading-snug truncate">
+                  AI ხმოვანი ასისტენტი
+                </div>
+                <div className="text-xs text-on-surface-variant mt-0.5 truncate tabular-nums">
+                  {aiVoiceSummarySubtitle}
+                </div>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-5 h-5 text-on-surface-variant shrink-0 transition-transform duration-200 ${
+                aiVoiceCardOpen ? 'rotate-180 text-primary-deep' : ''
+              }`}
+            />
+          </button>
+
+          {aiVoiceCardOpen && (
+            <div className="border-t border-outline/60 p-4 md:p-5 space-y-4">
+              {/* 1. Voice reply master toggle (ekonail_ai_tts_enabled) */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface-variant/75 border border-outline/60 px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-on-surface leading-snug">
+                    ხმოვანი პასუხი
+                  </div>
+                  <div className="text-[11px] text-on-surface-variant leading-tight mt-0.5">
+                    ეკოNail-ის ასისტენტის პასუხების ავტომატური გახმოვანება
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiTtsEnabled}
+                  aria-label="ხმოვანი პასუხი"
+                  onClick={handleToggleAiTtsEnabled}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    aiTtsEnabled ? 'bg-primary-deep' : 'bg-outline'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      aiTtsEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* 2. Voice selector (Eka / Giorgi — per-device localStorage) */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-on-surface-variant">
+                  ხმის არჩევა
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'ka-GE-EkaNeural' as const, label: 'ქალი (ეკა)' },
+                      { id: 'ka-GE-GiorgiNeural' as const, label: 'კაცი (გიორგი)' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = aiTtsVoice === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectAiTtsVoice(opt.id)}
+                        className={`h-11 px-2.5 rounded-2xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          active
+                            ? 'bg-primary-deep text-on-primary-deep border-primary-deep shadow-xs'
+                            : 'bg-surface-variant text-on-surface border-outline/60 hover:border-primary/50'
+                        }`}
+                      >
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Playback speed slider (0.8 - 1.5, step 0.05, default 1.15) */}
+              <div className="space-y-2 rounded-2xl bg-surface-variant/65 border border-outline/50 px-3.5 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="settings-ai-tts-speed"
+                    className="text-xs font-semibold text-on-surface"
+                  >
+                    ხმის სიჩქარე
+                  </label>
+                  <span className="px-2 py-0.5 rounded-lg bg-primary-container text-primary-deep text-xs font-bold tabular-nums">
+                    {formatAiTtsSpeedLabel(aiTtsSpeed)}
+                  </span>
+                </div>
+                <input
+                  id="settings-ai-tts-speed"
+                  type="range"
+                  min={AI_TTS_MIN_SPEED}
+                  max={AI_TTS_MAX_SPEED}
+                  step={AI_TTS_SPEED_STEP}
+                  value={aiTtsSpeed}
+                  onChange={(e) => handleChangeAiTtsSpeed(Number.parseFloat(e.target.value))}
+                  className="w-full h-2 accent-[#9E5242] cursor-pointer"
+                />
+                <div className="flex items-center justify-between text-[10px] font-medium text-on-surface-variant tabular-nums">
+                  <span>0.8x</span>
+                  <span>1.15x</span>
+                  <span>1.5x</span>
+                </div>
+              </div>
+
+              {/* 4. Test Playback Button */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleTestAiTts()}
+                  className={`w-full h-11 px-4 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                    aiTtsTestSpeaking
+                      ? 'bg-conflict-container text-on-conflict-container border border-conflict/30'
+                      : 'bg-primary-container hover:bg-primary-container/80 text-primary-deep border border-primary/20'
+                  }`}
+                >
+                  {aiTtsTesting && !aiTtsTestSpeaking ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      <span>იტვირთება...</span>
+                    </>
+                  ) : aiTtsTestSpeaking ? (
+                    <>
+                      <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span>შეჩერება</span>
+                    </>
+                  ) : (
+                    <span>▶ ტესტ მოსმენა</span>
+                  )}
+                </button>
+                {aiTtsTestError && (
+                  <p className="text-[11px] font-medium text-on-conflict-container text-center">
+                    {aiTtsTestError}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
       </div>
 
       {/* RIGHT COLUMN (Desktop md+ shows Backup & Integrations by default, or On-Demand Services when clicked; Mobile flows directly below) */}

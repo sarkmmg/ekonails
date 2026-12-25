@@ -73,9 +73,13 @@ import {
   subscribeDirectChatMessages,
 } from '../services/directChats';
 import {
+  AI_TTS_SETTINGS_EVENT,
+  AI_TTS_STORAGE_KEY,
   AzureTtsPlayer,
   createAzureTtsPlayer,
   loadAiTtsEnabled,
+  loadAiTtsSpeed,
+  loadAiTtsVoice,
   saveAiTtsEnabled,
 } from '../services/azureTts';
 
@@ -321,7 +325,29 @@ export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMes
     })()
   );
 
-  // Speak new AI assistant replies online (ka-GE-EkaNeural) & flag unread dot if minimized
+  // Sync live TTS toggle changes made in Settings or another tab
+  useEffect(() => {
+    const syncTtsEnabled = () => {
+      const next = loadAiTtsEnabled();
+      setTtsEnabled(next);
+      if (!next) {
+        ttsPlayerRef.current?.stop();
+      }
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === AI_TTS_STORAGE_KEY) {
+        syncTtsEnabled();
+      }
+    };
+    window.addEventListener(AI_TTS_SETTINGS_EVENT, syncTtsEnabled);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(AI_TTS_SETTINGS_EVENT, syncTtsEnabled);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  // Speak new AI assistant replies online using saved voice & speed & flag unread dot if minimized
   useEffect(() => {
     if (messages.length === 0) {
       lastSeenAssistantMsgIdRef.current = null;
@@ -340,6 +366,8 @@ export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMes
     if (ttsEnabledRef.current && latest.text.trim()) {
       void ttsPlayerRef.current?.speak({
         text: latest.text,
+        voice: loadAiTtsVoice(),
+        speed: loadAiTtsSpeed(),
         apiBaseUrl: ttsApiBaseUrlRef.current,
         apiKey: ttsApiKeyRef.current,
       });

@@ -25,14 +25,16 @@ service cloud.firestore {
     function isSuperAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'sarkmmg@gmail.com';
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'sarkmmg@gmail.com';
     }
 
     function isDynamicAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
+        && request.auth.token.email is string
         && exists(/databases/$(database)/documents/config/admins)
-        && request.auth.token.email in get(/databases/$(database)/documents/config/admins).data.emails;
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/config/admins).data.emails;
     }
 
     function isAdmin() {
@@ -262,6 +264,206 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Shared Top-Level Workspace Validators (Accessible by Super Admin & All Authorized Admins)
+    function isValidSharedWorkspaceSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars',
+          'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
+          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders',
+          'recurringMinDays', 'recurringMaxDays', 'workStartTime', 'workEndTime',
+          'backupFrequency', 'lastBackupAt', 'gpsTrackingEnabled', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars',
+          'taxiAvgFare', 'transitFare', 'parkingRatePerHour',
+          'setupBufferMinutes', 'googleCalendarSync', 'autoReminders',
+          'recurringMinDays', 'recurringMaxDays', 'workStartTime', 'workEndTime',
+          'backupFrequency', 'lastBackupAt', 'gpsTrackingEnabled', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.theme in ['light', 'dark']
+        && data.transportMode in ['car', 'taxi', 'transit']
+        && isValidId(data.activeCarId)
+        && data.cars is list
+        && data.cars.size() >= 1
+        && data.cars.size() <= 10
+        && data.cars[0] is map
+        && data.taxiAvgFare is number && data.taxiAvgFare >= 0 && data.taxiAvgFare <= 1000
+        && data.transitFare is number && data.transitFare >= 0 && data.transitFare <= 100
+        && data.parkingRatePerHour is number && data.parkingRatePerHour >= 0 && data.parkingRatePerHour <= 100
+        && data.setupBufferMinutes is number && data.setupBufferMinutes >= 0 && data.setupBufferMinutes <= 120
+        && data.googleCalendarSync is bool
+        && data.autoReminders is bool
+        && data.recurringMinDays is number && data.recurringMinDays >= 1 && data.recurringMinDays <= 365
+        && data.recurringMaxDays is number && data.recurringMaxDays >= data.recurringMinDays && data.recurringMaxDays <= 365
+        && isValidTimeString(data.workStartTime)
+        && isValidTimeString(data.workEndTime)
+        && data.backupFrequency in ['1w', '2w', '1m', '2m', '6m', '1y']
+        && data.lastBackupAt is string && data.lastBackupAt.size() <= 40
+        && data.gpsTrackingEnabled is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedServiceItem(data, serviceId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'durationMinutes',
+          'bufferMinutes', 'price', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'durationMinutes',
+          'bufferMinutes', 'price', 'sortOrder', 'imageUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.id == serviceId
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 600
+        && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 120
+        && data.price is number && data.price >= 0 && data.price <= 5000
+        && data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 200000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedClient(data, clientId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'phone', 'city', 'district',
+          'street', 'apartment', 'accessNotes', 'nailNotes',
+          'lat', 'lng', 'status', 'lastVisitDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'phone', 'city', 'district',
+          'street', 'apartment', 'accessNotes', 'nailNotes',
+          'lat', 'lng', 'status', 'lastVisitDate',
+          'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
+          'avatar64', 'avatar128', 'avatarDataUrl', 'avatarUpdatedAt',
+          'email', 'customerUid', 'source', 'registeredVia', 'customAvatar', 'photoURL',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == clientId
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() <= 40
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.street is string && data.street.size() <= 160
+        && data.apartment is string && data.apartment.size() <= 80
+        && data.accessNotes is string && data.accessNotes.size() <= 300
+        && data.nailNotes is string && data.nailNotes.size() <= 500
+        && data.lat is number && data.lat >= 40 && data.lat <= 44
+        && data.lng is number && data.lng >= 39 && data.lng <= 47
+        && data.status in ['scheduled', 'waitlist', 'active']
+        && isValidOptionalDateString(data.lastVisitDate)
+        && (!('recurringMode' in data) || data.recurringMode in ['global', 'custom'])
+        && (!('customIntervalDays' in data) || (data.customIntervalDays is number && data.customIntervalDays >= 0 && data.customIntervalDays <= 365))
+        && (!('hasRegularServices' in data) || data.hasRegularServices is bool)
+        && (!('regularServiceIds' in data) || (data.regularServiceIds is list && data.regularServiceIds.size() <= 15 && (data.regularServiceIds.size() == 0 || data.regularServiceIds[0] is string)))
+        && (!('avatar64' in data) || (data.avatar64 is string && data.avatar64.size() <= 16000))
+        && (!('avatar128' in data) || (data.avatar128 is string && data.avatar128.size() <= 32000))
+        && (!('avatarDataUrl' in data) || (data.avatarDataUrl is string && data.avatarDataUrl.size() <= 64000))
+        && (!('avatarUpdatedAt' in data) || (data.avatarUpdatedAt is number && data.avatarUpdatedAt >= 0))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('customerUid' in data) || (data.customerUid is string && data.customerUid.size() <= 128))
+        && (!('source' in data) || data.source in ['manual', 'website'])
+        && (!('registeredVia' in data) || data.registeredVia in ['email', 'google', ''])
+        && (!('customAvatar' in data) || (data.customAvatar is string && data.customAvatar.size() <= 120000))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedAppointment(data, appointmentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'clientId', 'clientName', 'clientPhone',
+          'city', 'district', 'street', 'apartment', 'accessNotes',
+          'lat', 'lng', 'date', 'startMinutes', 'serviceIds', 'serviceNames',
+          'baseDurationMinutes', 'bufferMinutes', 'useBuffer', 'totalDurationMinutes',
+          'paidParking', 'parkingCost', 'price', 'travelKm', 'travelMinutes',
+          'travelCost', 'travelSource', 'transportMode', 'calendarEventId',
+          'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'clientId', 'clientName', 'clientPhone',
+          'city', 'district', 'street', 'apartment', 'accessNotes',
+          'lat', 'lng', 'date', 'startMinutes', 'serviceIds', 'serviceNames',
+          'baseDurationMinutes', 'bufferMinutes', 'useBuffer', 'totalDurationMinutes',
+          'paidParking', 'parkingCost', 'price', 'travelKm', 'travelMinutes',
+          'travelCost', 'travelSource', 'transportMode', 'calendarEventId',
+          'sourcePublicBookingId', 'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == appointmentId
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.clientId is string && data.clientId.size() <= 128
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && data.clientPhone is string && data.clientPhone.size() <= 40
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.district is string && data.district.size() <= 80
+        && data.street is string && data.street.size() <= 160
+        && data.apartment is string && data.apartment.size() <= 80
+        && data.accessNotes is string && data.accessNotes.size() <= 300
+        && data.lat is number && data.lat >= 40 && data.lat <= 44
+        && data.lng is number && data.lng >= 39 && data.lng <= 47
+        && isValidDateString(data.date)
+        && data.startMinutes is number && data.startMinutes >= 0 && data.startMinutes <= 1439
+        && data.serviceIds is list && data.serviceIds.size() >= 1 && data.serviceIds.size() <= 15 && data.serviceIds[0] is string
+        && data.serviceNames is list && data.serviceNames.size() >= 1 && data.serviceNames.size() <= 15 && data.serviceNames[0] is string
+        && data.baseDurationMinutes is number && data.baseDurationMinutes >= 5 && data.baseDurationMinutes <= 720
+        && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 180
+        && data.useBuffer is bool
+        && data.totalDurationMinutes is number && data.totalDurationMinutes >= 5 && data.totalDurationMinutes <= 900
+        && data.paidParking is bool
+        && data.parkingCost is number && data.parkingCost >= 0 && data.parkingCost <= 500
+        && data.price is number && data.price >= 0 && data.price <= 10000
+        && data.travelKm is number && data.travelKm >= 0 && data.travelKm <= 1000
+        && data.travelMinutes is number && data.travelMinutes >= 0 && data.travelMinutes <= 1000
+        && data.travelCost is number && data.travelCost >= 0 && data.travelCost <= 1000
+        && data.travelSource in ['live', 'offline']
+        && data.transportMode in ['car', 'taxi', 'transit']
+        && data.calendarEventId is string && data.calendarEventId.size() <= 200
+        && (!('sourcePublicBookingId' in data) || (data.sourcePublicBookingId is string && data.sourcePublicBookingId.size() <= 128))
+        && data.notes is string && data.notes.size() <= 500
+        && data.status in ['scheduled', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedExpense(data, expenseId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'date', 'category', 'amount', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'date', 'category', 'amount', 'note', 'appointmentId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == expenseId
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isValidDateString(data.date)
+        && data.category in ['fuel', 'parking', 'taxi', 'transit', 'supplies', 'other']
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000
+        && data.note is string && data.note.size() <= 300
+        && (!('appointmentId' in data) || (data.appointmentId is string && data.appointmentId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedWorkspaceBackup(data) {
+      return data.keys().hasAll([
+          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.app == 'EkoNails'
+        && data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 100
+        && data.exportedAt is string && data.exportedAt.size() >= 10 && data.exportedAt.size() <= 40
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAdminsConfig(data) {
       return data.keys().hasAll(['emails', 'updatedAt'])
         && data.keys().hasOnly(['emails', 'updatedAt'])
@@ -483,15 +685,25 @@ service cloud.firestore {
       );
     }
 
+    function isValidSharedMigratedUidsField(data) {
+      return !('migratedLegacyUids' in data) || (
+        data.migratedLegacyUids is list
+        && data.migratedLegacyUids.size() <= 30
+        && (data.migratedLegacyUids.size() == 0 || isValidId(data.migratedLegacyUids[0]))
+      );
+    }
+
     function isValidSharedAppState(data) {
       return data.keys().hasAll(['updatedAt'])
         && data.keys().hasOnly([
           'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
-          'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds', 'updatedAt'
+          'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds',
+          'migratedLegacyUids', 'updatedAt'
         ])
         && isValidSharedGeminiModelField(data)
         && isValidSharedHomeBaseFields(data)
-        && isValidSharedDeletedClientsField(data);
+        && isValidSharedDeletedClientsField(data)
+        && isValidSharedMigratedUidsField(data);
     }
 
     function isValidPublicAvailability(data) {
@@ -645,7 +857,106 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Per-user Private Preferences (Theme, Transport, Parking, Buffer, Integrations)
+    // =========================================================================
+    // Shared Top-Level Studio Collections (Super Admin + All Authorized Admins)
+    // =========================================================================
+
+    // Shared Service Catalog (/services/{serviceId})
+    match /services/{serviceId} {
+      allow get: if isAdmin() && isValidId(serviceId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(serviceId)
+        && isValidSharedServiceItem(incoming(), serviceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(serviceId)
+        && isValidSharedServiceItem(incoming(), serviceId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerId', 'name', 'durationMinutes', 'bufferMinutes', 'price', 'sortOrder', 'imageUrl', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(serviceId);
+    }
+
+    // Shared Client Directory (/clients/{clientId})
+    match /clients/{clientId} {
+      allow get: if isAdmin() && isValidId(clientId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(clientId)
+        && isValidSharedClient(incoming(), clientId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(clientId)
+        && isValidSharedClient(incoming(), clientId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerId', 'name', 'phone', 'city', 'district', 'street', 'apartment',
+          'accessNotes', 'nailNotes', 'lat', 'lng', 'status', 'lastVisitDate',
+          'recurringMode', 'customIntervalDays', 'hasRegularServices', 'regularServiceIds',
+          'avatar64', 'avatar128', 'avatarDataUrl', 'avatarUpdatedAt',
+          'email', 'customerUid', 'source', 'registeredVia', 'customAvatar', 'photoURL',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(clientId);
+    }
+
+    // Shared Appointments Schedule (/appointments/{appointmentId})
+    match /appointments/{appointmentId} {
+      allow get: if isAdmin() && isValidId(appointmentId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(appointmentId)
+        && isValidSharedAppointment(incoming(), appointmentId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(appointmentId)
+        && isValidSharedAppointment(incoming(), appointmentId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerId', 'clientId', 'clientName', 'clientPhone', 'city', 'district',
+          'street', 'apartment', 'accessNotes', 'lat', 'lng', 'date',
+          'startMinutes', 'serviceIds', 'serviceNames', 'baseDurationMinutes',
+          'bufferMinutes', 'useBuffer', 'totalDurationMinutes', 'paidParking',
+          'parkingCost', 'price', 'travelKm', 'travelMinutes', 'travelCost',
+          'travelSource', 'transportMode', 'calendarEventId', 'sourcePublicBookingId',
+          'notes', 'status', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(appointmentId);
+    }
+
+    // Shared Studio Expenses (/expenses/{expenseId})
+    match /expenses/{expenseId} {
+      allow get: if isAdmin() && isValidId(expenseId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(expenseId)
+        && isValidSharedExpense(incoming(), expenseId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(expenseId)
+        && isValidSharedExpense(incoming(), expenseId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerId', 'date', 'category', 'amount', 'note', 'appointmentId', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    // Legacy Per-user Private Preferences (Retained for seamless automatic migration)
     match /users/{userId}/settings/{docId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'preferences';
       allow list: if false;
@@ -921,24 +1232,59 @@ service cloud.firestore {
         );
     }
 
-    // Shared App State (ekonails_shared/state: Public Read for active Gemini AI model, Admin-Only Write)
+    // Shared App State & Workspace Docs:
+    // - ekonails_shared/state: Public Read (active Gemini model), Admin-Only Write
+    // - ekonails_shared/workspace_settings: Admin-Only Read/Write (shared schedule, vehicle, travel settings)
+    // - ekonails_shared/workspace_backup: Admin-Only Read/Write (shared cloud backup snapshot)
     match /ekonails_shared/{docId} {
-      allow get: if isValidId(docId) && docId == 'state';
+      allow get: if isValidId(docId)
+        && (
+          docId == 'state'
+          || (docId in ['workspace_settings', 'workspace_backup'] && isAdmin())
+        );
       allow list, delete: if false;
       allow create: if isValidId(docId)
-        && docId == 'state'
         && isAdmin()
-        && isValidSharedAppState(incoming())
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(docId)
-        && docId == 'state'
-        && isAdmin()
-        && isValidSharedAppState(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
-          'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds', 'updatedAt'
-        ]);
+        && (
+          (docId == 'state' && isValidSharedAppState(incoming()))
+          || (docId == 'workspace_settings' && isValidSharedWorkspaceSettings(incoming()))
+          || (docId == 'workspace_backup' && isValidSharedWorkspaceBackup(incoming()))
+        );
+      allow update: if isValidId(docId)
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && (
+          (
+            docId == 'state'
+            && isValidSharedAppState(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
+              'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds',
+              'migratedLegacyUids', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            docId == 'workspace_settings'
+            && isValidSharedWorkspaceSettings(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerId', 'theme', 'transportMode', 'activeCarId', 'cars', 'taxiAvgFare',
+              'transitFare', 'parkingRatePerHour', 'setupBufferMinutes',
+              'googleCalendarSync', 'autoReminders', 'recurringMinDays',
+              'recurringMaxDays', 'workStartTime', 'workEndTime',
+              'backupFrequency', 'lastBackupAt', 'gpsTrackingEnabled', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            docId == 'workspace_backup'
+            && isValidSharedWorkspaceBackup(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerId', 'app', 'schemaVersion', 'exportedAt', 'payloadJson', 'updatedAt'
+            ])
+          )
+        );
     }
 
     // Anonymized Public Availability Slots (public_availability/slots: ZERO PII, Public Read, Admin-Only Write)

@@ -197,7 +197,7 @@ interface LocationAutocompleteProps {
   value: string;
   placeholder: string;
   localSuggestions: PlaceSuggestion[];
-  remoteFetcher?: (query: string) => Promise<PlaceSuggestion[]>;
+  remoteFetcher?: (query: string, signal?: AbortSignal) => Promise<PlaceSuggestion[]>;
   debounceMs?: number;
   onChange: (value: string) => void;
   onSelect: (item: PlaceSuggestion) => void;
@@ -212,7 +212,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   placeholder,
   localSuggestions,
   remoteFetcher,
-  debounceMs = 300,
+  debounceMs = 280,
   onChange,
   onSelect,
   required,
@@ -233,6 +233,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   const inputWrapRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLUListElement | null>(null);
   const remoteReqIdRef = useRef(0);
+  const remoteAbortRef = useRef<AbortController | null>(null);
   const remoteFetcherRef = useRef(remoteFetcher);
   remoteFetcherRef.current = remoteFetcher;
   const hasRemoteFetcher = Boolean(remoteFetcher);
@@ -269,6 +270,9 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   }, []);
 
   useEffect(() => {
+    remoteAbortRef.current?.abort();
+    remoteAbortRef.current = null;
+
     if (disabled) {
       setOpen(false);
       setRemoteItems([]);
@@ -281,28 +285,38 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
       return;
     }
     const reqId = ++remoteReqIdRef.current;
+    const controller = new AbortController();
+    remoteAbortRef.current = controller;
+
     const timer = window.setTimeout(() => {
       const fetcher = remoteFetcherRef.current;
-      if (!fetcher) return;
+      if (!fetcher || controller.signal.aborted) return;
       setLoadingRemote(true);
-      void fetcher(value)
+      void fetcher(value, controller.signal)
         .then((res) => {
-          if (remoteReqIdRef.current === reqId) {
+          if (remoteReqIdRef.current === reqId && !controller.signal.aborted) {
             setRemoteItems(res);
           }
         })
         .catch(() => {
-          if (remoteReqIdRef.current === reqId) {
+          if (remoteReqIdRef.current === reqId && !controller.signal.aborted) {
             setRemoteItems([]);
           }
         })
         .finally(() => {
-          if (remoteReqIdRef.current === reqId) {
+          if (remoteReqIdRef.current === reqId && !controller.signal.aborted) {
             setLoadingRemote(false);
           }
         });
     }, debounceMs);
-    return () => window.clearTimeout(timer);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      if (remoteAbortRef.current === controller) {
+        remoteAbortRef.current = null;
+      }
+    };
   }, [value, open, hasRemoteFetcher, debounceMs, disabled]);
 
   useLayoutEffect(() => {
@@ -406,7 +420,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
               width: `${menuRect.width}px`,
               maxHeight: `${menuRect.maxHeight}px`,
             }}
-            className="z-[9999] overflow-y-auto rounded-2xl bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] border border-[#DCD2CA] dark:border-[#3D3430] shadow-2xl divide-y divide-[#ECE3DC] dark:divide-[#2E2723]"
+            className="z-50 z-[9999] max-h-56 overflow-y-auto rounded-2xl bg-[#FFFFFF] dark:bg-[#1E1A18] text-[#261D19] dark:text-[#F5EFEA] border border-[#DCD2CA] dark:border-[#3D3430] shadow-2xl divide-y divide-[#ECE3DC] dark:divide-[#2E2723]"
           >
             {merged.slice(0, 8).map((item) => (
               <li key={`${item.source}-${item.id}-${item.mainText}`}>
@@ -434,16 +448,20 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
                   </div>
                   <span
                     className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
-                      item.source === 'live' || item.source === 'nominatim'
+                      item.source === 'live' ||
+                      item.source === 'mapbox' ||
+                      item.source === 'nominatim'
                         ? 'bg-[#E3F4EA] dark:bg-[#193326] text-[#1D6B42] dark:text-[#7ADBA6]'
                         : 'bg-[#F0E8E2] dark:bg-[#2D2521] text-[#6B5D56] dark:text-[#C4B5AD]'
                     }`}
                   >
                     {item.source === 'live'
                       ? ka.booking.placesSourceLive
-                      : item.source === 'nominatim'
-                        ? 'OSM'
-                        : ka.booking.placesSourceOffline}
+                      : item.source === 'mapbox'
+                        ? 'Mapbox'
+                        : item.source === 'nominatim'
+                          ? 'OSM'
+                          : ka.booking.placesSourceOffline}
                   </span>
                 </button>
               </li>

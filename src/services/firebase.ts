@@ -24,6 +24,7 @@ import {
   getFirestore,
   doc,
   getDoc,
+  getDocs,
   getDocFromServer,
   setDoc,
   deleteDoc,
@@ -497,143 +498,58 @@ function clampCoord(val: number, min: number, max: number, fallback: number): nu
   return Math.max(min, Math.min(max, val));
 }
 
-export async function loadUserSettingsCloud(
-  uid: string,
-  fallbackTheme: 'light' | 'dark' = 'light'
-): Promise<{ settings: UserSettings; migratedFromLegacy: boolean } | null> {
-  ensureFirebaseInit();
-  if (!db) return null;
-  const prefsPath = `users/${uid}/settings/preferences`;
-  try {
-    const snap = await getDoc(doc(db, 'users', uid, 'settings', 'preferences'));
-    if (snap.exists()) {
-      return {
-        settings: normalizeUserSettings(snap.data() as Partial<UserSettings>, uid, fallbackTheme),
-        migratedFromLegacy: false,
-      };
-    }
+// Shared top-level Firestore collections (single source of truth for Super Admin + all Admins)
+export const SHARED_COLLECTIONS = {
+  services: 'services',
+  clients: 'clients',
+  appointments: 'appointments',
+  expenses: 'expenses',
+} as const;
 
-    // Fallback: check legacy path users/{uid}/profile/settings for seamless migration
-    const legacySnap = await getDoc(doc(db, 'users', uid, 'profile', 'settings'));
-    if (legacySnap.exists()) {
-      return {
-        settings: normalizeUserSettings(
-          legacySnap.data() as Partial<UserSettings>,
-          uid,
-          fallbackTheme
-        ),
-        migratedFromLegacy: true,
-      };
-    }
+const SHARED_WORKSPACE_SETTINGS_DOC = ['ekonails_shared', 'workspace_settings'] as const;
+const SHARED_WORKSPACE_BACKUP_DOC = ['ekonails_shared', 'workspace_backup'] as const;
+const SHARED_STATE_DOC = ['ekonails_shared', 'state'] as const;
+const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
-    return null;
-  } catch (error) {
-    if (isFirestoreOfflineError(error)) {
-      return null;
-    }
-    handleFirestoreError(error, OperationType.GET, prefsPath);
-  }
+export interface SharedExpenseRecord {
+  id: string;
+  ownerId: string;
+  date: string;
+  category: 'fuel' | 'parking' | 'taxi' | 'transit' | 'supplies' | 'other';
+  amount: number;
+  note: string;
+  appointmentId?: string;
 }
 
-export function subscribeUserSettingsCloud(
-  uid: string,
-  onSettings: (settings: UserSettings) => void,
-  onError: (err: Error) => void,
-  fallbackTheme: 'light' | 'dark' = 'light'
-): () => void {
-  ensureFirebaseInit();
-  if (!db) return () => {};
-  const prefsPath = `users/${uid}/settings/preferences`;
-  return onSnapshot(
-    doc(db, 'users', uid, 'settings', 'preferences'),
-    (snap) => {
-      if (!snap.exists()) return;
-      onSettings(normalizeUserSettings(snap.data() as Partial<UserSettings>, uid, fallbackTheme));
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.GET, prefsPath);
-      } catch (wrapped) {
-        onError(wrapped as Error);
-      }
-    }
-  );
+const legacyMigrationRunInMemory = new Set<string>();
+
+function resolveSafeOwnerId(candidate: string | undefined, fallbackUid: string): string {
+  const clean = String(candidate || '').trim();
+  if (clean && clean !== 'local-user' && VALID_DOC_ID_RE.test(clean)) {
+    return clean;
+  }
+  return VALID_DOC_ID_RE.test(fallbackUid) ? fallbackUid : 'shared-admin';
 }
 
-export async function saveUserSettingsCloud(uid: string, settings: UserSettings): Promise<void> {
-  ensureFirebaseInit();
-  if (!db) return;
-  const path = `users/${uid}/settings/preferences`;
-  const payload = {
-    ...buildCloudSettingsPayload(uid, settings),
-    updatedAt: serverTimestamp(),
-  };
-  try {
-    await setDoc(doc(db, 'users', uid, 'settings', 'preferences'), payload, { merge: true });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: boolean): Promise<void> {
-  ensureFirebaseInit();
-  if (!db) return;
-  const path = `users/${uid}/services/${item.id}`;
-  const ref = doc(db, 'users', uid, 'services', item.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
+function buildServiceCloudPayload(uid: string, item: ServiceItem, includeCreatedAt: boolean) {
   const rawImg = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
   const convertedImg = rawImg ? convertExternalImageUrl(rawImg) : null;
   const safeImageUrl = convertedImg?.ok ? clampStr(convertedImg.url, 200000) : '';
-  const payload = {
+  return {
     id: item.id,
-    ownerId: uid,
-    name: clampStr(item.name.trim() || 'ახალი სერვისი', 120),
+    ownerId: resolveSafeOwnerId(item.ownerId, uid),
+    name: clampStr(String(item.name || '').trim() || 'ახალი სერვისი', 120),
     durationMinutes: Math.max(5, Math.min(600, Number(item.durationMinutes) || 30)),
     bufferMinutes: Math.max(0, Math.min(120, Number(item.bufferMinutes) || 0)),
     price: Math.max(0, Math.min(5000, Number(item.price) || 0)),
     sortOrder: Math.max(-1000000, Math.min(1000000, Number(item.sortOrder) || 0)),
     imageUrl: safeImageUrl,
     updatedAt: serverTimestamp(),
-    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
+    ...(includeCreatedAt ? { createdAt: serverTimestamp() } : {}),
   };
-  try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
-  } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
 }
 
-export async function deleteServiceCloud(uid: string, serviceId: string): Promise<void> {
-  ensureFirebaseInit();
-  if (!db) return;
-  const path = `users/${uid}/services/${serviceId}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid, 'services', serviceId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export async function saveClientCloud(uid: string, client: Client, isNew: boolean): Promise<void> {
-  ensureFirebaseInit();
-  if (!db) return;
-  const path = `users/${uid}/clients/${client.id}`;
-  const ref = doc(db, 'users', uid, 'clients', client.id);
-  let shouldCreate = isNew;
-  try {
-    const existingSnap = await getDoc(ref);
-    shouldCreate = !existingSnap.exists();
-  } catch {
-    shouldCreate = isNew;
-  }
+function buildClientCloudPayload(uid: string, client: Client, includeCreatedAt: boolean) {
   const recurringMode = client.recurringMode === 'custom' ? 'custom' : 'global';
   const customIntervalDays =
     typeof client.customIntervalDays === 'number' && Number.isFinite(client.customIntervalDays)
@@ -663,13 +579,15 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     client.registeredVia === 'email' || client.registeredVia === 'google'
       ? client.registeredVia
       : '';
+  const safeStatus =
+    client.status === 'scheduled' || client.status === 'waitlist' ? client.status : 'active';
 
-  const payload = {
+  return {
     id: client.id,
-    ownerId: uid,
-    name: clampStr(client.name.trim() || 'მომხმარებელი', 120),
+    ownerId: resolveSafeOwnerId(client.ownerId, uid),
+    name: clampStr(String(client.name || '').trim() || 'მომხმარებელი', 120),
     phone: clampStr(client.phone, 40),
-    city: clampStr(client.city.trim() || 'თბილისი', 80),
+    city: clampStr(String(client.city || '').trim() || 'თბილისი', 80),
     district: clampStr(client.district, 80),
     street: clampStr(client.street, 160),
     apartment: clampStr(client.apartment, 80),
@@ -677,8 +595,10 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     nailNotes: clampStr(client.nailNotes, 500),
     lat: clampCoord(client.lat, 40, 44, 41.7151),
     lng: clampCoord(client.lng, 39, 47, 44.8271),
-    status: client.status,
-    lastVisitDate: /^\d{4}-\d{2}-\d{2}$/.test(client.lastVisitDate) ? client.lastVisitDate : '',
+    status: safeStatus,
+    lastVisitDate: /^\d{4}-\d{2}-\d{2}$/.test(String(client.lastVisitDate || ''))
+      ? String(client.lastVisitDate)
+      : '',
     recurringMode,
     customIntervalDays,
     hasRegularServices,
@@ -694,40 +614,11 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
     customAvatar,
     photoURL,
     updatedAt: serverTimestamp(),
-    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
+    ...(includeCreatedAt ? { createdAt: serverTimestamp() } : {}),
   };
-  try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
-  } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
 }
 
-export async function deleteClientCloud(uid: string, clientId: string): Promise<void> {
-  ensureFirebaseInit();
-  if (!db) return;
-  const path = `users/${uid}/clients/${clientId}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid, 'clients', clientId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew: boolean): Promise<void> {
-  ensureFirebaseInit();
-  if (!db) return;
-  const path = `users/${uid}/appointments/${apt.id}`;
-  const ref = doc(db, 'users', uid, 'appointments', apt.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
+function buildAppointmentCloudPayload(uid: string, apt: Appointment, includeCreatedAt: boolean) {
   const encoded = encodeAppointmentForFirestore(apt);
 
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(apt.date || '').trim())
@@ -739,13 +630,13 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
   const safeStatus =
     apt.status === 'completed' || apt.status === 'cancelled' ? apt.status : 'scheduled';
 
-  const payload = {
+  return {
     id: apt.id,
-    ownerId: uid,
+    ownerId: resolveSafeOwnerId(apt.ownerId, uid),
     clientId: clampStr(apt.clientId, 128),
-    clientName: clampStr(apt.clientName.trim() || 'მომხმარებელი', 120),
+    clientName: clampStr(String(apt.clientName || '').trim() || 'მომხმარებელი', 120),
     clientPhone: clampStr(apt.clientPhone, 40),
-    city: clampStr(apt.city.trim() || 'თბილისი', 80),
+    city: clampStr(String(apt.city || '').trim() || 'თბილისი', 80),
     district: clampStr(apt.district, 80),
     street: clampStr(apt.street, 160),
     apartment: clampStr(apt.apartment, 80),
@@ -775,6 +666,483 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
     notes: clampStr(apt.notes, 500),
     status: safeStatus,
     updatedAt: serverTimestamp(),
+    ...(includeCreatedAt ? { createdAt: serverTimestamp() } : {}),
+  };
+}
+
+/**
+ * Idempotent one-time zero-data-loss migration:
+ * Copies any legacy per-UID records from `users/{uid}/{services,clients,appointments,settings,backups}`
+ * into the shared top-level collections (`services`, `clients`, `appointments`,
+ * `ekonails_shared/workspace_settings`, `ekonails_shared/workspace_backup`) if not already present.
+ * Tracked globally in `ekonails_shared/state.migratedLegacyUids` so deleted records never resurrect.
+ */
+export async function migrateLegacyUserDataToSharedCloud(uid: string): Promise<{
+  migratedServices: number;
+  migratedClients: number;
+  migratedAppointments: number;
+  migratedSettings: boolean;
+}> {
+  const emptyResult = {
+    migratedServices: 0,
+    migratedClients: 0,
+    migratedAppointments: 0,
+    migratedSettings: false,
+  };
+  ensureFirebaseInit();
+  if (!db || !uid || !VALID_DOC_ID_RE.test(uid)) return emptyResult;
+  if (legacyMigrationRunInMemory.has(uid)) return emptyResult;
+
+  const localFlagKey = `ekonail_shared_workspace_migrated_v1_${uid}`;
+  try {
+    if (localStorage.getItem(localFlagKey) === '1') {
+      legacyMigrationRunInMemory.add(uid);
+      return emptyResult;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  legacyMigrationRunInMemory.add(uid);
+
+  try {
+    const stateRef = doc(db, SHARED_STATE_DOC[0], SHARED_STATE_DOC[1]);
+    const stateSnap = await getDoc(stateRef).catch(() => null);
+    const existingMigratedUids = Array.isArray(stateSnap?.data()?.migratedLegacyUids)
+      ? (stateSnap!.data()!.migratedLegacyUids as unknown[])
+          .filter((item): item is string => typeof item === 'string' && VALID_DOC_ID_RE.test(item))
+      : [];
+
+    if (existingMigratedUids.includes(uid)) {
+      try {
+        localStorage.setItem(localFlagKey, '1');
+      } catch {
+        // ignore
+      }
+      return emptyResult;
+    }
+
+    // Fetch existing shared IDs & user's legacy docs in parallel
+    const [
+      sharedServicesSnap,
+      sharedClientsSnap,
+      sharedAptsSnap,
+      sharedSettingsSnap,
+      sharedBackupSnap,
+      legacyServicesSnap,
+      legacyClientsSnap,
+      legacyAptsSnap,
+      legacySettingsSnap,
+      legacyProfileSettingsSnap,
+      legacyBackupSnap,
+    ] = await Promise.all([
+      getDocs(query(collection(db, SHARED_COLLECTIONS.services), limit(200))).catch(() => null),
+      getDocs(query(collection(db, SHARED_COLLECTIONS.clients), limit(500))).catch(() => null),
+      getDocs(query(collection(db, SHARED_COLLECTIONS.appointments), limit(1000))).catch(() => null),
+      getDoc(doc(db, SHARED_WORKSPACE_SETTINGS_DOC[0], SHARED_WORKSPACE_SETTINGS_DOC[1])).catch(() => null),
+      getDoc(doc(db, SHARED_WORKSPACE_BACKUP_DOC[0], SHARED_WORKSPACE_BACKUP_DOC[1])).catch(() => null),
+      getDocs(
+        query(collection(db, 'users', uid, 'services'), where('ownerId', '==', uid), limit(200))
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'users', uid, 'clients'), where('ownerId', '==', uid), limit(500))
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'users', uid, 'appointments'), where('ownerId', '==', uid), limit(1000))
+      ).catch(() => null),
+      getDoc(doc(db, 'users', uid, 'settings', 'preferences')).catch(() => null),
+      getDoc(doc(db, 'users', uid, 'profile', 'settings')).catch(() => null),
+      getDoc(doc(db, 'users', uid, 'backups', 'latest')).catch(() => null),
+    ]);
+
+    const sharedServiceIds = new Set(sharedServicesSnap?.docs.map((d) => d.id) || []);
+    const sharedClientIds = new Set(sharedClientsSnap?.docs.map((d) => d.id) || []);
+    const sharedAptIds = new Set(sharedAptsSnap?.docs.map((d) => d.id) || []);
+
+    const writeTasks: Promise<unknown>[] = [];
+    let migratedServices = 0;
+    let migratedClients = 0;
+    let migratedAppointments = 0;
+    let migratedSettings = false;
+
+    if (legacyServicesSnap) {
+      for (const d of legacyServicesSnap.docs) {
+        if (!VALID_DOC_ID_RE.test(d.id) || sharedServiceIds.has(d.id)) continue;
+        const raw = d.data() as ServiceItem;
+        const payload = buildServiceCloudPayload(uid, { ...raw, id: d.id }, true);
+        migratedServices += 1;
+        writeTasks.push(
+          setDoc(doc(db, SHARED_COLLECTIONS.services, d.id), payload).catch((err) => {
+            console.warn('[Migration] Failed to migrate service:', d.id, err);
+          })
+        );
+      }
+    }
+
+    if (legacyClientsSnap) {
+      for (const d of legacyClientsSnap.docs) {
+        if (!VALID_DOC_ID_RE.test(d.id) || sharedClientIds.has(d.id)) continue;
+        const raw = d.data() as Client;
+        const payload = buildClientCloudPayload(uid, { ...raw, id: d.id }, true);
+        migratedClients += 1;
+        writeTasks.push(
+          setDoc(doc(db, SHARED_COLLECTIONS.clients, d.id), payload).catch((err) => {
+            console.warn('[Migration] Failed to migrate client:', d.id, err);
+          })
+        );
+      }
+    }
+
+    if (legacyAptsSnap) {
+      for (const d of legacyAptsSnap.docs) {
+        if (!VALID_DOC_ID_RE.test(d.id) || sharedAptIds.has(d.id)) continue;
+        const raw = decodeAppointmentFromFirestore({
+          ...(d.data() as Appointment),
+          id: d.id,
+        });
+        const payload = buildAppointmentCloudPayload(uid, { ...raw, id: d.id }, true);
+        migratedAppointments += 1;
+        writeTasks.push(
+          setDoc(doc(db, SHARED_COLLECTIONS.appointments, d.id), payload).catch((err) => {
+            console.warn('[Migration] Failed to migrate appointment:', d.id, err);
+          })
+        );
+      }
+    }
+
+    if (!sharedSettingsSnap?.exists()) {
+      const legacySettingsData = legacySettingsSnap?.exists()
+        ? (legacySettingsSnap.data() as Partial<UserSettings>)
+        : legacyProfileSettingsSnap?.exists()
+          ? (legacyProfileSettingsSnap.data() as Partial<UserSettings>)
+          : null;
+      if (legacySettingsData) {
+        const normalized = normalizeUserSettings(legacySettingsData, uid, 'light');
+        const payload = {
+          ...buildCloudSettingsPayload(uid, normalized),
+          updatedAt: serverTimestamp(),
+        };
+        migratedSettings = true;
+        writeTasks.push(
+          setDoc(
+            doc(db, SHARED_WORKSPACE_SETTINGS_DOC[0], SHARED_WORKSPACE_SETTINGS_DOC[1]),
+            payload
+          ).catch((err) => {
+            console.warn('[Migration] Failed to migrate workspace settings:', err);
+          })
+        );
+      }
+    }
+
+    if (!sharedBackupSnap?.exists() && legacyBackupSnap?.exists()) {
+      const rawBackup = legacyBackupSnap.data() as {
+        app?: string;
+        schemaVersion?: number;
+        exportedAt?: string;
+        payloadJson?: string;
+      };
+      if (
+        rawBackup.app === 'EkoNails' &&
+        typeof rawBackup.payloadJson === 'string' &&
+        rawBackup.payloadJson.length >= 2 &&
+        rawBackup.payloadJson.length <= 900000
+      ) {
+        writeTasks.push(
+          setDoc(
+            doc(db, SHARED_WORKSPACE_BACKUP_DOC[0], SHARED_WORKSPACE_BACKUP_DOC[1]),
+            {
+              ownerId: uid,
+              app: 'EkoNails',
+              schemaVersion: Number(rawBackup.schemaVersion) || 1,
+              exportedAt: clampStr(rawBackup.exportedAt || new Date().toISOString(), 40),
+              payloadJson: rawBackup.payloadJson,
+              updatedAt: serverTimestamp(),
+            }
+          ).catch((err) => {
+            console.warn('[Migration] Failed to migrate workspace backup:', err);
+          })
+        );
+      }
+    }
+
+    if (writeTasks.length > 0) {
+      await Promise.all(writeTasks);
+    }
+
+    const nextMigratedUids = Array.from(new Set([...existingMigratedUids, uid])).slice(0, 30);
+    await setDoc(
+      stateRef,
+      {
+        migratedLegacyUids: nextMigratedUids,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch((err) => {
+      console.warn('[Migration] Failed to persist migratedLegacyUids marker:', err);
+    });
+
+    try {
+      localStorage.setItem(localFlagKey, '1');
+    } catch {
+      // ignore
+    }
+
+    return {
+      migratedServices,
+      migratedClients,
+      migratedAppointments,
+      migratedSettings,
+    };
+  } catch (err) {
+    legacyMigrationRunInMemory.delete(uid);
+    if (!isFirestoreOfflineError(err)) {
+      console.warn('[Migration] Legacy workspace migration error:', err);
+    }
+    return emptyResult;
+  }
+}
+
+export async function loadUserSettingsCloud(
+  uid: string,
+  fallbackTheme: 'light' | 'dark' = 'light'
+): Promise<{ settings: UserSettings; migratedFromLegacy: boolean } | null> {
+  ensureFirebaseInit();
+  if (!db) return null;
+  const sharedPath = `${SHARED_WORKSPACE_SETTINGS_DOC[0]}/${SHARED_WORKSPACE_SETTINGS_DOC[1]}`;
+  try {
+    const sharedSnap = await getDoc(
+      doc(db, SHARED_WORKSPACE_SETTINGS_DOC[0], SHARED_WORKSPACE_SETTINGS_DOC[1])
+    );
+    if (sharedSnap.exists()) {
+      const normalized = normalizeUserSettings(
+        sharedSnap.data() as Partial<UserSettings>,
+        uid,
+        fallbackTheme
+      );
+      return {
+        // Keep each admin's local light/dark theme preference per device
+        settings: { ...normalized, theme: fallbackTheme },
+        migratedFromLegacy: false,
+      };
+    }
+
+    // Fallback: read legacy per-user settings for seamless migration into shared workspace_settings
+    const legacyPrefsSnap = await getDoc(doc(db, 'users', uid, 'settings', 'preferences')).catch(
+      () => null
+    );
+    if (legacyPrefsSnap?.exists()) {
+      const normalized = normalizeUserSettings(
+        legacyPrefsSnap.data() as Partial<UserSettings>,
+        uid,
+        fallbackTheme
+      );
+      return {
+        settings: { ...normalized, theme: fallbackTheme },
+        migratedFromLegacy: true,
+      };
+    }
+
+    const legacySnap = await getDoc(doc(db, 'users', uid, 'profile', 'settings')).catch(() => null);
+    if (legacySnap?.exists()) {
+      const normalized = normalizeUserSettings(
+        legacySnap.data() as Partial<UserSettings>,
+        uid,
+        fallbackTheme
+      );
+      return {
+        settings: { ...normalized, theme: fallbackTheme },
+        migratedFromLegacy: true,
+      };
+    }
+
+    return null;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, sharedPath);
+  }
+}
+
+export function subscribeUserSettingsCloud(
+  uid: string,
+  onSettings: (settings: UserSettings) => void,
+  onError: (err: Error) => void,
+  fallbackTheme: 'light' | 'dark' = 'light'
+): () => void {
+  ensureFirebaseInit();
+  if (!db) return () => {};
+  const sharedPath = `${SHARED_WORKSPACE_SETTINGS_DOC[0]}/${SHARED_WORKSPACE_SETTINGS_DOC[1]}`;
+  return onSnapshot(
+    doc(db, SHARED_WORKSPACE_SETTINGS_DOC[0], SHARED_WORKSPACE_SETTINGS_DOC[1]),
+    (snap) => {
+      if (!snap.exists()) return;
+      const normalized = normalizeUserSettings(
+        snap.data() as Partial<UserSettings>,
+        uid,
+        fallbackTheme
+      );
+      // Preserve device-local theme while syncing all shared business settings live
+      onSettings({ ...normalized, theme: fallbackTheme });
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, sharedPath);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
+}
+
+export async function saveUserSettingsCloud(uid: string, settings: UserSettings): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_WORKSPACE_SETTINGS_DOC[0]}/${SHARED_WORKSPACE_SETTINGS_DOC[1]}`;
+  const payload = {
+    ...buildCloudSettingsPayload(uid, settings),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(
+      doc(db, SHARED_WORKSPACE_SETTINGS_DOC[0], SHARED_WORKSPACE_SETTINGS_DOC[1]),
+      payload,
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: boolean): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.services}/${item.id}`;
+  const ref = doc(db, SHARED_COLLECTIONS.services, item.id);
+  let shouldCreate = isNew;
+  if (!shouldCreate) {
+    try {
+      const existingSnap = await getDoc(ref);
+      shouldCreate = !existingSnap.exists();
+    } catch {
+      shouldCreate = false;
+    }
+  }
+  const payload = buildServiceCloudPayload(uid, item, shouldCreate);
+  try {
+    await setDoc(ref, payload, { merge: !shouldCreate });
+  } catch (error) {
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteServiceCloud(_uid: string, serviceId: string): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.services}/${serviceId}`;
+  try {
+    await deleteDoc(doc(db, SHARED_COLLECTIONS.services, serviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveClientCloud(uid: string, client: Client, isNew: boolean): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.clients}/${client.id}`;
+  const ref = doc(db, SHARED_COLLECTIONS.clients, client.id);
+  let shouldCreate = isNew;
+  try {
+    const existingSnap = await getDoc(ref);
+    shouldCreate = !existingSnap.exists();
+  } catch {
+    shouldCreate = isNew;
+  }
+  const payload = buildClientCloudPayload(uid, client, shouldCreate);
+  try {
+    await setDoc(ref, payload, { merge: !shouldCreate });
+  } catch (error) {
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteClientCloud(_uid: string, clientId: string): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.clients}/${clientId}`;
+  try {
+    await deleteDoc(doc(db, SHARED_COLLECTIONS.clients, clientId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew: boolean): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.appointments}/${apt.id}`;
+  const ref = doc(db, SHARED_COLLECTIONS.appointments, apt.id);
+  let shouldCreate = isNew;
+  if (!shouldCreate) {
+    try {
+      const existingSnap = await getDoc(ref);
+      shouldCreate = !existingSnap.exists();
+    } catch {
+      shouldCreate = false;
+    }
+  }
+  const payload = buildAppointmentCloudPayload(uid, apt, shouldCreate);
+  try {
+    await setDoc(ref, payload, { merge: !shouldCreate });
+  } catch (error) {
+    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAppointmentCloud(_uid: string, aptId: string): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.appointments}/${aptId}`;
+  try {
+    await deleteDoc(doc(db, SHARED_COLLECTIONS.appointments, aptId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveExpenseCloud(
+  uid: string,
+  expense: SharedExpenseRecord,
+  isNew: boolean
+): Promise<void> {
+  ensureFirebaseInit();
+  if (!db) return;
+  const path = `${SHARED_COLLECTIONS.expenses}/${expense.id}`;
+  const ref = doc(db, SHARED_COLLECTIONS.expenses, expense.id);
+  let shouldCreate = isNew;
+  if (!shouldCreate) {
+    try {
+      const existingSnap = await getDoc(ref);
+      shouldCreate = !existingSnap.exists();
+    } catch {
+      shouldCreate = false;
+    }
+  }
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(expense.date || '').trim())
+    ? String(expense.date).trim()
+    : new Date().toISOString().slice(0, 10);
+  const validCategories = ['fuel', 'parking', 'taxi', 'transit', 'supplies', 'other'] as const;
+  const safeCategory = validCategories.includes(expense.category) ? expense.category : 'other';
+  const payload = {
+    id: expense.id,
+    ownerId: resolveSafeOwnerId(expense.ownerId, uid),
+    date: safeDate,
+    category: safeCategory,
+    amount: Math.max(0, Math.min(100000, Number(expense.amount) || 0)),
+    note: clampStr(expense.note, 300),
+    ...(expense.appointmentId ? { appointmentId: clampStr(expense.appointmentId, 128) } : {}),
+    updatedAt: serverTimestamp(),
     ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
   };
   try {
@@ -784,19 +1152,51 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
   }
 }
 
-export async function deleteAppointmentCloud(uid: string, aptId: string): Promise<void> {
+export async function deleteExpenseCloud(expenseId: string): Promise<void> {
   ensureFirebaseInit();
   if (!db) return;
-  const path = `users/${uid}/appointments/${aptId}`;
+  const path = `${SHARED_COLLECTIONS.expenses}/${expenseId}`;
   try {
-    await deleteDoc(doc(db, 'users', uid, 'appointments', aptId));
+    await deleteDoc(doc(db, SHARED_COLLECTIONS.expenses, expenseId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
+export function subscribeSharedExpenses(
+  onExpenses: (items: SharedExpenseRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  ensureFirebaseInit();
+  if (!db) return () => {};
+  const expensesPath = SHARED_COLLECTIONS.expenses;
+  return onSnapshot(
+    query(collection(db, expensesPath), limit(1000)),
+    (snap) => {
+      onExpenses(
+        snap.docs.map((d) => {
+          const raw = d.data() as SharedExpenseRecord;
+          return { ...raw, id: raw.id || d.id };
+        })
+      );
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, expensesPath);
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+/**
+ * Live real-time subscriptions to the SHARED top-level studio collections
+ * (`services`, `clients`, `appointments`) — zero per-UID / ownerId filtering,
+ * so Super Admin and all Admins always view and edit the exact same live data.
+ */
 export function subscribeUserCollections(
-  uid: string,
+  _uid: string,
   handlers: {
     onServices: (items: ServiceItem[]) => void;
     onClients: (items: Client[]) => void;
@@ -807,15 +1207,18 @@ export function subscribeUserCollections(
   ensureFirebaseInit();
   if (!db) return () => {};
 
-  const servicesPath = `users/${uid}/services`;
-  const clientsPath = `users/${uid}/clients`;
-  const aptsPath = `users/${uid}/appointments`;
+  const servicesPath = SHARED_COLLECTIONS.services;
+  const clientsPath = SHARED_COLLECTIONS.clients;
+  const aptsPath = SHARED_COLLECTIONS.appointments;
 
   const unsubServices = onSnapshot(
-    query(collection(db, servicesPath), where('ownerId', '==', uid), limit(100)),
+    query(collection(db, servicesPath), limit(200)),
     (snap) => {
       const items = snap.docs
-        .map((d) => d.data() as ServiceItem)
+        .map((d) => {
+          const raw = d.data() as ServiceItem;
+          return { ...raw, id: raw.id || d.id };
+        })
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
       handlers.onServices(items);
     },
@@ -850,7 +1253,7 @@ export function subscribeUserCollections(
   };
 
   const unsubClients = onSnapshot(
-    query(collection(db, clientsPath), where('ownerId', '==', uid), limit(300)),
+    query(collection(db, clientsPath), limit(500)),
     (snap) => {
       const nowIso = new Date().toISOString();
       handlers.onClients(
@@ -876,7 +1279,7 @@ export function subscribeUserCollections(
   );
 
   const unsubApts = onSnapshot(
-    query(collection(db, aptsPath), where('ownerId', '==', uid), limit(500)),
+    query(collection(db, aptsPath), limit(1000)),
     (snap) => {
       handlers.onAppointments(
         snap.docs.map((d) => {
@@ -905,8 +1308,8 @@ export function subscribeUserCollections(
 }
 
 /**
- * Saves a full JSON backup snapshot to Cloud Firestore at `users/{uid}/backups/latest`.
- * Works reliably on both Android APK and Web whenever the user is signed into Firebase Auth.
+ * Saves a full JSON backup snapshot to Cloud Firestore at `ekonails_shared/workspace_backup`.
+ * Shared across Super Admin and all authorized Admins on both Android APK and Web.
  */
 export async function saveBackupCloud(
   uid: string,
@@ -916,8 +1319,8 @@ export async function saveBackupCloud(
   if (!db) {
     throw new Error('Firebase Firestore არ არის კონფიგურირებული.');
   }
-  const path = `users/${uid}/backups/latest`;
-  const ref = doc(db, 'users', uid, 'backups', 'latest');
+  const path = `${SHARED_WORKSPACE_BACKUP_DOC[0]}/${SHARED_WORKSPACE_BACKUP_DOC[1]}`;
+  const ref = doc(db, SHARED_WORKSPACE_BACKUP_DOC[0], SHARED_WORKSPACE_BACKUP_DOC[1]);
   const payloadJson = JSON.stringify(payload);
   if (payloadJson.length > 890000) {
     throw new Error('სარეზერვო ფაილი ზომაში ძალიან დიდია — გამოიყენეთ JSON ექსპორტი.');
@@ -951,14 +1354,20 @@ export async function saveBackupCloud(
 }
 
 /**
- * Loads and validates the latest full JSON backup from Cloud Firestore (`users/{uid}/backups/latest`).
+ * Loads and validates the latest full JSON backup from Cloud Firestore
+ * (`ekonails_shared/workspace_backup`, with seamless fallback to legacy `users/{uid}/backups/latest`).
  */
 export async function loadBackupCloud(uid: string): Promise<EkoNailsBackupPayload | null> {
   ensureFirebaseInit();
   if (!db) return null;
-  const path = `users/${uid}/backups/latest`;
+  const path = `${SHARED_WORKSPACE_BACKUP_DOC[0]}/${SHARED_WORKSPACE_BACKUP_DOC[1]}`;
   try {
-    const snap = await getDoc(doc(db, 'users', uid, 'backups', 'latest'));
+    let snap = await getDoc(
+      doc(db, SHARED_WORKSPACE_BACKUP_DOC[0], SHARED_WORKSPACE_BACKUP_DOC[1])
+    );
+    if (!snap.exists()) {
+      snap = await getDoc(doc(db, 'users', uid, 'backups', 'latest'));
+    }
     if (!snap.exists()) return null;
     const data = snap.data() as { payloadJson?: unknown };
     if (typeof data.payloadJson !== 'string' || !data.payloadJson.trim()) {

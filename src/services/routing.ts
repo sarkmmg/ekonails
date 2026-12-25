@@ -17,7 +17,7 @@ export interface PlaceSuggestion {
   id: string;
   mainText: string;
   secondaryText: string;
-  source: 'live' | 'nominatim' | 'offline';
+  source: 'live' | 'mapbox' | 'nominatim' | 'offline';
   city?: string;
   district?: string;
   lat?: number;
@@ -43,12 +43,14 @@ export interface GeocodedWaypointResult {
 
 // In-memory session cache & failure latches (halts on 429/403/400 without retrying)
 const routeCache = new Map<string, RouteEstimate>();
+const mapboxAutocompleteCache = new Map<string, { ts: number; items: PlaceSuggestion[] }>();
 const nominatimAutocompleteCache = new Map<string, { ts: number; items: PlaceSuggestion[] }>();
 const geocodeMemCache = new Map<string, { ts: number; result: GeocodedWaypointResult | null }>();
 let mapsRouteBlocked = false;
 let mapsAutocompleteBlocked = false;
 let mapsPlaceDetailsBlocked = false;
 let browserGooglePlacesBlocked = false;
+let mapboxAutocompleteBlocked = false;
 
 const GEOCODE_LS_KEY = 'ekonails_geocode_cache_v1';
 const GEOCODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -116,25 +118,39 @@ function getMapsProxyUrls(path: string): string[] {
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 4500
+  timeoutMs = 4500,
+  externalSignal?: AbortSignal
 ): Promise<Response> {
   const controller = new AbortController();
+  const handleExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', handleExternalAbort, { once: true });
+    }
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', handleExternalAbort);
+    }
   }
 }
 
 async function postMapsProxyJson(
   path: string,
   body: unknown,
-  timeoutMs = 4000
+  timeoutMs = 4000,
+  signal?: AbortSignal
 ): Promise<Response | null> {
   const urls = getMapsProxyUrls(path);
   let lastRes: Response | null = null;
   for (const url of urls) {
+    if (signal?.aborted) return null;
     try {
       const res = await fetchWithTimeout(
         url,
@@ -143,7 +159,8 @@ async function postMapsProxyJson(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         },
-        timeoutMs
+        timeoutMs,
+        signal
       );
       if (res.status === 429 || res.status === 403 || res.status === 400) {
         return res;
@@ -154,6 +171,7 @@ async function postMapsProxyJson(
       }
       lastRes = res;
     } catch {
+      if (signal?.aborted) return null;
       // Try next candidate URL (e.g. Render backend when frontend is static)
     }
   }
@@ -434,7 +452,194 @@ function parseNominatimItem(
   };
 }
 
-async function queryNominatimRaw(query: string): Promise<NominatimItem[]> {
+interface MapboxV6Feature {
+  id?: string;
+  geometry?: {
+    coordinates?: [number, number];
+  };
+  properties?: {
+    mapbox_id?: string;
+    name?: string;
+    name_preferred?: string;
+    full_address?: string;
+    place_formatted?: string;
+    coordinates?: {
+      latitude?: number;
+      longitude?: number;
+    };
+    context?: {
+      neighborhood?: { name?: string };
+      locality?: { name?: string };
+      district?: { name?: string };
+      place?: { name?: string };
+      region?: { name?: string };
+      street?: { name?: string };
+    };
+  };
+}
+
+export async function fetchMapboxAutocomplete(params: {
+  input: string;
+  city?: string;
+  district?: string;
+  signal?: AbortSignal;
+}): Promise<PlaceSuggestion[]> {
+  const rawInput = params.input.trim();
+  if (rawInput.length < 2 || mapboxAutocompleteBlocked || params.signal?.aborted) {
+    return [];
+  }
+
+  const token = ((import.meta.env.VITE_MAPBOX_TOKEN as string | undefined) || '').trim();
+  if (!token) {
+    return [];
+  }
+
+  const cityPart = (params.city || '').trim();
+  const distPart = (params.district || '').trim();
+  const inputLower = rawInput.toLowerCase();
+  const hasExplicitCity =
+    GEORGIA_CITIES.some((c) => inputLower.includes(c.name.toLowerCase())) ||
+    /\b(tbilisi|batumi|kutaisi|rustavi|gori|zugdidi|poti|telavi|mtskheta)\b/i.test(rawInput);
+
+  // Proximity (44.78,41.72) anchors Tbilisi naturally; append non-Tbilisi city when explicitly selected
+  const effectiveCity = cityPart || 'თბილისი';
+  const query =
+    !hasExplicitCity && cityPart && cityPart !== 'თბილისი'
+      ? `${rawInput}, ${cityPart}`
+      : rawInput;
+
+  const cacheKey = `${query.toLowerCase()}|${distPart.toLowerCase()}`;
+  const cached = mapboxAutocompleteCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 5 * 60 * 1000) {
+    return cached.items;
+  }
+
+  try {
+    const url = `https://api.mapbox.com/search/geocode/v6/forward?q=${encodeURIComponent(
+      query
+    )}&country=ge&language=ka&proximity=44.78,41.72&limit=6&access_token=${encodeURIComponent(
+      token
+    )}`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      4500,
+      params.signal
+    );
+
+    if (res.status === 401 || res.status === 403) {
+      mapboxAutocompleteBlocked = true;
+      return [];
+    }
+    if (!res.ok) return [];
+
+    const payload = (await res.json()) as { features?: MapboxV6Feature[] };
+    const features = Array.isArray(payload.features) ? payload.features : [];
+    if (features.length === 0) return [];
+
+    const targetDistrict = canonicalizeDistrictKa(distPart, effectiveCity).toLowerCase();
+    const seen = new Set<string>();
+    const results: PlaceSuggestion[] = [];
+
+    for (let idx = 0; idx < features.length; idx += 1) {
+      const feature = features[idx];
+      const props = feature.properties;
+      if (!props) continue;
+
+      const ctx = props.context || {};
+      const coords = feature.geometry?.coordinates;
+      const lat =
+        typeof props.coordinates?.latitude === 'number'
+          ? props.coordinates.latitude
+          : typeof coords?.[1] === 'number'
+            ? coords[1]
+            : undefined;
+      const lng =
+        typeof props.coordinates?.longitude === 'number'
+          ? props.coordinates.longitude
+          : typeof coords?.[0] === 'number'
+            ? coords[0]
+            : undefined;
+
+      const rawName = (props.name_preferred || props.name || '').trim();
+      const fullAddress = (props.full_address || props.place_formatted || '').trim();
+      const baseStreet = rawName || fullAddress.split(',')[0]?.trim() || '';
+      if (!baseStreet) continue;
+
+      const rawCityCandidate = (ctx.place?.name || ctx.region?.name || '').trim();
+      let city = canonicalizeCityKa(rawCityCandidate) || cityPart || 'თბილისი';
+
+      const districtCandidates = [
+        ctx.neighborhood?.name,
+        ctx.locality?.name,
+        ctx.district?.name,
+      ].filter((v): v is string => Boolean(v && v.trim()));
+
+      let district = '';
+      for (const cand of districtCandidates) {
+        const canonical = canonicalizeDistrictKa(cand, city);
+        if (canonical) {
+          district = canonical;
+          break;
+        }
+      }
+      if (!district && typeof lat === 'number' && typeof lng === 'number') {
+        const nearest = findNearestDistrictByCoords(lat, lng, city);
+        if (nearest) {
+          district = nearest.district;
+          if (!city) city = nearest.city;
+        }
+      }
+
+      const mainText = preserveTypedStreetNumber(baseStreet, rawInput);
+      const dedupeKey = `${mainText.toLowerCase()}|${district.toLowerCase()}|${city.toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const fallbackSecondary = (props.place_formatted || '')
+        .replace(/,?\s*(საქართველო|Georgia)\s*$/i, '')
+        .trim();
+      const cleanSecondary =
+        [district, city].filter(Boolean).join(', ') ||
+        fallbackSecondary ||
+        city ||
+        'საქართველო';
+
+      results.push({
+        id: `mbx-${props.mapbox_id || feature.id || idx}`,
+        mainText,
+        secondaryText: cleanSecondary,
+        source: 'mapbox',
+        city,
+        district,
+        lat,
+        lng,
+      });
+    }
+
+    if (targetDistrict && results.length > 1) {
+      results.sort((a, b) => {
+        const aMatch = (a.district || '').trim().toLowerCase() === targetDistrict ? 0 : 1;
+        const bMatch = (b.district || '').trim().toLowerCase() === targetDistrict ? 0 : 1;
+        return aMatch - bMatch;
+      });
+    }
+
+    mapboxAutocompleteCache.set(cacheKey, { ts: Date.now(), items: results });
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+async function queryNominatimRaw(
+  query: string,
+  signal?: AbortSignal
+): Promise<NominatimItem[]> {
+  if (signal?.aborted) return [];
   const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=ge&accept-language=ka&q=${encodeURIComponent(
     query
   )}`;
@@ -444,7 +649,8 @@ async function queryNominatimRaw(query: string): Promise<NominatimItem[]> {
       method: 'GET',
       headers: { Accept: 'application/json' },
     },
-    5000
+    5000,
+    signal
   );
   if (!res.ok) return [];
   const data = (await res.json()) as NominatimItem[];
@@ -455,9 +661,10 @@ export async function fetchNominatimAutocomplete(params: {
   input: string;
   city?: string;
   district?: string;
+  signal?: AbortSignal;
 }): Promise<PlaceSuggestion[]> {
   const rawInput = params.input.trim();
-  if (rawInput.length < 2) return [];
+  if (rawInput.length < 2 || params.signal?.aborted) return [];
 
   const cityPart = (params.city || '').trim();
   const distPart = (params.district || '').trim();
@@ -478,12 +685,13 @@ export async function fetchNominatimAutocomplete(params: {
   }
 
   try {
-    let data = await queryNominatimRaw(primaryQuery);
+    let data = await queryNominatimRaw(primaryQuery, params.signal);
+    if (params.signal?.aborted) return [];
     // If city-qualified query yielded no results (e.g. street in another town or partial token), retry raw query in Georgia
     if (data.length === 0 && primaryQuery !== rawInput) {
-      data = await queryNominatimRaw(rawInput);
+      data = await queryNominatimRaw(rawInput, params.signal);
     }
-    if (data.length === 0) return [];
+    if (params.signal?.aborted || data.length === 0) return [];
 
     const targetDistrict = canonicalizeDistrictKa(distPart, effectiveCity).toLowerCase();
     const seen = new Set<string>();
@@ -785,8 +993,11 @@ async function fetchBrowserGooglePlacesAutocomplete(params: {
   input: string;
   city?: string;
   district?: string;
+  signal?: AbortSignal;
 }): Promise<PlaceSuggestion[]> {
-  if (browserGooglePlacesBlocked || typeof window === 'undefined') return [];
+  if (browserGooglePlacesBlocked || params.signal?.aborted || typeof window === 'undefined') {
+    return [];
+  }
   const gPlaces = (
     window as unknown as {
       google?: {
@@ -831,13 +1042,16 @@ async function fetchBrowserGooglePlacesAutocomplete(params: {
 
   return new Promise<PlaceSuggestion[]>((resolve) => {
     let settled = false;
+    const handleAbort = () => done([]);
     const done = (items: PlaceSuggestion[]) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      params.signal?.removeEventListener('abort', handleAbort);
       resolve(items);
     };
     const timer = window.setTimeout(() => done([]), 2000);
+    params.signal?.addEventListener('abort', handleAbort, { once: true });
 
     try {
       const service = new gPlaces.AutocompleteService!();
@@ -898,27 +1112,31 @@ export async function fetchPlaceAutocomplete(params: {
   district?: string;
   type: 'city' | 'district' | 'street';
   sessionToken: string;
+  signal?: AbortSignal;
 }): Promise<PlaceSuggestion[]> {
-  if (params.input.trim().length < 2) {
+  if (params.input.trim().length < 2 || params.signal?.aborted) {
     return [];
   }
 
-  // 1. Try browser Google Places AutocompleteService if loaded (falls back on REQUEST_DENIED / RefererNotAllowedMapError / empty)
+  // Tier 1: Google Places Autocomplete (browser SDK -> backend proxy)
   if (params.type === 'street') {
     const browserPlaces = await fetchBrowserGooglePlacesAutocomplete({
       input: params.input,
       city: params.city,
       district: params.district,
+      signal: params.signal,
     });
+    if (params.signal?.aborted) return [];
     if (browserPlaces.length > 0) {
       return browserPlaces;
     }
   }
 
-  // 2. Try Google Places backend proxy when not latched/blocked
   if (!mapsAutocompleteBlocked) {
     try {
-      const res = await postMapsProxyJson('/api/maps/autocomplete', params, 2000);
+      const { signal, ...proxyBody } = params;
+      const res = await postMapsProxyJson('/api/maps/autocomplete', proxyBody, 2000, signal);
+      if (signal?.aborted) return [];
       if (!res) {
         mapsAutocompleteBlocked = true;
       } else if (
@@ -950,16 +1168,34 @@ export async function fetchPlaceAutocomplete(params: {
         }
       }
     } catch {
-      // Fall through cleanly to OpenStreetMap Nominatim
+      if (params.signal?.aborted) return [];
+      // Fall through cleanly to Tier 2 (Mapbox Geocoding v6)
     }
   }
 
-  // 3. Automatic OpenStreetMap Nominatim fallback (works reliably in Android APK, Chrome, Tesla browser, and static web)
+  if (params.signal?.aborted) return [];
+
+  // Tier 2: Mapbox Geocoding v6 (when VITE_MAPBOX_TOKEN is configured)
+  if (params.type === 'street') {
+    const mapboxResults = await fetchMapboxAutocomplete({
+      input: params.input,
+      city: params.city,
+      district: params.district,
+      signal: params.signal,
+    });
+    if (params.signal?.aborted) return [];
+    if (mapboxResults.length > 0) {
+      return mapboxResults;
+    }
+  }
+
+  // Tier 3: OpenStreetMap Nominatim fallback (works reliably in Android APK, Chrome, Tesla browser, and static web)
   if (params.type === 'street') {
     return fetchNominatimAutocomplete({
       input: params.input,
       city: params.city,
       district: params.district,
+      signal: params.signal,
     });
   }
 
