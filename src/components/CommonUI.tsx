@@ -212,7 +212,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   placeholder,
   localSuggestions,
   remoteFetcher,
-  debounceMs = 400,
+  debounceMs = 300,
   onChange,
   onSelect,
   required,
@@ -222,6 +222,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   const inputId = useId();
   const [open, setOpen] = useState(false);
   const [remoteItems, setRemoteItems] = useState<PlaceSuggestion[]>([]);
+  const [loadingRemote, setLoadingRemote] = useState(false);
   const [menuRect, setMenuRect] = useState<{
     top: number;
     left: number;
@@ -232,30 +233,37 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   const inputWrapRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLUListElement | null>(null);
   const remoteReqIdRef = useRef(0);
+  const remoteFetcherRef = useRef(remoteFetcher);
+  remoteFetcherRef.current = remoteFetcher;
+  const hasRemoteFetcher = Boolean(remoteFetcher);
 
   const computeRect = useCallback(() => {
     const anchor = inputWrapRef.current || containerRef.current;
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const vw = vv?.width ?? window.innerWidth;
+    const vh = vv?.height ?? window.innerHeight;
+    const vvTop = vv?.offsetTop ?? 0;
+    const vvLeft = vv?.offsetLeft ?? 0;
     const margin = 8;
     const gap = 6;
     const preferredMaxH = 224;
     const width = Math.min(Math.max(rect.width, 200), Math.max(180, vw - margin * 2));
     let left = rect.left;
-    if (left + width > vw - margin) {
-      left = Math.max(margin, vw - margin - width);
+    if (left + width > vvLeft + vw - margin) {
+      left = Math.max(vvLeft + margin, vvLeft + vw - margin - width);
     }
-    if (left < margin) left = margin;
+    if (left < vvLeft + margin) left = vvLeft + margin;
 
-    const spaceBelow = vh - rect.bottom - margin - gap;
-    const spaceAbove = rect.top - margin - gap;
+    const viewportBottom = vvTop + vh;
+    const spaceBelow = viewportBottom - rect.bottom - margin - gap;
+    const spaceAbove = rect.top - vvTop - margin - gap;
     let top = rect.bottom + gap;
     let maxHeight = Math.min(preferredMaxH, Math.max(110, spaceBelow));
     if (spaceBelow < 160 && spaceAbove > spaceBelow) {
       maxHeight = Math.min(preferredMaxH, Math.max(110, spaceAbove));
-      top = Math.max(margin, rect.top - gap - maxHeight);
+      top = Math.max(vvTop + margin, rect.top - gap - maxHeight);
     }
     setMenuRect({ top, left, width, maxHeight });
   }, []);
@@ -264,15 +272,20 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
     if (disabled) {
       setOpen(false);
       setRemoteItems([]);
+      setLoadingRemote(false);
       return;
     }
-    if (!open || !remoteFetcher || value.trim().length < 2) {
+    if (!open || !hasRemoteFetcher || value.trim().length < 2) {
       setRemoteItems([]);
+      setLoadingRemote(false);
       return;
     }
     const reqId = ++remoteReqIdRef.current;
     const timer = window.setTimeout(() => {
-      void remoteFetcher(value)
+      const fetcher = remoteFetcherRef.current;
+      if (!fetcher) return;
+      setLoadingRemote(true);
+      void fetcher(value)
         .then((res) => {
           if (remoteReqIdRef.current === reqId) {
             setRemoteItems(res);
@@ -282,10 +295,15 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
           if (remoteReqIdRef.current === reqId) {
             setRemoteItems([]);
           }
+        })
+        .finally(() => {
+          if (remoteReqIdRef.current === reqId) {
+            setLoadingRemote(false);
+          }
         });
     }, debounceMs);
     return () => window.clearTimeout(timer);
-  }, [value, open, remoteFetcher, debounceMs, disabled]);
+  }, [value, open, hasRemoteFetcher, debounceMs, disabled]);
 
   useLayoutEffect(() => {
     if (!open || disabled) return;
@@ -302,15 +320,20 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
       setOpen(false);
     };
     const handleReposition = () => computeRect();
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     document.addEventListener('mousedown', handleOutside, true);
     document.addEventListener('touchstart', handleOutside, true);
     window.addEventListener('scroll', handleReposition, true);
     window.addEventListener('resize', handleReposition);
+    vv?.addEventListener('resize', handleReposition);
+    vv?.addEventListener('scroll', handleReposition);
     return () => {
       document.removeEventListener('mousedown', handleOutside, true);
       document.removeEventListener('touchstart', handleOutside, true);
       window.removeEventListener('scroll', handleReposition, true);
       window.removeEventListener('resize', handleReposition);
+      vv?.removeEventListener('resize', handleReposition);
+      vv?.removeEventListener('scroll', handleReposition);
     };
   }, [open, disabled, computeRect]);
 
@@ -336,9 +359,11 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
 
   return (
     <div ref={containerRef} className="relative min-w-0">
-      <label htmlFor={inputId} className={labelClass}>
-        {label} {required && <span className="text-conflict">*</span>}
-      </label>
+      {label ? (
+        <label htmlFor={inputId} className={labelClass}>
+          {label} {required && <span className="text-conflict">*</span>}
+        </label>
+      ) : null}
       <div ref={inputWrapRef} className="relative">
         <input
           id={inputId}
@@ -354,8 +379,14 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
             onChange(e.target.value);
             if (!disabled) setOpen(true);
           }}
-          className={inputClass}
+          className={`${inputClass}${loadingRemote ? ' pr-9' : ''}`}
         />
+        {loadingRemote && !disabled && (
+          <Loader2
+            aria-hidden="true"
+            className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 animate-spin text-[#8F7F78] dark:text-[#A99A92]"
+          />
+        )}
       </div>
 
       {!disabled &&

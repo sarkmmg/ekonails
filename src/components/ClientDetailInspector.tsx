@@ -869,7 +869,8 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
                   address={draft.street}
                   city={draft.city}
                   district={draft.district}
-                  addressPlaceholder="ჩაწერეთ ქუჩა და ნომერი (მაგ: ტიციან ტაბიძის 8)..."
+                  addressLabel="ქუჩა / მისამართი"
+                  addressPlaceholder="ჩაწერეთ ქუჩა და ნომერი (მაგ: წერეთლის 45)..."
                   onChange={({ address, city, district }) =>
                     setDraft((p) => ({
                       ...p,

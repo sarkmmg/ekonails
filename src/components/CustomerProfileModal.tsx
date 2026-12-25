@@ -94,6 +94,54 @@ const BOOKING_BADGE_META: Record<
   },
 };
 
+const APARTMENT_NOTE_PREFIX = 'ბინა / სართული:';
+const ACCESS_NOTE_PREFIX = 'სადარბაზო / კოდი / პარკინგი:';
+
+function parseStructuredProfileNote(rawNote: string): {
+  apartment: string;
+  accessNotes: string;
+  freeNote: string;
+} {
+  let apartment = '';
+  let accessNotes = '';
+  const remaining: string[] = [];
+
+  for (const line of (rawNote || '').split('\n')) {
+    const trimmed = line.trim();
+    if (!apartment && trimmed.startsWith(APARTMENT_NOTE_PREFIX)) {
+      apartment = trimmed.slice(APARTMENT_NOTE_PREFIX.length).trim();
+    } else if (!accessNotes && trimmed.startsWith(ACCESS_NOTE_PREFIX)) {
+      accessNotes = trimmed.slice(ACCESS_NOTE_PREFIX.length).trim();
+    } else {
+      remaining.push(line);
+    }
+  }
+
+  return {
+    apartment,
+    accessNotes,
+    freeNote: remaining.join('\n').trim(),
+  };
+}
+
+function composeStructuredProfileNote(fields: {
+  apartment: string;
+  accessNotes: string;
+  freeNote: string;
+}): string {
+  const lines: string[] = [];
+  if (fields.apartment.trim()) {
+    lines.push(`${APARTMENT_NOTE_PREFIX} ${fields.apartment.trim()}`);
+  }
+  if (fields.accessNotes.trim()) {
+    lines.push(`${ACCESS_NOTE_PREFIX} ${fields.accessNotes.trim()}`);
+  }
+  if (fields.freeNote.trim()) {
+    lines.push(fields.freeNote.trim());
+  }
+  return lines.join('\n');
+}
+
 export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   open,
   initialTab = 'profile',
@@ -130,6 +178,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   const [city, setCity] = useState('თბილისი');
   const [district, setDistrict] = useState('');
   const [address, setAddress] = useState('');
+  const [apartment, setApartment] = useState('');
+  const [accessNotes, setAccessNotes] = useState('');
   const [note, setNote] = useState('');
   const [avatarDraft, setAvatarDraft] = useState<string>('');
   const [googlePhotoBroken, setGooglePhotoBroken] = useState(false);
@@ -177,7 +227,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     const savedCity = (matchedProfile?.city || 'თბილისი').trim() || 'თბილისი';
     const savedDistrict = (matchedProfile?.district || '').trim();
     const savedAddress = matchedProfile?.address || '';
-    const savedNote = matchedProfile?.note || '';
+    const parsedNote = parseStructuredProfileNote(matchedProfile?.note || '');
     const savedAvatar = matchedProfile?.customAvatar || '';
 
     setName(savedName);
@@ -185,7 +235,9 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     setCity(savedCity);
     setDistrict(savedDistrict);
     setAddress(savedAddress);
-    setNote(savedNote);
+    setApartment(parsedNote.apartment);
+    setAccessNotes(parsedNote.accessNotes);
+    setNote(parsedNote.freeNote);
     setAvatarDraft(savedAvatar);
     setError(null);
   };
@@ -393,7 +445,11 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
         city: city.trim() || 'თბილისი',
         district: district.trim(),
         address: address.trim(),
-        note: note.trim(),
+        note: composeStructuredProfileNote({
+          apartment,
+          accessNotes,
+          freeNote: note,
+        }),
         customAvatar: avatarDraft,
       });
       setIsEditing(false);
@@ -756,20 +812,54 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Unified Address-First Picker (Google Places + Map Pin + Auto-fill ქალაქი & უბანი) */}
+                  {/* 1. ქალაქი & უბანი  ->  2. ქუჩა / მისამართი (SmartAddressPicker ავტომატური შევსებით) */}
                   <SmartAddressPicker
                     variant="public"
                     disabled={!isEditing}
                     address={address}
                     city={city}
                     district={district}
-                    addressPlaceholder="ჩაწერეთ ქუჩა და ნომერი (მაგ: ტიციან ტაბიძის 8)"
+                    addressLabel="ქუჩა / მისამართი"
+                    addressPlaceholder="ჩაწერეთ ქუჩა და ნომერი (მაგ: წერეთლის 45)"
                     onChange={({ address: nextAddr, city: nextCity, district: nextDist }) => {
                       setAddress(nextAddr);
                       setCity(nextCity);
                       setDistrict(nextDist);
                     }}
                   />
+
+                  {/* 3. ბინა / სართული & 4. სადარბაზო / კოდი / პარკინგი */}
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
+                        ბინა / სართული
+                      </label>
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        disabled={!isEditing}
+                        value={apartment}
+                        onChange={(e) => setApartment(e.target.value)}
+                        placeholder="მაგ: ბინა 14, სართ. 5"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#574E52] dark:text-[#C2B3AA]">
+                        სადარბაზო / კოდი / პარკინგი
+                      </label>
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        disabled={!isEditing}
+                        value={accessNotes}
+                        onChange={(e) => setAccessNotes(e.target.value)}
+                        placeholder="მაგ: სადარბაზო 2, კოდი 4560#, პარკინგი"
+                        className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
+                      />
+                    </div>
+                  </div>
 
                   {/* Note for Eko */}
                   <div>
@@ -781,7 +871,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       disabled={!isEditing}
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
-                      placeholder="მაგ: საყვარელი ფორმა/ფერი, პარკინგი, ალერგია..."
+                      placeholder="მაგ: საყვარელი ფორმა/ფერი, ალერგია..."
                       className="w-full rounded-xl border border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] px-3.5 py-2.5 text-sm text-[#1E1B1E] dark:text-[#F5EFEA] placeholder:text-[#9A8E93] dark:placeholder:text-[#8E7F78] outline-none transition-colors focus:border-[#9E2A4A] dark:focus:border-[#E598AC] disabled:bg-[#FAF8F6] dark:disabled:bg-[#171210] disabled:text-[#3F373B] dark:disabled:text-[#C2B3AA]"
                     />
                   </div>

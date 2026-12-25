@@ -48,6 +48,7 @@ const geocodeMemCache = new Map<string, { ts: number; result: GeocodedWaypointRe
 let mapsRouteBlocked = false;
 let mapsAutocompleteBlocked = false;
 let mapsPlaceDetailsBlocked = false;
+let browserGooglePlacesBlocked = false;
 
 const GEOCODE_LS_KEY = 'ekonails_geocode_cache_v1';
 const GEOCODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -433,6 +434,23 @@ function parseNominatimItem(
   };
 }
 
+async function queryNominatimRaw(query: string): Promise<NominatimItem[]> {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=ge&accept-language=ka&q=${encodeURIComponent(
+    query
+  )}`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+    5000
+  );
+  if (!res.ok) return [];
+  const data = (await res.json()) as NominatimItem[];
+  return Array.isArray(data) ? data : [];
+}
+
 export async function fetchNominatimAutocomplete(params: {
   input: string;
   city?: string;
@@ -445,15 +463,14 @@ export async function fetchNominatimAutocomplete(params: {
   const distPart = (params.district || '').trim();
   const inputLower = rawInput.toLowerCase();
 
-  const queryParts = [rawInput];
-  if (distPart && !inputLower.includes(distPart.toLowerCase())) {
-    queryParts.push(distPart);
-  }
-  if (cityPart && !inputLower.includes(cityPart.toLowerCase())) {
-    queryParts.push(cityPart);
-  }
-  const fullQuery = queryParts.join(', ');
-  const cacheKey = fullQuery.toLowerCase();
+  // If no city is typed inside the input yet, anchor to selected city or Tbilisi (especially when district is set)
+  const hasExplicitCity =
+    GEORGIA_CITIES.some((c) => inputLower.includes(c.name.toLowerCase())) ||
+    /\b(tbilisi|batumi|kutaisi|rustavi|gori|zugdidi|poti|telavi|mtskheta)\b/i.test(rawInput);
+
+  const effectiveCity = cityPart || 'თბილისი';
+  const primaryQuery = hasExplicitCity ? rawInput : `${rawInput}, ${effectiveCity}`;
+  const cacheKey = `${primaryQuery.toLowerCase()}|${distPart.toLowerCase()}`;
 
   const cached = nominatimAutocompleteCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < 5 * 60 * 1000) {
@@ -461,39 +478,49 @@ export async function fetchNominatimAutocomplete(params: {
   }
 
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=ge&accept-language=ka&limit=6&q=${encodeURIComponent(
-      fullQuery
-    )}`;
-    const res = await fetchWithTimeout(
-      url,
-      {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      },
-      5500
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as NominatimItem[];
-    if (!Array.isArray(data) || data.length === 0) return [];
+    let data = await queryNominatimRaw(primaryQuery);
+    // If city-qualified query yielded no results (e.g. street in another town or partial token), retry raw query in Georgia
+    if (data.length === 0 && primaryQuery !== rawInput) {
+      data = await queryNominatimRaw(rawInput);
+    }
+    if (data.length === 0) return [];
 
+    const targetDistrict = canonicalizeDistrictKa(distPart, effectiveCity).toLowerCase();
     const seen = new Set<string>();
     const results: PlaceSuggestion[] = [];
+
     for (const item of data) {
-      const parsed = parseNominatimItem(item, cityPart);
+      const parsed = parseNominatimItem(item, cityPart || effectiveCity);
       if (!parsed.street) continue;
       const mainText = preserveTypedStreetNumber(parsed.street, rawInput);
       const dedupeKey = `${mainText.toLowerCase()}|${parsed.district.toLowerCase()}|${parsed.city.toLowerCase()}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
+
+      const cleanSecondary =
+        [parsed.district, parsed.city].filter(Boolean).join(', ') ||
+        parsed.secondaryText ||
+        parsed.city ||
+        'საქართველო';
+
       results.push({
         id: `osm-${item.place_id ?? results.length}`,
         mainText,
-        secondaryText: parsed.secondaryText || parsed.city || 'საქართველო',
+        secondaryText: cleanSecondary,
         source: 'nominatim',
-        city: parsed.city || cityPart || 'თბილისი',
+        city: parsed.city || effectiveCity,
         district: parsed.district,
         lat: parsed.lat,
         lng: parsed.lng,
+      });
+    }
+
+    // Prioritize streets matching the user's currently selected district without filtering out other valid streets
+    if (targetDistrict && results.length > 1) {
+      results.sort((a, b) => {
+        const aMatch = (a.district || '').trim().toLowerCase() === targetDistrict ? 0 : 1;
+        const bMatch = (b.district || '').trim().toLowerCase() === targetDistrict ? 0 : 1;
+        return aMatch - bMatch;
       });
     }
 
@@ -754,6 +781,117 @@ export async function checkMapsApiStatus(): Promise<boolean> {
   }
 }
 
+async function fetchBrowserGooglePlacesAutocomplete(params: {
+  input: string;
+  city?: string;
+  district?: string;
+}): Promise<PlaceSuggestion[]> {
+  if (browserGooglePlacesBlocked || typeof window === 'undefined') return [];
+  const gPlaces = (
+    window as unknown as {
+      google?: {
+        maps?: {
+          places?: {
+            AutocompleteService?: new () => {
+              getPlacePredictions: (
+                req: {
+                  input: string;
+                  componentRestrictions?: { country: string };
+                  types?: string[];
+                },
+                cb: (
+                  predictions: Array<{
+                    place_id?: string;
+                    description?: string;
+                    structured_formatting?: {
+                      main_text?: string;
+                      secondary_text?: string;
+                    };
+                  }> | null,
+                  status: string
+                ) => void
+              ) => void;
+            };
+          };
+        };
+      };
+    }
+  ).google?.maps?.places;
+
+  if (!gPlaces?.AutocompleteService) return [];
+
+  const rawInput = params.input.trim();
+  const effectiveCity = (params.city || '').trim() || 'თბილისი';
+  const inputLower = rawInput.toLowerCase();
+  const query =
+    inputLower.includes(effectiveCity.toLowerCase()) ||
+    /\b(tbilisi|batumi|kutaisi|rustavi)\b/i.test(rawInput)
+      ? rawInput
+      : `${rawInput}, ${effectiveCity}`;
+
+  return new Promise<PlaceSuggestion[]>((resolve) => {
+    let settled = false;
+    const done = (items: PlaceSuggestion[]) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(items);
+    };
+    const timer = window.setTimeout(() => done([]), 2000);
+
+    try {
+      const service = new gPlaces.AutocompleteService!();
+      service.getPlacePredictions(
+        {
+          input: query,
+          componentRestrictions: { country: 'ge' },
+          types: ['geocode'],
+        },
+        (predictions, status) => {
+          if (
+            status === 'REQUEST_DENIED' ||
+            status === 'OVER_QUERY_LIMIT' ||
+            status === 'INVALID_REQUEST'
+          ) {
+            browserGooglePlacesBlocked = true;
+            done([]);
+            return;
+          }
+          if (status !== 'OK' || !Array.isArray(predictions) || predictions.length === 0) {
+            done([]);
+            return;
+          }
+          const mapped: PlaceSuggestion[] = predictions
+            .slice(0, 6)
+            .map((p, idx) => {
+              const mainText = (
+                p.structured_formatting?.main_text ||
+                p.description?.split(',')[0] ||
+                ''
+              ).trim();
+              const secondaryText = (
+                p.structured_formatting?.secondary_text ||
+                p.description?.split(',').slice(1).join(', ') ||
+                ''
+              ).trim();
+              return {
+                id: p.place_id || `gplace-${idx}-${mainText}`,
+                mainText,
+                secondaryText,
+                source: 'live' as const,
+              };
+            })
+            .filter((item) => Boolean(item.mainText));
+          done(mapped);
+        }
+      );
+    } catch {
+      browserGooglePlacesBlocked = true;
+      done([]);
+    }
+  });
+}
+
 export async function fetchPlaceAutocomplete(params: {
   input: string;
   city?: string;
@@ -765,19 +903,43 @@ export async function fetchPlaceAutocomplete(params: {
     return [];
   }
 
-  // 1. Try Google Places proxy when not latched/blocked
+  // 1. Try browser Google Places AutocompleteService if loaded (falls back on REQUEST_DENIED / RefererNotAllowedMapError / empty)
+  if (params.type === 'street') {
+    const browserPlaces = await fetchBrowserGooglePlacesAutocomplete({
+      input: params.input,
+      city: params.city,
+      district: params.district,
+    });
+    if (browserPlaces.length > 0) {
+      return browserPlaces;
+    }
+  }
+
+  // 2. Try Google Places backend proxy when not latched/blocked
   if (!mapsAutocompleteBlocked) {
     try {
-      const res = await postMapsProxyJson('/api/maps/autocomplete', params, 3500);
-      if (res) {
-        if (res.status === 429 || res.status === 403 || res.status === 400) {
+      const res = await postMapsProxyJson('/api/maps/autocomplete', params, 2000);
+      if (!res) {
+        mapsAutocompleteBlocked = true;
+      } else if (
+        res.status === 404 ||
+        res.status === 429 ||
+        res.status === 403 ||
+        res.status === 400
+      ) {
+        mapsAutocompleteBlocked = true;
+      } else if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
           mapsAutocompleteBlocked = true;
-        } else if (res.ok) {
+        } else {
           const data = (await res.json()) as {
             configured?: boolean;
             predictions?: Array<{ placeId: string; mainText: string; secondaryText: string }>;
           };
-          if (data.configured && Array.isArray(data.predictions) && data.predictions.length > 0) {
+          if (!data.configured) {
+            mapsAutocompleteBlocked = true;
+          } else if (Array.isArray(data.predictions) && data.predictions.length > 0) {
             return data.predictions.map((p) => ({
               id: p.placeId || p.mainText,
               mainText: p.mainText,
@@ -792,7 +954,7 @@ export async function fetchPlaceAutocomplete(params: {
     }
   }
 
-  // 2. Automatic OpenStreetMap Nominatim fallback (works reliably in Tesla browser, APK, and static web)
+  // 3. Automatic OpenStreetMap Nominatim fallback (works reliably in Android APK, Chrome, Tesla browser, and static web)
   if (params.type === 'street') {
     return fetchNominatimAutocomplete({
       input: params.input,

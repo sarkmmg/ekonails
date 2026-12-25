@@ -659,8 +659,8 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
   compact = false,
   disabled = false,
   required = false,
-  addressLabel = 'ზუსტი მისამართი',
-  addressPlaceholder = 'ქუჩა, კორპუსი / ბინა ან კოორდინატები...',
+  addressLabel = 'ქუჩა / მისამართი',
+  addressPlaceholder = 'ჩაწერეთ ქუჩა და ნომერი (მაგ: წერეთლის 45)',
   cityLabel = 'ქალაქი',
   districtLabel = 'უბანი',
   showCityDistrict = true,
@@ -788,10 +788,11 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
     if (typeof immediate.lat === 'number' && typeof immediate.lng === 'number') {
       lastCoordsRef.current = { lat: immediate.lat, lng: immediate.lng };
     }
+    const nextImmediateDistrict = district.trim() ? district : immediate.district;
     onChange({
       address: immediate.street,
       city: immediate.city || city || 'თბილისი',
-      district: immediate.district || district,
+      district: nextImmediateDistrict,
       lat: immediate.lat,
       lng: immediate.lng,
     });
@@ -806,21 +807,24 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
       if (typeof resolved.lat === 'number' && typeof resolved.lng === 'number') {
         lastCoordsRef.current = { lat: resolved.lat, lng: resolved.lng };
       }
+      const nextResolvedDistrict = district.trim()
+        ? district
+        : resolved.district || immediate.district;
       onChange({
         address: resolved.street || immediate.street,
         city: resolved.city || immediate.city || city || 'თბილისი',
-        district: resolved.district || immediate.district || district,
+        district: nextResolvedDistrict,
         lat: resolved.lat ?? immediate.lat,
         lng: resolved.lng ?? immediate.lng,
       });
-      if (resolved.city || resolved.district) {
+      if (resolved.city || nextResolvedDistrict) {
         setStatusHint(
-          `✓ ავტომატურად შეივსო: ${[resolved.city, resolved.district].filter(Boolean).join(', ')}`
+          `✓ ავტომატურად შეივსო: ${[resolved.city || immediate.city, nextResolvedDistrict].filter(Boolean).join(', ')}`
         );
       }
-    } else if (immediate.city || immediate.district) {
+    } else if (immediate.city || nextImmediateDistrict) {
       setStatusHint(
-        `✓ ${[immediate.city, immediate.district].filter(Boolean).join(', ')}`
+        `✓ ${[immediate.city, nextImmediateDistrict].filter(Boolean).join(', ')}`
       );
     }
   };
@@ -840,74 +844,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
 
   return (
     <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
-      {/* Address-first Autocomplete + Map Pin Button */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className={`font-semibold ${
-              compact ? 'text-[11px]' : 'text-xs'
-            } ${
-              isPublic
-                ? 'text-[#574E52] dark:text-[#C2B3AA]'
-                : 'text-on-surface-variant'
-            }`}
-          >
-            {addressLabel}
-            {required ? ' *' : ''}
-          </span>
-          {!disabled && (
-            <button
-              type="button"
-              onClick={() => setMapOpen(true)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
-                isPublic
-                  ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9] hover:bg-[#F1DCE4] dark:hover:bg-[#4B2938]'
-                  : 'bg-primary-container text-on-primary-container hover:opacity-90'
-              }`}
-            >
-              <MapIcon className="w-3 h-3 shrink-0" />
-              <span>🗺️ რუკიდან არჩევა</span>
-            </button>
-          )}
-        </div>
-
-        <LocationAutocompleteInput
-          label=""
-          value={address}
-          placeholder={addressPlaceholder}
-          localSuggestions={localStreetSuggestions}
-          debounceMs={400}
-          remoteFetcher={(q) =>
-            fetchPlaceAutocomplete({
-              input: q,
-              city: city || 'თბილისი',
-              district,
-              type: 'street',
-              sessionToken: sessionTokenRef.current,
-            })
-          }
-          onChange={handleAddressTextChange}
-          onSelect={(item) => void handleSelectSuggestion(item)}
-          required={required}
-          disabled={disabled}
-          variant={variant}
-        />
-
-        {(resolvingPaste || statusHint) && (
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-            {resolvingPaste ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                <span>მისამართის ამოცნობა კოორდინატებით...</span>
-              </>
-            ) : (
-              <span>{statusHint}</span>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* City & District Autocomplete Inputs */}
+      {/* 1. City & District Autocomplete Inputs */}
       {showCityDistrict && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
@@ -954,7 +891,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
             <LocationAutocompleteInput
               label={districtLabel}
               value={district}
-              placeholder="მაგ: საბურთალო"
+              placeholder="მაგ: დიდუბე"
               localSuggestions={districtSuggestions}
               onChange={(nextDistrict) => {
                 const owner = GEORGIA_DISTRICTS.find(
@@ -983,6 +920,73 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
           </div>
         </div>
       )}
+
+      {/* 2. Street / Address Autocomplete + Map Pin Button */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`font-semibold ${
+              compact ? 'text-[11px]' : 'text-xs'
+            } ${
+              isPublic
+                ? 'text-[#574E52] dark:text-[#C2B3AA]'
+                : 'text-on-surface-variant'
+            }`}
+          >
+            {addressLabel}
+            {required ? ' *' : ''}
+          </span>
+          {!disabled && (
+            <button
+              type="button"
+              onClick={() => setMapOpen(true)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                isPublic
+                  ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9] hover:bg-[#F1DCE4] dark:hover:bg-[#4B2938]'
+                  : 'bg-primary-container text-on-primary-container hover:opacity-90'
+              }`}
+            >
+              <MapIcon className="w-3 h-3 shrink-0" />
+              <span>🗺️ რუკიდან არჩევა</span>
+            </button>
+          )}
+        </div>
+
+        <LocationAutocompleteInput
+          label=""
+          value={address}
+          placeholder={addressPlaceholder}
+          localSuggestions={localStreetSuggestions}
+          debounceMs={300}
+          remoteFetcher={(q) =>
+            fetchPlaceAutocomplete({
+              input: q,
+              city: city || 'თბილისი',
+              district,
+              type: 'street',
+              sessionToken: sessionTokenRef.current,
+            })
+          }
+          onChange={handleAddressTextChange}
+          onSelect={(item) => void handleSelectSuggestion(item)}
+          required={required}
+          disabled={disabled}
+          variant={variant}
+        />
+
+        {(resolvingPaste || statusHint) && (
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+            {resolvingPaste ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                <span>მისამართის ამოცნობა კოორდინატებით...</span>
+              </>
+            ) : (
+              <span>{statusHint}</span>
+            )}
+          </div>
+        )}
+      </div>
 
       <MapPinModal
         open={mapOpen}
