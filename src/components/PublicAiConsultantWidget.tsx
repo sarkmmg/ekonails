@@ -26,7 +26,7 @@ import {
 } from '../types';
 import { getLocalIsoDate } from '../data/sampleData';
 import { MESSENGER_EMOJI_CATEGORIES, insertEmojiAtCursor } from '../utils/chatAttachments';
-import { normalizeGeorgianPhone } from '../utils/cmsUtils';
+import { normalizeGeorgianPhone, sanitizePublicSitePermissions } from '../utils/cmsUtils';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
 import {
   markDirectChatReadCloud,
@@ -89,13 +89,23 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   onConfirmAiBooking,
   onOpenAuthModal,
 }) => {
+  const publicPerms = useMemo(
+    () => sanitizePublicSitePermissions(siteSettings.publicPermissions),
+    [siteSettings.publicPermissions]
+  );
+  const aiTabEnabled = publicAiConfig.enabled !== false;
+  const directTabEnabled =
+    publicPerms.enableDirectChat && (Boolean(firebaseUser) || publicPerms.enableCustomerAuth);
+  const effectiveAllowChatBooking =
+    publicAiConfig.allowChatBooking && publicPerms.enableOnlineBooking;
+
   const restDaysSet = useMemo(() => new Set(restDays), [restDays]);
   const isEkoOnline = siteSettings.adminChatOnline === true;
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [isLauncherExpanded, setIsLauncherExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<'ai' | 'direct'>(
-    publicAiConfig.enabled ? 'ai' : 'direct'
+    aiTabEnabled ? 'ai' : 'direct'
   );
   const [messages, setMessages] = useState<PublicAiMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
@@ -195,18 +205,40 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     });
   }, [normalizedWelcomeMessage]);
 
-  // If AI is disabled in real time, switch to direct tab for signed-in users or close for guests
+  // Enforce live Super Admin toggles (AI & Direct Chat) without page reload
   useEffect(() => {
-    if (!publicAiConfig.enabled) {
-      if (firebaseUser) {
-        setActiveTab('direct');
-      } else {
-        setIsOpen(false);
-        setIsMinimized(false);
-        setIsEmojiOpen(false);
-      }
+    if (!aiTabEnabled && !directTabEnabled) {
+      setIsOpen(false);
+      setIsMinimized(false);
+      setIsEmojiOpen(false);
+      return;
     }
-  }, [publicAiConfig.enabled, firebaseUser]);
+    if (!aiTabEnabled && directTabEnabled) {
+      setActiveTab('direct');
+    } else if (!directTabEnabled && aiTabEnabled) {
+      setActiveTab('ai');
+    }
+  }, [aiTabEnabled, directTabEnabled]);
+
+  // Allow footer direct-contact button to open widget smoothly
+  useEffect(() => {
+    const handleExternalOpen = () => {
+      if (!aiTabEnabled && !directTabEnabled) return;
+      setIsLauncherExpanded(false);
+      setIsOpen(true);
+      setIsMinimized(false);
+      if (directTabEnabled && !aiTabEnabled) {
+        setActiveTab('direct');
+      } else if (directTabEnabled && firebaseUser) {
+        setActiveTab('direct');
+      } else if (aiTabEnabled) {
+        setActiveTab('ai');
+      }
+      window.setTimeout(() => inputRef.current?.focus(), 80);
+    };
+    window.addEventListener('ekonails:open-public-chat', handleExternalOpen);
+    return () => window.removeEventListener('ekonails:open-public-chat', handleExternalOpen);
+  }, [aiTabEnabled, directTabEnabled, firebaseUser]);
 
   const isPopupVisible = isOpen && !isMinimized;
   const unreadByCustomer = directThread?.unreadByCustomer || 0;
@@ -270,14 +302,14 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
   const quickChips = useMemo(() => {
     const chips = ['რა მომსახურებები გაქვთ?'];
-    if (publicAiConfig.allowChatBooking) {
+    if (effectiveAllowChatBooking) {
       chips.push('მინდა ჩაწერა');
     }
     chips.push('როგორ მუშაობთ გამოძახებით?');
     return chips;
-  }, [publicAiConfig.allowChatBooking]);
+  }, [effectiveAllowChatBooking]);
 
-  if (!publicAiConfig.enabled && !firebaseUser) {
+  if (!aiTabEnabled && !directTabEnabled) {
     return null;
   }
 
@@ -285,9 +317,11 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
     setIsLauncherExpanded(false);
     setIsOpen(true);
     setIsMinimized(false);
-    if (!publicAiConfig.enabled) {
+    if (!aiTabEnabled && directTabEnabled) {
       setActiveTab('direct');
-    } else if (unreadByCustomer > 0) {
+    } else if (!directTabEnabled && aiTabEnabled) {
+      setActiveTab('ai');
+    } else if (unreadByCustomer > 0 && directTabEnabled) {
       setActiveTab('direct');
     }
     window.setTimeout(() => inputRef.current?.focus(), 80);
@@ -392,7 +426,10 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
         services,
         posts,
         siteSettings,
-        publicAiConfig,
+        publicAiConfig: {
+          ...publicAiConfig,
+          allowChatBooking: effectiveAllowChatBooking,
+        },
         workingHours: workingHoursLabel,
         visitorPrefill,
         preferredModel: geminiModel,
@@ -724,7 +761,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
 
             {/* Two Crisp Mode Tabs: AI Consultant vs Direct Chat with Eko */}
             <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-xl bg-black/20 p-1">
-              {publicAiConfig.enabled && (
+              {aiTabEnabled && (
                 <button
                   type="button"
                   onClick={() => {
@@ -733,6 +770,8 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                   }}
                   data-testid="public-widget-tab-ai"
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                    !directTabEnabled ? 'col-span-2' : ''
+                  } ${
                     activeTab === 'ai'
                       ? 'bg-white text-[#741A33] shadow-xs'
                       : 'text-rose-100 hover:bg-white/10 hover:text-white'
@@ -742,32 +781,34 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                   <span className="truncate">AI კონსულტანტი</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={handleSelectDirectTab}
-                data-testid="public-widget-tab-direct"
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  !publicAiConfig.enabled ? 'col-span-2' : ''
-                } ${
-                  activeTab === 'direct'
-                    ? 'bg-white text-[#741A33] shadow-xs'
-                    : 'text-rose-100 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">ეკოსთან ჩატი</span>
-                <span
-                  aria-hidden="true"
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    isEkoOnline ? 'bg-emerald-400' : 'bg-slate-400'
+              {directTabEnabled && (
+                <button
+                  type="button"
+                  onClick={handleSelectDirectTab}
+                  data-testid="public-widget-tab-direct"
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                    !aiTabEnabled ? 'col-span-2' : ''
+                  } ${
+                    activeTab === 'direct'
+                      ? 'bg-white text-[#741A33] shadow-xs'
+                      : 'text-rose-100 hover:bg-white/10 hover:text-white'
                   }`}
-                />
-                {unreadByCustomer > 0 && (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums">
-                    {unreadByCustomer > 9 ? '9+' : unreadByCustomer}
-                  </span>
-                )}
-              </button>
+                >
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">ეკოსთან ჩატი</span>
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      isEkoOnline ? 'bg-emerald-400' : 'bg-slate-400'
+                    }`}
+                  />
+                  {unreadByCustomer > 0 && (
+                    <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums">
+                      {unreadByCustomer > 9 ? '9+' : unreadByCustomer}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
@@ -803,7 +844,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                   </div>
 
                   {/* Inline Booking Confirmation Card */}
-                  {!isUser && draft && (
+                  {!isUser && draft && effectiveAllowChatBooking && (
                     <div className="mt-2 w-full max-w-[95%] overflow-hidden rounded-2xl border border-[#DFC7BF] dark:border-[#3D302B] bg-white dark:bg-[#1B1614] shadow-sm">
                       <div className="flex items-center justify-between gap-2 border-b border-[#EFE9E5] dark:border-[#322A26] bg-[#FBF4F0] dark:bg-[#251F1C] px-3.5 py-2.5">
                         <div className="flex items-center gap-1.5">
@@ -898,7 +939,9 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                             </label>
                             <TouchDatePicker
                               minDate={getLocalIsoDate(0)}
-                              disabledDates={restDays}
+                              disabledDates={
+                                publicPerms.showAvailabilityOnPublicSite ? restDays : []
+                              }
                               value={editDraft.date}
                               onChange={(nextDate) =>
                                 setEditDraft({ ...editDraft, date: nextDate })
@@ -1149,14 +1192,16 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                       ანგარიშში.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAuthModal?.()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#84203C] transition-colors cursor-pointer"
-                  >
-                    <LogIn className="h-3.5 w-3.5" />
-                    <span>შესვლა / რეგისტრაცია</span>
-                  </button>
+                  {publicPerms.enableCustomerAuth && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuthModal?.()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#9E2A4A] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#84203C] transition-colors cursor-pointer"
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      <span>შესვლა / რეგისტრაცია</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>

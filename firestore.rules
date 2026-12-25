@@ -329,12 +329,29 @@ service cloud.firestore {
         && perms.canManageAdmins is bool;
     }
 
+    function isValidPublicSitePermissions(perms) {
+      return perms is map
+        && perms.keys().hasAll([
+          'enableOnlineBooking', 'enableDirectChat', 'enableCustomerAuth',
+          'showAvailabilityOnPublicSite', 'showDirectContacts'
+        ])
+        && perms.keys().hasOnly([
+          'enableOnlineBooking', 'enableDirectChat', 'enableCustomerAuth',
+          'showAvailabilityOnPublicSite', 'showDirectContacts'
+        ])
+        && perms.enableOnlineBooking is bool
+        && perms.enableDirectChat is bool
+        && perms.enableCustomerAuth is bool
+        && perms.showAvailabilityOnPublicSite is bool
+        && perms.showDirectContacts is bool;
+    }
+
     function isValidSiteSettingsConfig(data) {
       return data.keys().hasAll(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
         && data.keys().hasOnly([
           'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd',
           'emailNotificationsEnabled', 'adminNotificationEmails', 'adminPermissions',
-          'adminChatOnline', 'updatedAt'
+          'publicPermissions', 'adminChatOnline', 'updatedAt'
         ])
         && data.showPricesOnPublicSite is bool
         && data.allowGuestBooking is bool
@@ -350,6 +367,7 @@ service cloud.firestore {
           ))
         ))
         && (!('adminPermissions' in data) || isValidAdminPermissions(data.adminPermissions))
+        && (!('publicPermissions' in data) || isValidPublicSitePermissions(data.publicPermissions))
         && (!('adminChatOnline' in data) || data.adminChatOnline is bool)
         && data.updatedAt is timestamp;
     }
@@ -815,6 +833,7 @@ service cloud.firestore {
                 configId == 'site_settings'
                 && isValidSiteSettingsConfig(incoming())
                 && (!('adminPermissions' in incoming()) || isSuperAdmin())
+                && (!('publicPermissions' in incoming()) || isSuperAdmin())
               )
               || (configId == 'public_ai' && isValidPublicAiConfig(incoming()))
             )
@@ -863,7 +882,7 @@ service cloud.firestore {
                     && incoming().diff(existing()).affectedKeys().hasOnly([
                       'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd',
                       'emailNotificationsEnabled', 'adminNotificationEmails', 'adminPermissions',
-                      'adminChatOnline', 'updatedAt'
+                      'publicPermissions', 'adminChatOnline', 'updatedAt'
                     ])
                   )
                 )

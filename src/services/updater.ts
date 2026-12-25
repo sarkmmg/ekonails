@@ -4,6 +4,7 @@ import { LOCAL_CHANGELOG } from '../data/changelog';
 import {
   normalizeReleaseTitle,
   normalizeVersion,
+  ParsedReleaseNotes,
   parseReleaseNotes,
   ReleaseEntry,
 } from '../utils/changelogParser';
@@ -127,6 +128,43 @@ function writeCachedReleases(releases: ReleaseEntry[]): void {
   }
 }
 
+const GENERIC_AUTO_RELEASE_LINES = new Set<string>([
+  'აპლიკაციის ოპტიმიზაცია და ვიზუალური განახლება',
+  'აპლიკაციის აწყობისა და განახლების სისტემის გაუმჯობესება',
+  'უახლესი ფუნქციები და გაუმჯობესებები ხელმისაწვდომია',
+]);
+
+function isGenericOnlyParsedNotes(parsed: ParsedReleaseNotes | null | undefined): boolean {
+  if (!parsed) return true;
+  const all = [
+    ...(parsed.added || []),
+    ...(parsed.changed || []),
+    ...(parsed.fixed || []),
+    ...(parsed.uncategorized || []),
+  ]
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (all.length === 0) return true;
+  return all.every((line) => GENERIC_AUTO_RELEASE_LINES.has(line));
+}
+
+function enrichReleaseWithLocalFallback(entry: ReleaseEntry, allowLatestFallback: boolean): ReleaseEntry {
+  const normalized = normalizeReleaseEntry(entry);
+  if (!isGenericOnlyParsedNotes(normalized.parsed)) {
+    return normalized;
+  }
+  const exactLocal = LOCAL_CHANGELOG.find(
+    (item) => normalizeVersion(item.version) === normalizeVersion(normalized.version)
+  );
+  const chosenLocal = exactLocal || (allowLatestFallback ? LOCAL_CHANGELOG[0] : null);
+  if (!chosenLocal) return normalized;
+  return {
+    ...normalized,
+    body: chosenLocal.body,
+    parsed: chosenLocal.parsed,
+  };
+}
+
 function mergeReleasesWithLocal(remote: ReleaseEntry[]): ReleaseEntry[] {
   const map = new Map<string, ReleaseEntry>();
   for (const item of remote) {
@@ -136,11 +174,25 @@ function mergeReleasesWithLocal(remote: ReleaseEntry[]): ReleaseEntry[] {
   for (const localItem of LOCAL_CHANGELOG) {
     const normalizedLocal = normalizeReleaseEntry(localItem);
     const key = normalizeVersion(normalizedLocal.version);
-    if (!map.has(key)) {
-      map.set(key, normalizedLocal);
+    const existing = map.get(key);
+    if (!existing || isGenericOnlyParsedNotes(existing.parsed)) {
+      map.set(
+        key,
+        existing
+          ? {
+              ...existing,
+              body: normalizedLocal.body,
+              parsed: normalizedLocal.parsed,
+            }
+          : normalizedLocal
+      );
     }
   }
-  return Array.from(map.values()).sort((a, b) => compareSemver(b.version, a.version));
+  const sorted = Array.from(map.values()).sort((a, b) => compareSemver(b.version, a.version));
+  if (sorted.length > 0 && isGenericOnlyParsedNotes(sorted[0].parsed)) {
+    sorted[0] = enrichReleaseWithLocalFallback(sorted[0], true);
+  }
+  return sorted;
 }
 
 export function getLocalOrCachedReleases(): ReleaseEntry[] {
@@ -200,7 +252,7 @@ export function getReleaseForVersion(
 ): ReleaseEntry {
   const target = normalizeVersion(version);
   const exact = releases.find((r) => normalizeVersion(r.version) === target);
-  if (exact) return exact;
+  if (exact) return enrichReleaseWithLocalFallback(exact, true);
 
   const localExact = LOCAL_CHANGELOG.find((r) => normalizeVersion(r.version) === target);
   if (localExact) return localExact;
@@ -293,7 +345,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     }
 
     const release = (await res.json()) as GitHubReleaseApiItem;
-    const mapped = mapGitHubReleaseToEntry(release);
+    const mapped = enrichReleaseWithLocalFallback(mapGitHubReleaseToEntry(release), true);
     const hasUpdate = compareSemver(mapped.version, effectiveCurrent) > 0;
 
     return {

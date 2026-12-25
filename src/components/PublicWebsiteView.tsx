@@ -5,7 +5,7 @@ import {
   Calendar,
   Clock,
   LogIn,
-  LogOut,
+  MessageCircle,
   Moon,
   Newspaper,
   Settings,
@@ -39,6 +39,7 @@ import {
   SUPER_ADMIN_EMAIL,
   getPortfolioCategoryLabel,
   normalizeGeorgianPhone,
+  sanitizePublicSitePermissions,
 } from '../utils/cmsUtils';
 import { formatFriendlyFirestoreOrAuthErrorKa } from '../utils/firebaseConfig';
 import { PublicServiceCatalogItem } from '../services/publicSiteFirebase';
@@ -183,6 +184,11 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         imageUrl: s.imageUrl || '',
       })),
     []
+  );
+
+  const publicPerms = useMemo(
+    () => sanitizePublicSitePermissions(siteSettings.publicPermissions),
+    [siteSettings.publicPermissions]
   );
 
   const visiblePortfolio = portfolioItems.length > 0 ? portfolioItems : starterPortfolio;
@@ -466,8 +472,28 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     });
   };
 
+  // Enforce live Super Admin toggles without page reload
+  useEffect(() => {
+    if (!publicPerms.enableOnlineBooking) {
+      setCartItems([]);
+      setDuplicateConfirmService(null);
+      setPendingServiceAfterAuth(null);
+    }
+  }, [publicPerms.enableOnlineBooking]);
+
+  useEffect(() => {
+    if (!publicPerms.enableCustomerAuth) {
+      setAuthModalOpen(false);
+      if (!effectiveIsAdmin) {
+        setProfileModalOpen(false);
+      }
+    }
+  }, [publicPerms.enableCustomerAuth, effectiveIsAdmin]);
+
   const handleSelectServiceToCart = (svc: PublicServiceCatalogItem) => {
+    if (!publicPerms.enableOnlineBooking) return;
     if (!firebaseUser && !siteSettings.allowGuestBooking) {
+      if (!publicPerms.enableCustomerAuth) return;
       setPendingServiceAfterAuth(svc);
       openAuthModal('login');
       return;
@@ -629,18 +655,20 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             >
               მომსახურებები
             </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('my-orders')}
-              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 transition-colors hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
-            >
-              <span>🛍️ ჩემი შეკვეთები</span>
-              {totalCartCount > 0 && (
-                <span className="rounded-full bg-[#9E2A4A] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                  {totalCartCount}
-                </span>
-              )}
-            </button>
+            {publicPerms.enableOnlineBooking && (
+              <button
+                type="button"
+                onClick={() => scrollToSection('my-orders')}
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 transition-colors hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
+              >
+                <span>🛍️ ჩემი შეკვეთები</span>
+                {totalCartCount > 0 && (
+                  <span className="rounded-full bg-[#9E2A4A] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {totalCartCount}
+                  </span>
+                )}
+              </button>
+            )}
           </nav>
 
           {/* Right: Dark/Light Theme Toggle + Admin Toggle + Customer Auth */}
@@ -675,12 +703,13 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             )}
 
             {firebaseUser ? (
-              <div className="flex shrink-0 items-center gap-1.5">
+              (publicPerms.enableCustomerAuth || effectiveIsAdmin) && (
                 <button
                   type="button"
                   onClick={() => openCustomerProfile('profile')}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] p-0.5 min-[420px]:py-1 min-[420px]:pl-1 min-[420px]:pr-2.5 text-left transition-all hover:border-[#9E2A4A]/50 dark:hover:border-[#D68A77]/60 hover:bg-[#FAF6F4] dark:hover:bg-[#251F1C] cursor-pointer"
                   title="ჩემი პროფილი"
+                  data-testid="public-profile-avatar-btn"
                 >
                   {customerAvatarSrc ? (
                     <img
@@ -711,17 +740,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                     </span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void onSignOut()}
-                  className="inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#574E52] dark:text-[#C2B3AA] transition-colors hover:border-[#9E2A4A]/40 dark:hover:border-[#D68A77]/50 hover:bg-[#F3ECE8] dark:hover:bg-[#251F1C] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
-                  title="გასვლა"
-                  aria-label="გასვლა"
-                >
-                  <LogOut className="h-4 w-4 shrink-0" />
-                </button>
-              </div>
-            ) : (
+              )
+            ) : publicPerms.enableCustomerAuth ? (
               <button
                 type="button"
                 onClick={() => openAuthModal('login')}
@@ -730,7 +750,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 <LogIn className="h-3.5 w-3.5 shrink-0" />
                 <span>შესვლა</span>
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       </header>
@@ -756,17 +776,35 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                 onClick={() => scrollToSection('services')}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#9E2A4A] px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#84203C] cursor-pointer"
               >
-                <ShoppingBag className="h-4 w-4" />
-                <span>პროცედურების არჩევა</span>
+                {publicPerms.enableOnlineBooking ? (
+                  <ShoppingBag className="h-4 w-4" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                <span>
+                  {publicPerms.enableOnlineBooking
+                    ? 'პროცედურების არჩევა'
+                    : 'მომსახურებების ნახვა'}
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('my-orders')}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] dark:border-[#3A302B] bg-white dark:bg-[#1B1614] px-6 py-3.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
-              >
-                <Calendar className="h-4 w-4" />
-                <span>ჩემი შეკვეთები</span>
-              </button>
+              {publicPerms.enableOnlineBooking ? (
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('my-orders')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] dark:border-[#3A302B] bg-white dark:bg-[#1B1614] px-6 py-3.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
+                >
+                  <Calendar className="h-4 w-4" />
+                  <span>ჩემი შეკვეთები</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('portfolio')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#D9CFC9] dark:border-[#3A302B] bg-white dark:bg-[#1B1614] px-6 py-3.5 text-sm font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
+                >
+                  <span>ნამუშევრების გალერეა</span>
+                </button>
+              )}
             </div>
 
             <div className="mt-10 grid max-w-md grid-cols-3 gap-6 border-t border-[#EAE3DF] dark:border-[#322A26] pt-6">
@@ -937,7 +975,9 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             {siteSettings.showPricesOnPublicSite ? 'მომსახურებები და ფასები' : 'მომსახურებები'}
           </h2>
           <p className="mt-2 text-sm text-[#6B6166] dark:text-[#C2B3AA]">
-            აირჩიეთ სასურველი პროცედურა — ან ჩაწერისას მიუთითეთ „ჯერ არ ვიცი“ და ერთად შევარჩიოთ.
+            {publicPerms.enableOnlineBooking
+              ? 'აირჩიეთ სასურველი პროცედურა — ან ჩაწერისას მიუთითეთ „ჯერ არ ვიცი“ და ერთად შევარჩიოთ.'
+              : 'გაეცანით ეკოNail-ის გამოძახებით მომსახურებებსა და პროცედურების ხანგრძლივობას.'}
           </p>
 
           <div className="mt-8 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
@@ -995,17 +1035,22 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleSelectServiceToCart(svc)}
-                      className={`w-full min-h-[36px] sm:min-h-[38px] rounded-xl border px-2.5 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors cursor-pointer ${
-                        inCartQty > 0
-                          ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white hover:bg-[#84203C]'
-                          : 'border-[#D9CFC9] dark:border-[#3E342F] bg-white dark:bg-[#251F1C] text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9]'
-                      }`}
-                    >
-                      {inCartQty > 0 ? `✓ არჩეულია (×${inCartQty})` : 'არჩევა'}
-                    </button>
+                    {publicPerms.enableOnlineBooking &&
+                      (firebaseUser ||
+                        siteSettings.allowGuestBooking ||
+                        publicPerms.enableCustomerAuth) && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectServiceToCart(svc)}
+                          className={`w-full min-h-[36px] sm:min-h-[38px] rounded-xl border px-2.5 py-1.5 text-[11.5px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                            inCartQty > 0
+                              ? 'border-[#9E2A4A] bg-[#9E2A4A] text-white hover:bg-[#84203C]'
+                              : 'border-[#D9CFC9] dark:border-[#3E342F] bg-white dark:bg-[#251F1C] text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A] dark:hover:border-[#E598AC] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9]'
+                          }`}
+                        >
+                          {inCartQty > 0 ? `✓ არჩეულია (×${inCartQty})` : 'არჩევა'}
+                        </button>
+                      )}
                   </div>
                 </article>
               );
@@ -1015,38 +1060,72 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       </section>
 
       {/* Section 4: Smart Cart & Free-Slot Booking Flow ("🛍️ ჩემი შეკვეთები") */}
-      <PublicSmartOrdersSection
-        firebaseUser={firebaseUser}
-        customerProfile={matchedCustomerProfile}
-        siteSettings={siteSettings}
-        publicAvailability={effectivePublicAvailability}
-        cartItems={cartItems}
-        step={orderStep}
-        onStepChange={setOrderStep}
-        onUpdateItemQty={handleUpdateCartQty}
-        onRemoveItem={handleRemoveCartItem}
-        onSplitItemToNewDay={handleSplitCartItemToNewDay}
-        onMergeItemToFirstGroup={handleMergeCartItemToFirstGroup}
-        onClearCart={() => setCartItems([])}
-        myBookings={myBookings}
-        hiddenOrderIdsOnMain={hiddenOrderIdsOnMain}
-        hiddenOrderIdsByCustomer={hiddenOrderIdsByCustomer}
-        onDismissOrderFromMain={handleDismissOrderFromMain}
-        onOpenCabinetOrders={() => openCustomerProfile('bookings')}
-        onSubmitPublicBooking={onSubmitPublicBooking}
-        onCancelPublicBooking={handleCancelBookingById}
-        onOpenAuthModal={() => openAuthModal('login')}
-        onRequestProfileCompletion={(reason) => {
-          openCustomerProfile('profile', reason || null, true);
-        }}
-      />
+      {publicPerms.enableOnlineBooking && (
+        <PublicSmartOrdersSection
+          firebaseUser={firebaseUser}
+          customerProfile={matchedCustomerProfile}
+          siteSettings={siteSettings}
+          publicAvailability={effectivePublicAvailability}
+          cartItems={cartItems}
+          step={orderStep}
+          onStepChange={setOrderStep}
+          onUpdateItemQty={handleUpdateCartQty}
+          onRemoveItem={handleRemoveCartItem}
+          onSplitItemToNewDay={handleSplitCartItemToNewDay}
+          onMergeItemToFirstGroup={handleMergeCartItemToFirstGroup}
+          onClearCart={() => setCartItems([])}
+          myBookings={myBookings}
+          hiddenOrderIdsOnMain={hiddenOrderIdsOnMain}
+          hiddenOrderIdsByCustomer={hiddenOrderIdsByCustomer}
+          onDismissOrderFromMain={handleDismissOrderFromMain}
+          onOpenCabinetOrders={() => openCustomerProfile('bookings')}
+          onSubmitPublicBooking={onSubmitPublicBooking}
+          onCancelPublicBooking={handleCancelBookingById}
+          onOpenAuthModal={() => openAuthModal('login')}
+          onRequestProfileCompletion={(reason) => {
+            openCustomerProfile('profile', reason || null, true);
+          }}
+        />
+      )}
 
       {/* Footer (Generous bottom & right padding so the bottom-right floating chat bubble never covers copyright) */}
       <footer className="border-t border-[#EAE3DF] dark:border-[#322A26] bg-white dark:bg-[#161211] pt-10 pb-24">
         <div className="mx-auto box-border flex max-w-7xl flex-col items-start justify-between gap-4 pl-4 pr-20 text-xs text-[#756A6F] dark:text-[#C2B3AA] sm:flex-row sm:items-center sm:pl-6 sm:pr-24">
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">ეკოNail</p>
-            <p className="mt-1">მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები</p>
+          <div className="min-w-0 space-y-2">
+            <div>
+              <p className="text-sm font-bold text-[#1E1B1E] dark:text-[#F5EFEA]">ეკოNail</p>
+              <p className="mt-1">მანიკური და პედიკური გამოძახებით — თბილისი და რეგიონები</p>
+            </div>
+            {publicPerms.showDirectContacts &&
+              (publicPerms.enableOnlineBooking ||
+                publicPerms.enableDirectChat ||
+                publicAiConfig.enabled) && (
+                <div
+                  data-testid="public-direct-contacts-strip"
+                  className="flex flex-wrap items-center gap-2 pt-1"
+                >
+                  {(publicPerms.enableDirectChat || publicAiConfig.enabled) && (
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('ekonails:open-public-chat'))}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFC7BF] dark:border-[#4A342E] bg-[#FAF4F1] dark:bg-[#241B18] px-3 py-1.5 text-[11.5px] font-semibold text-[#9E2A4A] dark:text-[#F4B6C9] hover:bg-[#F5E6E1] dark:hover:bg-[#312420] transition-colors cursor-pointer"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>მოწერა ჩატში</span>
+                    </button>
+                  )}
+                  {publicPerms.enableOnlineBooking && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToSection('my-orders')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#EAE3DF] dark:border-[#322A26] bg-[#FAF8F6] dark:bg-[#1B1614] px-3 py-1.5 text-[11.5px] font-semibold text-[#1E1B1E] dark:text-[#F5EFEA] hover:border-[#9E2A4A]/50 transition-colors cursor-pointer"
+                    >
+                      <Calendar className="h-3.5 w-3.5 shrink-0" />
+                      <span>ონლაინ ჩაწერა</span>
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
           <p className="shrink-0">© {new Date().getFullYear()} ეკოNail. ყველა უფლება დაცულია.</p>
         </div>
@@ -1087,25 +1166,27 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
                   {lightboxItem.description}
                 </p>
               )}
-              <div className="mt-4 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLightboxItem(null);
-                    scrollToSection('services');
-                  }}
-                  className="rounded-xl bg-[#9E2A4A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#84203C] cursor-pointer"
-                >
-                  პროცედურის არჩევა
-                </button>
-              </div>
+              {publicPerms.enableOnlineBooking && (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLightboxItem(null);
+                      scrollToSection('services');
+                    }}
+                    className="rounded-xl bg-[#9E2A4A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#84203C] cursor-pointer"
+                  >
+                    პროცედურის არჩევა
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
       {/* Auth Modal (Google + Email/Password — NO Apple) */}
-      {authModalOpen && (
+      {authModalOpen && publicPerms.enableCustomerAuth && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] backdrop-blur-sm"
           onClick={() => setAuthModalOpen(false)}
@@ -1279,8 +1360,8 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
         </div>
       )}
 
-      {/* Compact Sticky Bottom Cart Bar (when items selected) */}
-      {totalCartCount > 0 && (
+      {/* Compact Sticky Bottom Cart Bar (when items selected & online booking enabled) */}
+      {publicPerms.enableOnlineBooking && totalCartCount > 0 && (
         <div className="fixed bottom-[calc(82px+env(safe-area-inset-bottom))] left-3 right-3 sm:bottom-[max(1rem,env(safe-area-inset-bottom))] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 pointer-events-none">
           <div className="pointer-events-auto flex items-center justify-between gap-3 rounded-2xl bg-[#2A141D]/95 backdrop-blur-xl border border-[#C98A9C]/35 text-white px-4 py-2.5 shadow-[0_14px_40px_rgba(30,10,18,0.45)] max-w-md mx-auto">
             <div className="min-w-0 flex items-center gap-2.5">
@@ -1355,7 +1436,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
       )}
 
       {/* Customer Personal Profile Modal / Drawer ("ჩემი კაბინეტი") */}
-      {firebaseUser && (
+      {firebaseUser && (publicPerms.enableCustomerAuth || effectiveIsAdmin) && (
         <CustomerProfileModal
           open={profileModalOpen}
           initialTab={profileModalTab}
@@ -1365,6 +1446,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
           customerProfile={matchedCustomerProfile}
           needsPhoneCompletion={needsPhoneCompletion}
           showPricesOnPublicSite={siteSettings.showPricesOnPublicSite}
+          enableOnlineBooking={publicPerms.enableOnlineBooking}
           myBookings={myBookings}
           hiddenOrderIdsByCustomer={hiddenOrderIdsByCustomer}
           onClose={() => {
@@ -1373,6 +1455,10 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
             setReturnToOrdersAfterProfileSave(false);
           }}
           onSignOut={onSignOut}
+          onSwitchAccount={async () => {
+            await onSignInGoogle();
+            setProfileModalOpen(false);
+          }}
           onSaveProfile={handleSaveProfileAndReturn}
           onCancelBooking={onCancelPublicBooking}
           onHideOrdersFromCabinet={handleHideOrdersFromCabinet}

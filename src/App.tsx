@@ -86,6 +86,7 @@ import {
   savePublicEmailNotificationSettingsCloud,
   savePublicPortfolioItemCloud,
   savePublicPostCloud,
+  savePublicSiteControlsCloud,
   savePublicSiteSettingsCloud,
   savePublicWorkingHoursCloud,
   saveSharedDeletedClientIdsCloud,
@@ -151,6 +152,7 @@ import {
   loadCachedPublicSiteSettings,
   normalizeGeorgianPhone,
   sanitizeAdminPermissions,
+  sanitizePublicSitePermissions,
 } from './utils/cmsUtils';
 import { formatFirebaseAuthError } from './utils/firebaseConfig';
 import {
@@ -277,7 +279,7 @@ import { SiteCmsView } from './components/SiteCmsView';
 import { AppErrorBoundary, ConfirmDialog, ToastBanner, UpdateBanner } from './components/CommonUI';
 import { GeorgianKeyboardProvider } from './components/GeorgianKeyboardController';
 import { NativeAdminLockScreen } from './components/NativeAdminLockScreen';
-import { SuperAdminView } from './components/SuperAdminView';
+import { SuperAdminPublicControlsPatch, SuperAdminView } from './components/SuperAdminView';
 
 const LS_KEYS = {
   theme: THEME_STORAGE_KEY,
@@ -5285,6 +5287,12 @@ function EkoNailsWorkspace() {
     guestName?: string;
     guestPhone?: string;
   }) => {
+    const activePublicPerms = sanitizePublicSitePermissions(
+      publicSiteSettingsRef.current.publicPermissions
+    );
+    if (!activePublicPerms.enableOnlineBooking) {
+      throw new Error('ონლაინ ჩაწერა დროებით გამორთულია.');
+    }
     const cleanDate = (params.date || '').trim();
     if (cleanDate && (publicAvailability.restDays || []).includes(cleanDate)) {
       throw new Error(
@@ -5410,6 +5418,12 @@ function EkoNailsWorkspace() {
   };
 
   const handleSubmitAiChatBooking = async (draft: PublicAiBookingDraft) => {
+    const activePublicPerms = sanitizePublicSitePermissions(
+      publicSiteSettingsRef.current.publicPermissions
+    );
+    if (!activePublicPerms.enableOnlineBooking) {
+      throw new Error('ონლაინ ჩაწერა დროებით გამორთულია.');
+    }
     if (!publicAiConfig.enabled || !publicAiConfig.allowChatBooking) {
       throw new Error('ჩატით ჩაწერა დროებით გამორთულია.');
     }
@@ -5882,6 +5896,77 @@ function EkoNailsWorkspace() {
     }
   };
 
+  const handleSaveSuperAdminPublicControls = async (patch: SuperAdminPublicControlsPatch) => {
+    if (!isRealSuperAdmin) return;
+    const prevSettings = publicSiteSettingsRef.current;
+    const prevAiConfig = publicAiConfig;
+    const hasSitePatch =
+      typeof patch.showPricesOnPublicSite === 'boolean' ||
+      typeof patch.allowGuestBooking === 'boolean' ||
+      patch.publicPermissions !== undefined;
+    const hasAiPatch = typeof patch.enablePublicAi === 'boolean';
+
+    if (hasSitePatch) {
+      const nextPublicPerms = sanitizePublicSitePermissions(
+        patch.publicPermissions ?? prevSettings.publicPermissions
+      );
+      setPublicSiteSettings((prev) => ({
+        ...prev,
+        ...(typeof patch.showPricesOnPublicSite === 'boolean'
+          ? { showPricesOnPublicSite: patch.showPricesOnPublicSite }
+          : {}),
+        ...(typeof patch.allowGuestBooking === 'boolean'
+          ? { allowGuestBooking: patch.allowGuestBooking }
+          : {}),
+        publicPermissions: nextPublicPerms,
+      }));
+    }
+    if (hasAiPatch) {
+      setPublicAiConfig((prev) => ({
+        ...prev,
+        enabled: patch.enablePublicAi as boolean,
+      }));
+    }
+
+    try {
+      const ops: Promise<unknown>[] = [];
+      if (hasSitePatch) {
+        ops.push(
+          savePublicSiteControlsCloud(
+            {
+              showPricesOnPublicSite: patch.showPricesOnPublicSite,
+              allowGuestBooking: patch.allowGuestBooking,
+              publicPermissions: patch.publicPermissions,
+            },
+            prevSettings
+          ).then((saved) => {
+            setPublicSiteSettings(saved);
+          })
+        );
+      }
+      if (hasAiPatch) {
+        ops.push(
+          savePublicAiConfigCloud({
+            ...prevAiConfig,
+            enabled: patch.enablePublicAi as boolean,
+          }).then((savedAi) => {
+            setPublicAiConfig(savedAi);
+          })
+        );
+      }
+      await Promise.all(ops);
+      showToast('საჯარო საიტის პარამეტრები შენახულია და ამოქმედდა');
+    } catch (err) {
+      setPublicSiteSettings(prevSettings);
+      setPublicAiConfig(prevAiConfig);
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'საჯარო საიტის პარამეტრების შენახვა ვერ მოხერხდა';
+      showToast(msg, 'error');
+    }
+  };
+
   const handleTogglePreviewAsRegularAdmin = () => {
     if (!isRealSuperAdmin) return;
     if (!previewAsRegularAdmin) {
@@ -6240,10 +6325,13 @@ function EkoNailsWorkspace() {
           ) : activeTab === 'super_admin' && isEffectiveSuperAdmin ? (
             <SuperAdminView
               permissions={liveAdminPermissions}
+              siteSettings={publicSiteSettings}
+              publicAiConfig={publicAiConfig}
               adminEmails={adminEmails}
               previewAsRegularAdmin={previewAsRegularAdmin}
               onTogglePreviewAsRegularAdmin={handleTogglePreviewAsRegularAdmin}
               onUpdatePermissions={handleSaveAdminPermissions}
+              onUpdatePublicControls={handleSaveSuperAdminPublicControls}
               appointments={appointments}
               clients={mergedClients}
               publicBookings={allPublicBookings}

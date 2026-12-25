@@ -48,19 +48,21 @@ test('convertInsertedLatinDelta ignores deletions (backspace) and unchanged text
 });
 
 test('convertLatinTextToGeorgian maps all 7 shifted Georgian letters and lowercase counterparts accurately', () => {
-  assert.equal(convertLatinTextToGeorgian('WTRSCZJ'), 'ჭტღშჩძჟ');
-  assert.equal(convertLatinTextToGeorgian('wtrsczj'), 'წთრსცზჯ');
-  assert.equal(convertLatinTextToGeorgian('temqa'), 'თემქა');
-  assert.equal(convertLatinTextToGeorgian('Temqa'), 'ტემქა');
+  assert.equal(convertLatinTextToGeorgian('WTRSCZJ'), 'ჭთღშჩძჟ');
+  assert.equal(convertLatinTextToGeorgian('wtrsczj'), 'წტრსცზჯ');
+  assert.equal(convertLatinTextToGeorgian('Temqa'), 'თემქა');
+  assert.equal(convertLatinTextToGeorgian('temqa'), 'ტემქა');
+  assert.equal(convertLatinTextToGeorgian('Tbilisi'), 'თბილისი');
+  assert.equal(convertLatinTextToGeorgian('telefoni'), 'ტელეფონი');
 });
 
-test('resolveLatinCharFromKeyboardEvent preserves exact Shift case for T->ტ, t->თ, and all Shift letters', () => {
+test('resolveLatinCharFromKeyboardEvent preserves exact Shift case for T->თ, t->ტ, and all Shift letters', () => {
   const shiftT = resolveLatinCharFromKeyboardEvent({ key: 'T', code: 'KeyT', shiftKey: true });
   const lowerT = resolveLatinCharFromKeyboardEvent({ key: 't', code: 'KeyT', shiftKey: false });
   assert.equal(shiftT, 'T');
   assert.equal(lowerT, 't');
-  assert.equal(convertLatinCharToGeorgian(shiftT!), 'ტ');
-  assert.equal(convertLatinCharToGeorgian(lowerT!), 'თ');
+  assert.equal(convertLatinCharToGeorgian(shiftT!), 'თ');
+  assert.equal(convertLatinCharToGeorgian(lowerT!), 'ტ');
 
   // Even when a browser reports lowercase key with shiftKey=true on KeyW, preserve uppercase W -> ჭ
   const shiftW = resolveLatinCharFromKeyboardEvent({ key: 'w', code: 'KeyW', shiftKey: true });

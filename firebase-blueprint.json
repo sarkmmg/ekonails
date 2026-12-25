@@ -195,6 +195,7 @@
         "emailNotificationsEnabled": { "type": "boolean" },
         "adminNotificationEmails": { "type": "array", "description": "Up to 10 admin email addresses to receive new online order copies" },
         "adminPermissions": { "type": "object", "description": "Live Super Admin-managed permission flags for regular admins" },
+        "publicPermissions": { "type": "object", "description": "Live Super Admin-managed public website visibility and feature flags" },
         "adminChatOnline": { "type": "boolean", "description": "Manual online/offline status indicator for direct chat with Eko" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

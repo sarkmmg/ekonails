@@ -19,18 +19,24 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
+  LogIn,
   Mail,
   MessageCircle,
+  Phone,
   Play,
   RotateCcw,
   Send,
   Server,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Smartphone,
   Sparkles,
   Stethoscope,
+  Store,
+  Tag,
   Trash2,
+  UserCheck,
   UserCog,
   Users,
   X,
@@ -40,11 +46,18 @@ import {
   AdminPermissions,
   Appointment,
   Client,
+  PublicAiConfig,
   PublicBooking,
+  PublicSitePermissions,
+  PublicSiteSettings,
   TelegramConfig,
   UserSettings,
 } from '../types';
-import { DEFAULT_ADMIN_PERMISSIONS, SUPER_ADMIN_EMAIL } from '../utils/cmsUtils';
+import {
+  DEFAULT_ADMIN_PERMISSIONS,
+  SUPER_ADMIN_EMAIL,
+  sanitizePublicSitePermissions,
+} from '../utils/cmsUtils';
 import {
   clearDiagnosticErrors,
   getDiagnosticErrors,
@@ -58,12 +71,22 @@ import {
   SelfDiagnosticsReport,
 } from '../services/selfDiagnostics';
 
+export interface SuperAdminPublicControlsPatch {
+  showPricesOnPublicSite?: boolean;
+  allowGuestBooking?: boolean;
+  enablePublicAi?: boolean;
+  publicPermissions?: PublicSitePermissions;
+}
+
 interface SuperAdminViewProps {
   permissions: AdminPermissions;
+  siteSettings: PublicSiteSettings;
+  publicAiConfig: PublicAiConfig;
   adminEmails: string[];
   previewAsRegularAdmin: boolean;
   onTogglePreviewAsRegularAdmin: () => void;
   onUpdatePermissions: (next: AdminPermissions) => Promise<void>;
+  onUpdatePublicControls: (patch: SuperAdminPublicControlsPatch) => Promise<void>;
   appointments: Appointment[];
   clients: Client[];
   publicBookings: PublicBooking[];
@@ -169,6 +192,74 @@ const TECHNICAL_PERMISSION_ITEMS: PermissionToggleMeta[] = [
   },
 ];
 
+type PublicToggleKey =
+  | 'enableOnlineBooking'
+  | 'allowGuestBooking'
+  | 'showPricesOnPublicSite'
+  | 'enablePublicAi'
+  | 'enableDirectChat'
+  | 'enableCustomerAuth'
+  | 'showAvailabilityOnPublicSite'
+  | 'showDirectContacts';
+
+interface PublicToggleMeta {
+  key: PublicToggleKey;
+  title: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const PUBLIC_SITE_PERMISSION_ITEMS: PublicToggleMeta[] = [
+  {
+    key: 'enableOnlineBooking',
+    title: 'ონლაინ ჩანაწერი და კალათა',
+    description: 'გამორთვისას საიტი მუშაობს ვიტრინის რეჟიმში — იმალება კალათა და ჩაწერის ფორმები',
+    icon: ShoppingBag,
+  },
+  {
+    key: 'allowGuestBooking',
+    title: 'სტუმრისთვის ჩაწერის უფლება',
+    description: 'გამორთვისას ჩაწერა შეუძლიათ მხოლოდ ავტორიზებულ მომხმარებლებს',
+    icon: UserCheck,
+  },
+  {
+    key: 'showPricesOnPublicSite',
+    title: 'ფასების ჩვენება საიტზე',
+    description: 'ფასების ჩვენება ან დამალვა სერვისებზე, კალათასა და AI კონსულტანტში',
+    icon: Tag,
+  },
+  {
+    key: 'enablePublicAi',
+    title: 'AI კონსულტანტი საიტზე',
+    description: 'საჯარო AI კონსულტანტის ტაბის ჩვენება და სინქრონიზაცია AI პარამეტრებთან',
+    icon: Bot,
+  },
+  {
+    key: 'enableDirectChat',
+    title: 'ეკოსთან ჩატი',
+    description: 'მომხმარებლებთან პირდაპირი მიმოწერის ტაბი საჯარო საიტის ვიჯეტში',
+    icon: MessageCircle,
+  },
+  {
+    key: 'enableCustomerAuth',
+    title: 'შესვლა, რეგისტრაცია და კაბინეტი',
+    description: 'ავტორიზაციის ღილაკები და მომხმარებლის პირადი კაბინეტი საიტზე',
+    icon: LogIn,
+  },
+  {
+    key: 'showAvailabilityOnPublicSite',
+    title: 'თავისუფალი დროები და დასვენების დღეები',
+    description: 'საჯარო კალენდარში თავისუფალი სლოტებისა და დასვენების დღეების ჩვენება',
+    icon: CalendarDays,
+  },
+  {
+    key: 'showDirectContacts',
+    title: 'საკონტაქტო ღილაკები',
+    description: 'პირდაპირი დაკავშირებისა და საკონტაქტო ღილაკების ჩვენება საიტზე',
+    icon: Phone,
+  },
+];
+
 async function copyTextWithFallback(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
@@ -248,10 +339,13 @@ function getStatusBadgeClasses(status: DiagnosticStatus): {
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   permissions,
+  siteSettings,
+  publicAiConfig,
   adminEmails,
   previewAsRegularAdmin,
   onTogglePreviewAsRegularAdmin,
   onUpdatePermissions,
+  onUpdatePublicControls,
   appointments,
   clients,
   publicBookings,
@@ -261,6 +355,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 }) => {
   const [activeSection, setActiveSection] = useState<'permissions' | 'diagnostics'>('permissions');
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [confirmShowcasePreset, setConfirmShowcasePreset] = useState(false);
 
   // Self-diagnostics state
   const [diagRunning, setDiagRunning] = useState(false);
@@ -315,10 +410,32 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [logModalOpen]);
 
+  const publicPerms = sanitizePublicSitePermissions(siteSettings.publicPermissions);
+
+  const publicToggleValues: Record<PublicToggleKey, boolean> = {
+    enableOnlineBooking: publicPerms.enableOnlineBooking,
+    allowGuestBooking: siteSettings.allowGuestBooking === true,
+    showPricesOnPublicSite: siteSettings.showPricesOnPublicSite === true,
+    enablePublicAi: publicAiConfig.enabled !== false,
+    enableDirectChat: publicPerms.enableDirectChat,
+    enableCustomerAuth: publicPerms.enableCustomerAuth,
+    showAvailabilityOnPublicSite: publicPerms.showAvailabilityOnPublicSite,
+    showDirectContacts: publicPerms.showDirectContacts,
+  };
+
   const workEnabledCount = WORK_PERMISSION_ITEMS.filter((item) => permissions[item.key]).length;
   const techEnabledCount = TECHNICAL_PERMISSION_ITEMS.filter(
     (item) => permissions[item.key]
   ).length;
+  const publicEnabledCount = PUBLIC_SITE_PERMISSION_ITEMS.filter(
+    (item) => publicToggleValues[item.key]
+  ).length;
+
+  const isShowcaseModeActive =
+    !publicToggleValues.enableOnlineBooking &&
+    !publicToggleValues.allowGuestBooking &&
+    !publicToggleValues.enablePublicAi &&
+    !publicToggleValues.enableDirectChat;
 
   const isDefaultConfig = (
     Object.keys(DEFAULT_ADMIN_PERMISSIONS) as Array<keyof AdminPermissions>
@@ -331,6 +448,50 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       await onUpdatePermissions({
         ...permissions,
         [key]: !permissions[key],
+      });
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handlePublicToggle = async (key: PublicToggleKey) => {
+    if (savingKey) return;
+    setSavingKey(`pub:${key}`);
+    setConfirmShowcasePreset(false);
+    try {
+      const nextVal = !publicToggleValues[key];
+      if (key === 'showPricesOnPublicSite') {
+        await onUpdatePublicControls({ showPricesOnPublicSite: nextVal });
+      } else if (key === 'allowGuestBooking') {
+        await onUpdatePublicControls({ allowGuestBooking: nextVal });
+      } else if (key === 'enablePublicAi') {
+        await onUpdatePublicControls({ enablePublicAi: nextVal });
+      } else {
+        await onUpdatePublicControls({
+          publicPermissions: {
+            ...publicPerms,
+            [key]: nextVal,
+          },
+        });
+      }
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleApplyShowcasePreset = async () => {
+    if (savingKey) return;
+    setSavingKey('pub:__showcase__');
+    setConfirmShowcasePreset(false);
+    try {
+      await onUpdatePublicControls({
+        allowGuestBooking: false,
+        enablePublicAi: false,
+        publicPermissions: {
+          ...publicPerms,
+          enableOnlineBooking: false,
+          enableDirectChat: false,
+        },
       });
     } finally {
       setSavingKey(null);
@@ -474,10 +635,76 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     </div>
   );
 
+  const renderPublicToggleList = (items: PublicToggleMeta[]) => (
+    <div className="divide-y divide-outline/65">
+      {items.map((item) => {
+        const Icon = item.icon;
+        const checked = publicToggleValues[item.key];
+        const busy = savingKey === `pub:${item.key}` || savingKey === 'pub:__showcase__';
+        return (
+          <div
+            key={item.key}
+            className="py-3.5 first:pt-1 last:pb-1 flex items-center justify-between gap-3.5"
+          >
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
+                  checked
+                    ? 'bg-primary-container text-primary-deep'
+                    : 'bg-surface-variant text-on-surface-variant'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-bold text-on-surface leading-snug">
+                    {item.title}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      checked
+                        ? 'bg-fits-container text-on-fits-container'
+                        : 'bg-surface-variant text-on-surface-variant'
+                    }`}
+                  >
+                    {checked ? 'ჩართულია' : 'დამალულია'}
+                  </span>
+                </div>
+                <p className="text-xs text-on-surface-variant leading-relaxed mt-0.5">
+                  {item.description}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={checked}
+              aria-label={item.title}
+              data-testid={`super-admin-public-${item.key}`}
+              disabled={busy}
+              onClick={() => void handlePublicToggle(item.key)}
+              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 ${
+                checked ? 'bg-[#9E5242]' : 'bg-outline'
+              } ${busy ? 'cursor-wait opacity-60' : 'cursor-pointer'}`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  checked ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <div className="space-y-4 md:space-y-5 max-w-5xl mx-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+    <div className="space-y-4 md:space-y-5 max-w-7xl mx-auto min-w-0 max-w-full pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       {/* Header Banner + Live Preview Switch */}
-      <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-4">
+      <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-4 min-w-0 max-w-full overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -489,7 +716,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   სუპერ ადმინი
                 </h1>
                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9E5242] dark:text-[#F2B5A7]">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9E5242] dark:text-[#F2B5A7] break-all">
                     <Lock className="w-3 h-3 shrink-0" />
                     <span>{SUPER_ADMIN_EMAIL}</span>
                   </span>
@@ -500,7 +727,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               </div>
             </div>
             <p className="text-xs sm:text-[13px] text-on-surface-variant leading-relaxed">
-              მართეთ ჩვეულებრივი ადმინის უფლებები რეალურ დროში და შეამოწმეთ ეკოNail-ის სისტემური გამართულობა წაკითხვის რეჟიმში.
+              მართეთ ჩვეულებრივი ადმინისა და საჯარო საიტის უფლებები რეალურ დროში და შეამოწმეთ ეკოNail-ის სისტემური გამართულობა წაკითხვის რეჟიმში.
             </p>
           </div>
 
@@ -534,20 +761,26 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </div>
         </div>
 
-        {/* Section Tabs: Permissions vs Self-Diagnostics (Diagnostics strictly hidden if previewAsRegularAdmin is ON) */}
-        <div className="pt-3 border-t border-outline/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="inline-flex rounded-2xl bg-surface-variant p-1 gap-1 self-start">
+        {/* Section Tabs: Responsive 2-column grid on narrow mobile/APK so Diagnostics never clips */}
+        <div className="pt-3 border-t border-outline/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
+          <div
+            className={`${
+              !previewAsRegularAdmin
+                ? 'grid grid-cols-2 sm:inline-flex'
+                : 'inline-flex'
+            } w-full sm:w-auto rounded-2xl bg-surface-variant p-1 gap-1.5 sm:gap-1 self-stretch sm:self-start min-w-0`}
+          >
             <button
               type="button"
               onClick={() => setActiveSection('permissions')}
-              className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+              className={`min-w-0 h-9 px-2.5 sm:px-3.5 rounded-xl text-[11.5px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                 activeSection === 'permissions'
                   ? 'bg-surface-card text-[#9E5242] dark:text-[#F2B5A7] shadow-xs border border-outline/70'
                   : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>უფლებების მართვა</span>
+              <span className="truncate">უფლებების მართვა</span>
             </button>
 
             {!previewAsRegularAdmin && (
@@ -555,16 +788,16 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 type="button"
                 data-testid="super-admin-diagnostics-tab"
                 onClick={() => setActiveSection('diagnostics')}
-                className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                className={`min-w-0 h-9 px-2.5 sm:px-3.5 rounded-xl text-[11.5px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   activeSection === 'diagnostics'
                     ? 'bg-surface-card text-[#9E5242] dark:text-[#F2B5A7] shadow-xs border border-outline/70'
                     : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <Stethoscope className="w-3.5 h-3.5 shrink-0" />
-                <span>თვითდიაგნოსტიკა</span>
+                <span className="truncate">თვითდიაგნოსტიკა</span>
                 {diagReport && diagReport.counts.fail > 0 && (
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums shrink-0">
                     {diagReport.counts.fail}
                   </span>
                 )}
@@ -573,16 +806,16 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-            <span className="inline-flex items-center gap-1.5 font-bold text-on-surface">
+            <span className="inline-flex items-center gap-1.5 font-bold text-on-surface shrink-0">
               <ShieldCheck className="w-4 h-4 text-primary-deep shrink-0" />
               <span>ადმინები ({adminEmails.length}):</span>
             </span>
             {adminEmails.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {adminEmails.map((email) => (
                   <span
                     key={email}
-                    className="px-2.5 py-0.5 rounded-lg bg-surface-variant border border-outline/70 text-[11px] font-medium text-on-surface truncate max-w-[200px]"
+                    className="px-2.5 py-0.5 rounded-lg bg-surface-variant border border-outline/70 text-[11px] font-medium text-on-surface truncate max-w-full sm:max-w-[200px]"
                   >
                     {email}
                   </span>
@@ -595,11 +828,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         </div>
       </section>
 
-      {/* ================= SECTION 1: PERMISSIONS ================= */}
+      {/* ================= SECTION 1: PERMISSIONS (3 RESPONSIVE CARDS) ================= */}
       {activeSection === 'permissions' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-5 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-5 items-start">
           {/* Card 1: Work / Nails Permissions */}
-          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
+          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3 min-w-0">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline/70">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -621,7 +854,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </section>
 
           {/* Card 2: Technical / Site Permissions */}
-          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3">
+          <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3 min-w-0">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline/70">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -640,6 +873,78 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
             </div>
 
             {renderToggleList(TECHNICAL_PERMISSION_ITEMS)}
+          </section>
+
+          {/* Card 3: Public Website / Customers Permissions */}
+          <section
+            data-testid="super-admin-public-site-card"
+            className="md:col-span-2 xl:col-span-1 rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 shadow-[0_1px_2px_rgba(44,34,30,0.04)] space-y-3 min-w-0"
+          >
+            <div className="space-y-2.5 pb-3 border-b border-outline/70">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-[#9E5242] dark:text-[#F2B5A7] shrink-0" />
+                    <h2 className="text-[15px] font-extrabold text-on-surface leading-snug">
+                      საჯარო საიტი / მომხმარებლები
+                    </h2>
+                  </div>
+                  <p className="text-[11.5px] text-on-surface-variant mt-0.5">
+                    აკონტროლეთ რას ხედავენ სტუმრები და რეგისტრირებული მომხმარებლები
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-xl bg-fits-container text-on-fits-container text-[11px] font-bold tabular-nums shrink-0">
+                  {publicEnabledCount} / {PUBLIC_SITE_PERMISSION_ITEMS.length}
+                </span>
+              </div>
+
+              {/* 1-Tap Showcase Mode Preset */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                {!confirmShowcasePreset ? (
+                  <button
+                    type="button"
+                    data-testid="super-admin-showcase-preset-btn"
+                    disabled={Boolean(savingKey) || isShowcaseModeActive}
+                    onClick={() => setConfirmShowcasePreset(true)}
+                    className={`h-8 px-3 rounded-xl text-[11.5px] font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                      isShowcaseModeActive
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/60 opacity-85'
+                        : 'bg-[#F9EDE9] dark:bg-[#2B1F1B] hover:bg-[#F3DDD6] dark:hover:bg-[#382722] text-[#9E5242] dark:text-[#F2B5A7] border-[#E7CFC6] dark:border-[#4A342E]'
+                    }`}
+                  >
+                    <Store className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {isShowcaseModeActive ? 'ვიტრინის რეჟიმი აქტიურია' : 'ვიტრინის რეჟიმი'}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="w-full rounded-xl bg-[#FAF4F1] dark:bg-[#241B18] border border-[#E7CFC6] dark:border-[#4A342E] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-bold text-on-surface">
+                      გამოირთოს ჩაწერა, სტუმარი, AI და ჩატი?
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(savingKey)}
+                        onClick={() => void handleApplyShowcasePreset()}
+                        className="h-7 px-2.5 rounded-lg bg-[#9E5242] hover:bg-[#8A4436] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        კი, ჩართვა
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmShowcasePreset(false)}
+                        className="h-7 px-2.5 rounded-lg bg-surface-variant text-on-surface text-[11px] font-semibold cursor-pointer"
+                      >
+                        გაუქმება
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {renderPublicToggleList(PUBLIC_SITE_PERMISSION_ITEMS)}
           </section>
         </div>
       )}

@@ -24,7 +24,7 @@ import {
 import { User } from 'firebase/auth';
 import { CustomerProfile, PublicBooking, PublicBookingStatus, PublicSiteSettings } from '../types';
 import { getLocalIsoDate } from '../data/sampleData';
-import { normalizeGeorgianPhone } from '../utils/cmsUtils';
+import { normalizeGeorgianPhone, sanitizePublicSitePermissions } from '../utils/cmsUtils';
 import { formatDurationKa } from '../utils/scheduling';
 import {
   PublicAvailabilityState,
@@ -484,7 +484,10 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                     : 'bg-white/80 dark:bg-[#1B1216] text-[#6E5660] dark:text-[#CBB5BD] border border-[#E8D5DB] dark:border-[#4A2E38]'
                 }`}
               >
-                2. თავისუფალი დრო
+                {sanitizePublicSitePermissions(siteSettings.publicPermissions)
+                  .showAvailabilityOnPublicSite
+                  ? '2. თავისუფალი დრო'
+                  : '2. თარიღი და დრო'}
               </button>
             </div>
           )}
@@ -717,103 +720,145 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                         })}
                       </div>
 
-                      {/* Suggested Free Days & Free Time Slots */}
+                      {/* Suggested Free Days & Free Time Slots (or manual date/time when showAvailabilityOnPublicSite is OFF) */}
                       <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#3C252E] dark:text-[#F4E6EB] inline-flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-[#6B1D3A] dark:text-[#F4B6C9]" />
-                            <span>უახლოესი თავისუფალი დროები</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCustomPickerOpenByGroup((prev) => ({
-                                ...prev,
-                                [group.groupId]: !prev[group.groupId],
-                              }))
-                            }
-                            className="text-[11px] font-bold text-[#6B1D3A] dark:text-[#F4B6C9] hover:underline cursor-pointer"
-                          >
-                            {customOpen ? 'დახურვა' : 'სხვა თარიღი / დრო'}
-                          </button>
-                        </div>
-
-                        {freeDays.length > 0 ? (
+                        {sanitizePublicSitePermissions(siteSettings.publicPermissions)
+                          .showAvailabilityOnPublicSite ? (
                           <>
-                            {/* Day Strip */}
-                            <div className="flex gap-1.5 overflow-x-auto pb-1">
-                              {freeDays.slice(0, 10).map((day) => {
-                                const isActiveDay = activeDayObj?.date === day.date;
-                                const isSelectedDate = sched.date === day.date;
-                                return (
-                                  <button
-                                    key={day.date}
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedDayByGroup((prev) => ({
-                                        ...prev,
-                                        [group.groupId]: day.date,
-                                      }));
-                                      if (day.slots[0]) {
-                                        updateGroupSchedule(group.groupId, {
-                                          date: day.date,
-                                          time: day.slots[0].time,
-                                          timeUnknown: false,
-                                        });
-                                      }
-                                    }}
-                                    className={`shrink-0 min-h-[42px] px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                                      isActiveDay
-                                        ? 'bg-[#6B1D3A] text-white border-[#6B1D3A] shadow-sm'
-                                        : isSelectedDate
-                                          ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9] border-[#6B1D3A]/40'
-                                          : 'bg-white dark:bg-[#23191D] text-[#3C252E] dark:text-[#F4E6EB] border-[#E8D5DB] dark:border-[#4A2E38] hover:border-[#6B1D3A]/50'
-                                    }`}
-                                  >
-                                    <div>{formatGeorgianDateShort(day.date).replace(/, \d{4}$/, '')}</div>
-                                    <div className="text-[10px] opacity-80 font-semibold">
-                                      {day.slots.length} თავისუფალი
-                                    </div>
-                                  </button>
-                                );
-                              })}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#3C252E] dark:text-[#F4E6EB] inline-flex items-center gap-1.5">
+                                <Calendar className="w-3.5 h-3.5 text-[#6B1D3A] dark:text-[#F4B6C9]" />
+                                <span>უახლოესი თავისუფალი დროები</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCustomPickerOpenByGroup((prev) => ({
+                                    ...prev,
+                                    [group.groupId]: !prev[group.groupId],
+                                  }))
+                                }
+                                className="text-[11px] font-bold text-[#6B1D3A] dark:text-[#F4B6C9] hover:underline cursor-pointer"
+                              >
+                                {customOpen ? 'დახურვა' : 'სხვა თარიღი / დრო'}
+                              </button>
                             </div>
 
-                            {/* Time Chips for Selected Day */}
-                            {activeDayObj && (
-                              <div className="flex flex-wrap gap-2">
-                                {activeDayObj.slots.map((slot) => {
-                                  const picked =
-                                    !sched.timeUnknown &&
-                                    sched.date === slot.date &&
-                                    sched.time === slot.time;
-                                  return (
-                                    <button
-                                      key={`${slot.date}-${slot.time}`}
-                                      type="button"
-                                      onClick={() =>
-                                        updateGroupSchedule(group.groupId, {
-                                          date: slot.date,
-                                          time: slot.time,
-                                          timeUnknown: false,
-                                        })
-                                      }
-                                      className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold tabular-nums transition-all cursor-pointer ${
-                                        picked
-                                          ? 'bg-[#6B1D3A] text-white border-[#6B1D3A] shadow-sm'
-                                          : 'bg-white dark:bg-[#23191D] text-[#2A181F] dark:text-[#FAF2F4] border-[#E8D5DB] dark:border-[#4A2E38] hover:border-[#6B1D3A]'
-                                      }`}
-                                    >
-                                      {slot.time}–{slot.endTime}
-                                    </button>
-                                  );
-                                })}
+                            {freeDays.length > 0 ? (
+                              <>
+                                {/* Day Strip */}
+                                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                  {freeDays.slice(0, 10).map((day) => {
+                                    const isActiveDay = activeDayObj?.date === day.date;
+                                    const isSelectedDate = sched.date === day.date;
+                                    return (
+                                      <button
+                                        key={day.date}
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedDayByGroup((prev) => ({
+                                            ...prev,
+                                            [group.groupId]: day.date,
+                                          }));
+                                          if (day.slots[0]) {
+                                            updateGroupSchedule(group.groupId, {
+                                              date: day.date,
+                                              time: day.slots[0].time,
+                                              timeUnknown: false,
+                                            });
+                                          }
+                                        }}
+                                        className={`shrink-0 min-h-[42px] px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                          isActiveDay
+                                            ? 'bg-[#6B1D3A] text-white border-[#6B1D3A] shadow-sm'
+                                            : isSelectedDate
+                                              ? 'bg-[#F8EAEF] dark:bg-[#3A202B] text-[#6B1D3A] dark:text-[#F4B6C9] border-[#6B1D3A]/40'
+                                              : 'bg-white dark:bg-[#23191D] text-[#3C252E] dark:text-[#F4E6EB] border-[#E8D5DB] dark:border-[#4A2E38] hover:border-[#6B1D3A]/50'
+                                        }`}
+                                      >
+                                        <div>
+                                          {formatGeorgianDateShort(day.date).replace(/, \d{4}$/, '')}
+                                        </div>
+                                        <div className="text-[10px] opacity-80 font-semibold">
+                                          {day.slots.length} თავისუფალი
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Time Chips for Selected Day */}
+                                {activeDayObj && (
+                                  <div className="flex flex-wrap gap-2">
+                                    {activeDayObj.slots.map((slot) => {
+                                      const picked =
+                                        !sched.timeUnknown &&
+                                        sched.date === slot.date &&
+                                        sched.time === slot.time;
+                                      return (
+                                        <button
+                                          key={`${slot.date}-${slot.time}`}
+                                          type="button"
+                                          onClick={() =>
+                                            updateGroupSchedule(group.groupId, {
+                                              date: slot.date,
+                                              time: slot.time,
+                                              timeUnknown: false,
+                                            })
+                                          }
+                                          className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold tabular-nums transition-all cursor-pointer ${
+                                            picked
+                                              ? 'bg-[#6B1D3A] text-white border-[#6B1D3A] shadow-sm'
+                                              : 'bg-white dark:bg-[#23191D] text-[#2A181F] dark:text-[#FAF2F4] border-[#E8D5DB] dark:border-[#4A2E38] hover:border-[#6B1D3A]'
+                                          }`}
+                                        >
+                                          {slot.time}–{slot.endTime}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200">
+                                ამ ხანგრძლივობისთვის ავტომატური შუალედი ვერ მოიძებნა — შეგიძლიათ გაყოთ პროცედურები სხვა დღეებზე ან აირჩიოთ „დრო დასაზუსტებელია“.
                               </div>
                             )}
                           </>
                         ) : (
-                          <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200">
-                            ამ ხანგრძლივობისთვის ავტომატური შუალედი ვერ მოიძებნა — შეგიძლიათ გაყოთ პროცედურები სხვა დღეებზე ან აირჩიოთ „დრო დასაზუსტებელია“.
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#6E5660] dark:text-[#CBB5BD] mb-1">
+                                სასურველი თარიღი
+                              </label>
+                              <TouchDatePicker
+                                value={sched.date}
+                                minDate={todayIso}
+                                onChange={(nextDate) =>
+                                  updateGroupSchedule(group.groupId, { date: nextDate })
+                                }
+                                variant="public"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#6E5660] dark:text-[#CBB5BD] mb-1">
+                                სასურველი დრო
+                              </label>
+                              <TouchTimePicker
+                                value={sched.timeUnknown ? '' : sched.time}
+                                isUnknown={sched.timeUnknown}
+                                onClearUnknown={() =>
+                                  updateGroupSchedule(group.groupId, { timeUnknown: false })
+                                }
+                                onChange={(nextTime) =>
+                                  updateGroupSchedule(group.groupId, {
+                                    time: nextTime,
+                                    timeUnknown: !nextTime,
+                                  })
+                                }
+                                variant="public"
+                              />
+                            </div>
                           </div>
                         )}
 
@@ -836,8 +881,10 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                           <span>დრო დასაზუსტებელია (ეკო დამიკავშირდეს)</span>
                         </button>
 
-                        {/* Custom Touch Date & Time Pickers (optional override) */}
-                        {customOpen && (
+                        {/* Custom Touch Date & Time Pickers (optional override when availability strip is visible) */}
+                        {customOpen &&
+                          sanitizePublicSitePermissions(siteSettings.publicPermissions)
+                            .showAvailabilityOnPublicSite && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#EEDCE2] dark:border-[#3F2630]">
                             <div>
                               <label className="block text-[11px] font-bold text-[#6E5660] dark:text-[#CBB5BD] mb-1">
@@ -978,13 +1025,16 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                     <UserIcon className="w-4 h-4 text-[#6B1D3A] dark:text-[#F4B6C9] shrink-0" />
                     <span>შეკვეთის გასაგზავნად გთხოვთ შეხვიდეთ თქვენს ანგარიშში.</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onOpenAuthModal}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#6B1D3A] text-white text-xs font-bold shrink-0 cursor-pointer hover:bg-[#57152E]"
-                  >
-                    შესვლა / რეგისტრაცია
-                  </button>
+                  {sanitizePublicSitePermissions(siteSettings.publicPermissions)
+                    .enableCustomerAuth && (
+                    <button
+                      type="button"
+                      onClick={onOpenAuthModal}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#6B1D3A] text-white text-xs font-bold shrink-0 cursor-pointer hover:bg-[#57152E]"
+                    >
+                      შესვლა / რეგისტრაცია
+                    </button>
+                  )}
                 </div>
               )}
 

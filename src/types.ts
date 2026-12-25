@@ -653,6 +653,14 @@ export interface AdminPermissions {
   canManageAdmins: boolean;
 }
 
+export interface PublicSitePermissions {
+  enableOnlineBooking: boolean;
+  enableDirectChat: boolean;
+  enableCustomerAuth: boolean;
+  showAvailabilityOnPublicSite: boolean;
+  showDirectContacts: boolean;
+}
+
 export interface PublicSiteSettings {
   showPricesOnPublicSite: boolean;
   allowGuestBooking: boolean;
@@ -661,6 +669,7 @@ export interface PublicSiteSettings {
   emailNotificationsEnabled?: boolean;
   adminNotificationEmails?: string[];
   adminPermissions?: AdminPermissions;
+  publicPermissions?: PublicSitePermissions;
   adminChatOnline?: boolean;
   updatedAt?: string;
 }

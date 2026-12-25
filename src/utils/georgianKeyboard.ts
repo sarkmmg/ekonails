@@ -2,7 +2,7 @@ export const GEORGIAN_KEYBOARD_STORAGE_KEY = 'ekonails_ka_keyboard';
 
 /**
  * Standard Georgian QWERTY mapping (Mkhedruli).
- * Shift-distinct keys: T→ტ, J→ჟ, R→ღ, S→შ, C→ჩ, Z→ძ, W→ჭ.
+ * Shift-distinct keys: T→თ, J→ჟ, R→ღ, S→შ, C→ჩ, Z→ძ, W→ჭ.
  * Non-distinct uppercase keys map to their Georgian letter so auto-capitalization
  * on mobile & Tesla touchscreens works seamlessly.
  */
@@ -20,8 +20,8 @@ export const GEORGIAN_QWERTY_MAP: Readonly<Record<string, string>> = {
   v: 'ვ',
   V: 'ვ',
   z: 'ზ',
-  t: 'თ',
-  T: 'ტ',
+  t: 'ტ',
+  T: 'თ',
   i: 'ი',
   I: 'ი',
   k: 'კ',

@@ -24,6 +24,7 @@ import {
   PublicPortfolioCategory,
   PublicPortfolioItem,
   PublicPost,
+  PublicSitePermissions,
   PublicSiteSettings,
   ServiceItem,
   TelegramConfig,
@@ -43,6 +44,7 @@ import {
   sanitizeAdminEmailsList,
   sanitizeAdminPermissions,
   sanitizePublicAiConfig,
+  sanitizePublicSitePermissions,
   sanitizePublicSiteSettings,
   sanitizeTelegramConfig,
   saveCachedPublicAiConfig,
@@ -320,6 +322,10 @@ export function subscribePublicSiteSettings(
           data.adminPermissions && typeof data.adminPermissions === 'object'
             ? sanitizeAdminPermissions(data.adminPermissions as Partial<AdminPermissions>)
             : undefined,
+        publicPermissions:
+          data.publicPermissions && typeof data.publicPermissions === 'object'
+            ? sanitizePublicSitePermissions(data.publicPermissions as Partial<PublicSitePermissions>)
+            : undefined,
         adminChatOnline: data.adminChatOnline === true,
         updatedAt: timestampToIso(data.updatedAt),
       });
@@ -465,6 +471,79 @@ export async function saveAdminPermissionsCloud(
           { merge: true }
         );
         return clean;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.WRITE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function savePublicSiteControlsCloud(
+  patch: {
+    showPricesOnPublicSite?: boolean;
+    allowGuestBooking?: boolean;
+    publicPermissions?: PublicSitePermissions;
+  },
+  fallbackSiteSettings?: PublicSiteSettings
+): Promise<PublicSiteSettings> {
+  const cached = loadCachedPublicSiteSettings();
+  const base = fallbackSiteSettings ?? cached;
+  const cleanPublicPerms = sanitizePublicSitePermissions(
+    patch.publicPermissions ?? base.publicPermissions
+  );
+  const next = sanitizePublicSiteSettings({
+    ...base,
+    showPricesOnPublicSite:
+      typeof patch.showPricesOnPublicSite === 'boolean'
+        ? patch.showPricesOnPublicSite
+        : base.showPricesOnPublicSite,
+    allowGuestBooking:
+      typeof patch.allowGuestBooking === 'boolean'
+        ? patch.allowGuestBooking
+        : base.allowGuestBooking,
+    publicPermissions: cleanPublicPerms,
+  });
+  saveCachedPublicSiteSettings(next);
+
+  const { db } = getFirebaseInstances();
+  if (!db) return next;
+
+  const path = 'config/site_settings';
+  const ref = doc(db, 'config', 'site_settings');
+  try {
+    await updateDoc(ref, {
+      showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
+      allowGuestBooking: Boolean(next.allowGuestBooking),
+      publicPermissions: cleanPublicPerms,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...next,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        await setDoc(
+          ref,
+          {
+            showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
+            allowGuestBooking: Boolean(next.allowGuestBooking),
+            emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
+            adminNotificationEmails: next.adminNotificationEmails || [],
+            publicPermissions: cleanPublicPerms,
+            ...(next.workStart ? { workStart: next.workStart } : {}),
+            ...(next.workEnd ? { workEnd: next.workEnd } : {}),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return {
+          ...next,
+          updatedAt: new Date().toISOString(),
+        };
       } catch (createErr) {
         handleFirestoreError(createErr, OperationType.WRITE, path);
       }

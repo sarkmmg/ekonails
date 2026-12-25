@@ -2,6 +2,7 @@ import {
   AdminPermissions,
   PublicAiConfig,
   PublicPortfolioCategory,
+  PublicSitePermissions,
   PublicSiteSettings,
   TelegramConfig,
   TelegramEventKey,
@@ -67,6 +68,31 @@ export function sanitizeAdminPermissions(
     canManageBackup: pick('canManageBackup'),
     canManageTransport: pick('canManageTransport'),
     canManageAdmins: pick('canManageAdmins'),
+  };
+}
+
+export const DEFAULT_PUBLIC_SITE_PERMISSIONS: PublicSitePermissions = {
+  enableOnlineBooking: true,
+  enableDirectChat: true,
+  enableCustomerAuth: true,
+  showAvailabilityOnPublicSite: true,
+  showDirectContacts: true,
+};
+
+export function sanitizePublicSitePermissions(
+  raw: Partial<PublicSitePermissions> | Record<string, unknown> | null | undefined
+): PublicSitePermissions {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<
+    Record<keyof PublicSitePermissions, unknown>
+  >;
+  const pick = (key: keyof PublicSitePermissions): boolean =>
+    typeof src[key] === 'boolean' ? (src[key] as boolean) : DEFAULT_PUBLIC_SITE_PERMISSIONS[key];
+  return {
+    enableOnlineBooking: pick('enableOnlineBooking'),
+    enableDirectChat: pick('enableDirectChat'),
+    enableCustomerAuth: pick('enableCustomerAuth'),
+    showAvailabilityOnPublicSite: pick('showAvailabilityOnPublicSite'),
+    showDirectContacts: pick('showDirectContacts'),
   };
 }
 
@@ -139,6 +165,7 @@ export const DEFAULT_PUBLIC_SITE_SETTINGS: PublicSiteSettings = {
   emailNotificationsEnabled: true,
   adminNotificationEmails: [],
   adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS },
+  publicPermissions: { ...DEFAULT_PUBLIC_SITE_PERMISSIONS },
   adminChatOnline: false,
 };
 
@@ -169,6 +196,7 @@ export function sanitizePublicSiteSettings(
   const emailNotificationsEnabled = raw?.emailNotificationsEnabled !== false;
   const adminNotificationEmails = sanitizeSiteNotificationEmails(raw?.adminNotificationEmails);
   const adminPermissions = sanitizeAdminPermissions(raw?.adminPermissions);
+  const publicPermissions = sanitizePublicSitePermissions(raw?.publicPermissions);
   const adminChatOnline = raw?.adminChatOnline === true;
   return {
     showPricesOnPublicSite: raw?.showPricesOnPublicSite === true,
@@ -176,6 +204,7 @@ export function sanitizePublicSiteSettings(
     emailNotificationsEnabled,
     adminNotificationEmails,
     adminPermissions,
+    publicPermissions,
     adminChatOnline,
     ...(workStart ? { workStart } : {}),
     ...(workEnd ? { workEnd } : {}),
