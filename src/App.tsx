@@ -626,6 +626,15 @@ function EkoNailsWorkspace() {
 
   // Built-in AI Assistant & Direct Customer Chat state
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [isAssistantMinimized, setIsAssistantMinimized] = useState(false);
+  const handleToggleAssistant = useCallback(() => {
+    if (!isAssistantOpen) {
+      setIsAssistantOpen(true);
+      setIsAssistantMinimized(false);
+      return;
+    }
+    setIsAssistantMinimized((prev) => !prev);
+  }, [isAssistantOpen]);
   const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantError, setAssistantError] = useState<string | null>(null);
@@ -984,6 +993,7 @@ function EkoNailsWorkspace() {
     confirmDialog,
     pendingDuplicate,
     isAssistantOpen,
+    isAssistantMinimized,
     isGpsOnboardingOpen,
     isUpdateModalOpen,
     whatsNewRelease,
@@ -998,6 +1008,7 @@ function EkoNailsWorkspace() {
     confirmDialog,
     pendingDuplicate,
     isAssistantOpen,
+    isAssistantMinimized,
     isGpsOnboardingOpen,
     isUpdateModalOpen,
     whatsNewRelease,
@@ -1033,8 +1044,8 @@ function EkoNailsWorkspace() {
           setIsMobileDrawerOpen(false);
           return;
         }
-        if (state.isAssistantOpen) {
-          setIsAssistantOpen(false);
+        if (state.isAssistantOpen && !state.isAssistantMinimized) {
+          setIsAssistantMinimized(true);
           return;
         }
         if (state.isGpsOnboardingOpen) {
@@ -2475,6 +2486,7 @@ function EkoNailsWorkspace() {
       nonce: Date.now(),
     });
     setIsAssistantOpen(true);
+    setIsAssistantMinimized(false);
   }, []);
 
   const handleUnreadCustomersCountChange = useCallback(
@@ -4253,9 +4265,9 @@ function EkoNailsWorkspace() {
     (action: AssistantAction) => {
       const isDesktop =
         typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches;
-      const closeAssistantOnMobile = () => {
+      const minimizeAssistantOnMobile = () => {
         if (!isDesktop) {
-          setIsAssistantOpen(false);
+          setIsAssistantMinimized(true);
         }
       };
 
@@ -4329,7 +4341,7 @@ function EkoNailsWorkspace() {
           });
           setGapStartMinutes(!resolvedTimeUnknown && resolvedTime ? timeToMinutes(resolvedTime) : null);
           setIsBookingOpen(true);
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'open_edit_booking': {
@@ -4365,7 +4377,7 @@ function EkoNailsWorkspace() {
             setAiBookingPrefill(null);
             setGapStartMinutes(null);
             setIsBookingOpen(true);
-            closeAssistantOnMobile();
+            minimizeAssistantOnMobile();
           } else {
             showToast('მითითებული ვიზიტი ვერ მოიძებნა', 'error');
           }
@@ -4376,14 +4388,14 @@ function EkoNailsWorkspace() {
           setIsSettingsOpen(false);
           setActiveTab('schedule');
           if (resolvedDate) setSelectedDate(resolvedDate);
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'open_bookings': {
           setIsBookingOpen(false);
           setIsSettingsOpen(false);
           setActiveTab('bookings');
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'open_clients': {
@@ -4394,7 +4406,7 @@ function EkoNailsWorkspace() {
           if (filterQuery) {
             setClientsExternalFilter({ query: filterQuery, nonce: Date.now() });
           }
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'open_districts': {
@@ -4405,14 +4417,14 @@ function EkoNailsWorkspace() {
           if (filterQuery) {
             setClientsExternalFilter({ query: filterQuery, nonce: Date.now() });
           }
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'open_stats': {
           setIsBookingOpen(false);
           setIsSettingsOpen(false);
           setActiveTab('analytics');
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'open_settings': {
@@ -4435,7 +4447,7 @@ function EkoNailsWorkspace() {
           } else {
             setSettingsSubPage('hub');
           }
-          closeAssistantOnMobile();
+          minimizeAssistantOnMobile();
           break;
         }
         case 'shift_appointment': {
@@ -4480,7 +4492,7 @@ function EkoNailsWorkspace() {
         }
         case 'cancel_appointment': {
           if (resolvedAppointmentId) {
-            closeAssistantOnMobile();
+            minimizeAssistantOnMobile();
             handleCancelAppointmentById(resolvedAppointmentId);
           }
           break;
@@ -6470,8 +6482,8 @@ function EkoNailsWorkspace() {
         isCloudSignedIn={Boolean(firebaseUser)}
         isOnline={isOnline}
         onSyncClick={effectivePermissions.canManageBackup ? openBackupDirect : undefined}
-        isAssistantOpen={isAssistantOpen}
-        onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+        isAssistantOpen={isAssistantOpen && !isAssistantMinimized}
+        onToggleAssistant={handleToggleAssistant}
         unreadDirectCount={effectivePermissions.canUseAdminChat ? unreadDirectTotal : 0}
         onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
         onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
@@ -6505,8 +6517,8 @@ function EkoNailsWorkspace() {
         isSettingsOpen={isSettingsOpen}
         settingsSubPage={settingsSubPage}
         activeSettingsFocus={settingsExternalFocus?.section || null}
-        isAssistantOpen={isAssistantOpen}
-        onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+        isAssistantOpen={isAssistantOpen && !isAssistantMinimized}
+        onToggleAssistant={handleToggleAssistant}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         userEmail={firebaseUser?.email || null}
@@ -6543,8 +6555,8 @@ function EkoNailsWorkspace() {
           isSettingsOpen={isSettingsOpen}
           settingsSubPage={settingsSubPage}
           activeSettingsFocus={settingsExternalFocus?.section || null}
-          isAssistantOpen={isAssistantOpen}
-          onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
+          isAssistantOpen={isAssistantOpen && !isAssistantMinimized}
+          onToggleAssistant={handleToggleAssistant}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           userEmail={firebaseUser?.email || null}
@@ -6808,6 +6820,7 @@ function EkoNailsWorkspace() {
                 if (!effectivePermissions.canManageGemini) return;
                 setAssistantPrefill({ text: promptText, nonce: Date.now() });
                 setIsAssistantOpen(true);
+                setIsAssistantMinimized(false);
               }}
               onOpenPublicWebsite={
                 !isNativeApp
@@ -6897,9 +6910,16 @@ function EkoNailsWorkspace() {
 
       <FloatingMessenger
         open={isAssistantOpen}
+        minimized={isAssistantMinimized}
+        onMinimizedChange={setIsAssistantMinimized}
         hideLauncher={isNativeApp}
         hasActiveWorkspaceModal={isBookingOpen}
-        onOpenChange={setIsAssistantOpen}
+        onOpenChange={(nextOpen) => {
+          setIsAssistantOpen(nextOpen);
+          if (!nextOpen) {
+            setIsAssistantMinimized(false);
+          }
+        }}
         messages={assistantMessages}
         isLoading={assistantLoading}
         error={assistantError}
@@ -6924,6 +6944,8 @@ function EkoNailsWorkspace() {
         canUseAiAssistant={effectivePermissions.canManageGemini}
         adminChatOnline={adminChatOnline}
         onToggleAdminChatOnline={handleToggleAdminChatOnline}
+        ttsApiBaseUrl={qrBackendUrl}
+        ttsApiKey={settings.waAvatarApiKey || ''}
       />
 
       <GpsOnboardingModal

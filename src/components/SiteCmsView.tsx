@@ -2052,12 +2052,14 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                   </div>
                   <TouchTimePicker
                     value={editTimeUnknown ? '' : editTime}
+                    selectedDate={editDate}
                     isUnknown={editTimeUnknown}
                     onClearUnknown={() => setEditTimeUnknown(false)}
                     onChange={(nextTime) => {
                       setEditTime(nextTime);
                       if (editTimeUnknown) setEditTimeUnknown(false);
                     }}
+                    variant="admin"
                   />
                 </div>
               </div>

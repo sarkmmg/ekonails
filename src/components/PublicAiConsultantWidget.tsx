@@ -958,6 +958,7 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
                               </label>
                               <TouchTimePicker
                                 value={editDraft.timeUnknown ? '' : editDraft.time}
+                                selectedDate={editDraft.date}
                                 isUnknown={editDraft.timeUnknown}
                                 onClearUnknown={() =>
                                   setEditDraft({ ...editDraft, timeUnknown: false })

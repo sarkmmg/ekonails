@@ -26,25 +26,37 @@ interface QrScannerModalProps {
 type ScannerErrorKind = 'permission_denied' | 'unavailable' | null;
 
 const PERMISSION_DENIED_MESSAGE =
-  'კამერაზე წვდომა უარყოფილია — ჩართეთ ნებართვა პარამეტრებში.';
+  'კამერაზე წვდომა უარყოფილია — ჩართეთ კამერის ნებართვა ტელეფონის პარამეტრებში და დააჭირეთ „თავიდან ცდა“-ს.';
 const CAMERA_UNAVAILABLE_MESSAGE =
-  'კამერა ამ მოწყობილობაზე მიუწვდომელია — შეამოწმეთ მოწყობილობის კამერა ან ბრაუზერის პარამეტრები.';
+  'კამერა ამ მოწყობილობაზე მიუწვდომელია — შეამოწმეთ მოწყობილობის კამერა ან აპლიკაციის პარამეტრები.';
 const SCAN_INTERVAL_MS = 180;
 const INVALID_QR_COOLDOWN_MS = 2600;
 const MAX_CANVAS_WIDTH = 720;
 
 function isPermissionDeniedError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
+  if (!err) return false;
+  if (typeof err === 'string') {
+    const lower = err.toLowerCase();
+    return (
+      lower.includes('permission') ||
+      lower.includes('denied') ||
+      lower.includes('not allowed') ||
+      lower.includes('notallowed')
+    );
+  }
+  if (typeof err !== 'object') return false;
   const e = err as { name?: string; message?: string };
   const name = String(e.name || '').toLowerCase();
   const msg = String(e.message || '').toLowerCase();
   return (
     name === 'notallowederror' ||
     name === 'permissiondeniederror' ||
+    name === 'permissiondenied' ||
     name === 'securityerror' ||
     msg.includes('permission') ||
     msg.includes('denied') ||
-    msg.includes('not allowed')
+    msg.includes('not allowed') ||
+    msg.includes('notallowed')
   );
 }
 
@@ -437,7 +449,13 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             <div className="flex items-center justify-center gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => setRetryCounter((n) => n + 1)}
+                data-testid="qr-scanner-retry-btn"
+                onClick={() => {
+                  stopCameraTracks();
+                  setErrorKind(null);
+                  setCameraReady(false);
+                  setRetryCounter((n) => n + 1);
+                }}
                 className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <RefreshCw className="w-4 h-4 shrink-0" />

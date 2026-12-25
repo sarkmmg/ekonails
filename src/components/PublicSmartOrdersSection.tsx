@@ -846,6 +846,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                               </label>
                               <TouchTimePicker
                                 value={sched.timeUnknown ? '' : sched.time}
+                                selectedDate={sched.date}
                                 isUnknown={sched.timeUnknown}
                                 onClearUnknown={() =>
                                   updateGroupSchedule(group.groupId, { timeUnknown: false })
@@ -906,6 +907,7 @@ export const PublicSmartOrdersSection: React.FC<PublicSmartOrdersSectionProps> =
                               </label>
                               <TouchTimePicker
                                 value={sched.timeUnknown ? '' : sched.time}
+                                selectedDate={sched.date}
                                 isUnknown={sched.timeUnknown}
                                 onClearUnknown={() =>
                                   updateGroupSchedule(group.groupId, { timeUnknown: false })

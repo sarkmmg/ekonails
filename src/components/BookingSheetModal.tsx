@@ -1255,6 +1255,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                     </div>
                     <TouchTimePicker
                       value={timeStr}
+                      selectedDate={date}
                       isUnknown={timeUnknown}
                       onClearUnknown={() => setTimeUnknown(false)}
                       onChange={(val) => {

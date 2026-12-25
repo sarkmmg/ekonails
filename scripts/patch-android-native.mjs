@@ -16,14 +16,23 @@ export const REQUIRED_MANIFEST_ENTRIES = [
     xml: '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
   },
   {
+    key: 'android.permission.CAMERA',
+    xml: '    <uses-permission android:name="android.permission.CAMERA" />',
+  },
+  {
     key: 'android.hardware.location.gps',
     xml: '    <uses-feature android:name="android.hardware.location.gps" android:required="false" />',
+  },
+  {
+    key: 'android:name="android.hardware.camera"',
+    xml: '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
   },
 ];
 
 /**
  * Idempotently injects required Android permissions (fine/coarse GPS location,
- * microphone for voice assistant) into AndroidManifest.xml right before <application>.
+ * microphone for voice assistant, camera for QR scanner) into AndroidManifest.xml
+ * right before <application>, preserving all existing permissions (including POST_NOTIFICATIONS).
  */
 export function patchAndroidManifestXml(xml) {
   const missingEntries = REQUIRED_MANIFEST_ENTRIES.filter((entry) => !xml.includes(entry.key));
@@ -48,26 +57,42 @@ export function patchAndroidManifestXml(xml) {
  * Generates MainActivity.java with:
  * 1. Native WindowInsetsCompat padding on android.R.id.content so WebView never goes
  *    underneath Android 15+ status bar, camera cutout, bottom system navigation bar, or IME keyboard.
- * 2. ModifiedMainActivityForSocialLoginPlugin implementation so native Google Sign-In
+ * 2. BridgeWebChromeClient.onPermissionRequest runtime CAMERA permission flow for WebView
+ *    getUserMedia (QR scanner) while delegating microphone-only (RESOURCE_AUDIO_CAPTURE) and
+ *    all other WebChromeClient requests cleanly to super.
+ * 3. ModifiedMainActivityForSocialLoginPlugin implementation so native Google Sign-In
  *    with Calendar/Drive scopes completes reliably without external browser redirects.
  */
 export function buildMainActivityJava(packageName) {
   return `package ${packageName};
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.PermissionRequest;
+import android.webkit.WebView;
+import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
 import ee.forgr.capacitor.social.login.GoogleProvider;
 import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
+
+    private static final int REQUEST_WEBVIEW_CAMERA_PERMISSION = 41021;
+    private PermissionRequest pendingWebPermissionRequest = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -86,6 +111,128 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
             });
             ViewCompat.requestApplyInsets(contentView);
         }
+
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            WebView webView = getBridge().getWebView();
+            webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                @Override
+                public void onPermissionRequest(final PermissionRequest request) {
+                    if (request == null) {
+                        return;
+                    }
+                    String[] resources = request.getResources();
+                    boolean wantsCamera = false;
+                    boolean wantsAudio = false;
+                    if (resources != null) {
+                        for (String resource : resources) {
+                            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                                wantsCamera = true;
+                            } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                                wantsAudio = true;
+                            }
+                        }
+                    }
+
+                    // Preserve existing Capacitor microphone (RESOURCE_AUDIO_CAPTURE) and other permission flows
+                    if (!wantsCamera) {
+                        super.onPermissionRequest(request);
+                        return;
+                    }
+
+                    List<String> missingPermissions = new ArrayList<>();
+                    if (
+                        ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) !=
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        missingPermissions.add(Manifest.permission.CAMERA);
+                    }
+                    if (
+                        wantsAudio &&
+                        ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) !=
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        missingPermissions.add(Manifest.permission.RECORD_AUDIO);
+                    }
+
+                    runOnUiThread(() -> {
+                        if (missingPermissions.isEmpty()) {
+                            try {
+                                request.grant(resources);
+                            } catch (IllegalStateException ignored) {
+                                // Request was already cancelled by WebView
+                            }
+                            return;
+                        }
+
+                        if (pendingWebPermissionRequest != null) {
+                            try {
+                                pendingWebPermissionRequest.deny();
+                            } catch (IllegalStateException ignored) {
+                                // Ignore stale permission request
+                            }
+                        }
+                        pendingWebPermissionRequest = request;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            missingPermissions.toArray(new String[0]),
+                            REQUEST_WEBVIEW_CAMERA_PERMISSION
+                        );
+                    });
+                }
+            });
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+        int requestCode,
+        @NonNull String[] permissions,
+        @NonNull int[] grantResults
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == REQUEST_WEBVIEW_CAMERA_PERMISSION) {
+            final PermissionRequest pending = pendingWebPermissionRequest;
+            pendingWebPermissionRequest = null;
+            if (pending != null) {
+                boolean allGranted = grantResults.length > 0;
+                for (int result : grantResults) {
+                    if (result != PackageManager.PERMISSION_GRANTED) {
+                        allGranted = false;
+                        break;
+                    }
+                }
+                final boolean canGrant =
+                    allGranted &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED;
+
+                runOnUiThread(() -> {
+                    try {
+                        if (canGrant) {
+                            pending.grant(pending.getResources());
+                        } else {
+                            pending.deny();
+                        }
+                    } catch (IllegalStateException ignored) {
+                        // Ignore if WebView closed the request while system dialog was visible
+                    }
+                });
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (pendingWebPermissionRequest != null) {
+            try {
+                pendingWebPermissionRequest.deny();
+            } catch (IllegalStateException ignored) {
+                // Ignore
+            }
+            pendingWebPermissionRequest = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -150,7 +297,9 @@ export function patchAndroidProject(projectRoot = process.cwd()) {
     if (updated !== original) {
       fs.writeFileSync(manifestPath, updated, 'utf8');
       manifestPatched = true;
-      console.log('[patch-android-native] Injected GPS location & audio permissions into AndroidManifest.xml.');
+      console.log(
+        '[patch-android-native] Injected GPS location, audio & camera permissions into AndroidManifest.xml.'
+      );
     } else {
       console.log('[patch-android-native] AndroidManifest.xml already contains required permissions.');
     }
@@ -165,7 +314,9 @@ export function patchAndroidProject(projectRoot = process.cwd()) {
     if (updatedJava !== originalJava) {
       fs.writeFileSync(mainActivityPath, updatedJava, 'utf8');
       mainActivityPatched = true;
-      console.log(`[patch-android-native] Patched ${path.relative(projectRoot, mainActivityPath)} with edge-to-edge WindowInsets & SocialLogin support.`);
+      console.log(
+        `[patch-android-native] Patched ${path.relative(projectRoot, mainActivityPath)} with edge-to-edge WindowInsets, WebView Camera PermissionRequest & SocialLogin support.`
+      );
     } else {
       console.log('[patch-android-native] MainActivity.java is already up to date.');
     }

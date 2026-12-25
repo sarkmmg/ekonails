@@ -30,13 +30,20 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {}
 `;
 
-test('patchAndroidManifestXml injects fine/coarse GPS, audio permissions, and optional GPS feature idempotently', () => {
-  const once = patchAndroidManifestXml(SAMPLE_MANIFEST);
+test('patchAndroidManifestXml injects fine/coarse GPS, audio, camera permissions, and optional features idempotently while preserving existing permissions', () => {
+  const sampleWithNotifs = SAMPLE_MANIFEST.replace(
+    '<uses-permission android:name="android.permission.INTERNET" />',
+    '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+  );
+  const once = patchAndroidManifestXml(sampleWithNotifs);
+  assert.ok(once.includes('android.permission.POST_NOTIFICATIONS'));
   assert.ok(once.includes('android.permission.ACCESS_COARSE_LOCATION'));
   assert.ok(once.includes('android.permission.ACCESS_FINE_LOCATION'));
   assert.ok(once.includes('android.permission.RECORD_AUDIO'));
+  assert.ok(once.includes('android.permission.CAMERA'));
   assert.ok(once.includes('android.hardware.location.gps'));
-  assert.ok(once.indexOf('ACCESS_FINE_LOCATION') < once.indexOf('<application'));
+  assert.ok(once.includes('<uses-feature android:name="android.hardware.camera" android:required="false" />'));
+  assert.ok(once.indexOf('android.permission.CAMERA') < once.indexOf('<application'));
 
   const twice = patchAndroidManifestXml(once);
   assert.equal(twice, once);
@@ -47,7 +54,7 @@ test('extractPackageName reads package declaration with fallback', () => {
   assert.equal(extractPackageName('public class MainActivity {}'), 'ge.ekonails.app');
 });
 
-test('buildMainActivityJava includes native WindowInsets edge-to-edge padding and SocialLogin bridge', () => {
+test('buildMainActivityJava includes native WindowInsets, WebView Camera PermissionRequest flow, and SocialLogin bridge', () => {
   const java = buildMainActivityJava('ge.ekonails.app');
   assert.ok(java.includes('package ge.ekonails.app;'));
   assert.ok(java.includes('implements ModifiedMainActivityForSocialLoginPlugin'));
@@ -55,6 +62,14 @@ test('buildMainActivityJava includes native WindowInsets edge-to-edge padding an
   assert.ok(java.includes('WindowInsetsCompat.Type.systemBars()'));
   assert.ok(java.includes('WindowInsetsCompat.Type.ime()'));
   assert.ok(java.includes('WindowInsetsCompat.CONSUMED'));
+  assert.ok(java.includes('extends BridgeActivity'));
+  assert.ok(java.includes('new BridgeWebChromeClient(getBridge())'));
+  assert.ok(java.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE'));
+  assert.ok(java.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE'));
+  assert.ok(java.includes('Manifest.permission.CAMERA'));
+  assert.ok(java.includes('ActivityCompat.requestPermissions'));
+  assert.ok(java.includes('super.onPermissionRequest(request);'));
+  assert.ok(java.includes('pending.grant(pending.getResources());'));
   assert.ok(java.includes('GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN'));
   assert.ok(java.includes('handleGoogleLoginIntent(requestCode, data)'));
 });
@@ -74,7 +89,11 @@ test('patchAndroidProject patches temporary android folder end-to-end and is ide
     const manifestAfter = fs.readFileSync(path.join(mainDir, 'AndroidManifest.xml'), 'utf8');
     const javaAfter = fs.readFileSync(path.join(javaDir, 'MainActivity.java'), 'utf8');
     assert.ok(manifestAfter.includes('android.permission.ACCESS_FINE_LOCATION'));
+    assert.ok(manifestAfter.includes('android.permission.RECORD_AUDIO'));
+    assert.ok(manifestAfter.includes('android.permission.CAMERA'));
+    assert.ok(manifestAfter.includes('android:name="android.hardware.camera"'));
     assert.ok(javaAfter.includes('WindowInsetsCompat.Type.systemBars()'));
+    assert.ok(javaAfter.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE'));
     assert.ok(javaAfter.includes('ModifiedMainActivityForSocialLoginPlugin'));
 
     const second = patchAndroidProject(tmpDir);

@@ -275,6 +275,7 @@ export const AiImporterView: React.FC<AiImporterViewProps> = ({
                   />
                   <TouchTimePicker
                     value={item.time}
+                    selectedDate={item.date}
                     onChange={(nextTime) => updateItem(item.id, { time: nextTime })}
                     compact
                     variant="admin"
