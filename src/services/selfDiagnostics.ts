@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { doc, getDoc, getDocFromServer } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   Appointment,
   Client,
@@ -48,6 +48,7 @@ export interface DiagnosticCheckResult {
 export interface DiagnosticEnvironmentInfo {
   platform: 'android_apk' | 'web';
   platformLabelKa: string;
+  deviceLabel: string;
   appVersion: string;
   viewport: string;
   safeAreaBottomPx: number;
@@ -72,11 +73,13 @@ export interface SelfDiagnosticsReport {
     fail: number;
   };
   runtimeErrors: DiagnosticErrorEntry[];
+  savedRuntimeErrorCount?: number;
   deterministicVerdict: DeterministicVerdict;
   aiVerdict: string | null;
   aiVerdictSource: 'gemini' | 'deterministic';
   aiVerdictModel?: string;
   markdownReport: string;
+  source?: 'live' | 'cloud';
 }
 
 export interface RunSelfDiagnosticsInput {
@@ -106,7 +109,7 @@ interface HealthCheckPayload {
 }
 
 const BACKEND_PING_TIMEOUT_MS = 15_000;
-const SUB_PROBE_TIMEOUT_MS = 8_000;
+const SUB_PROBE_TIMEOUT_MS = 10_000;
 const GEMINI_PING_TIMEOUT_MS = 14_000;
 const GEMINI_VERDICT_TIMEOUT_MS = 18_000;
 
@@ -149,6 +152,20 @@ function measureSafeAreaBottomPx(): number {
   }
 }
 
+function detectDeviceLabel(isNative: boolean): string {
+  if (isNative) return 'Android APK';
+  if (typeof navigator === 'undefined') return 'ვებ-ბრაუზერი';
+  const ua = String(navigator.userAgent || '');
+  if (/Tesla/i.test(ua)) return 'Tesla ბრაუზერი';
+  if (/Android/i.test(ua)) return 'Android ბრაუზერი';
+  if (/iPhone/i.test(ua)) return 'iPhone ბრაუზერი';
+  if (/iPad/i.test(ua)) return 'iPad ბრაუზერი';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac ბრაუზერი';
+  if (/Windows/i.test(ua)) return 'Windows ბრაუზერი';
+  if (/Linux/i.test(ua)) return 'Linux ბრაუზერი';
+  return 'ვებ-ბრაუზერი';
+}
+
 function collectEnvironmentInfo(): DiagnosticEnvironmentInfo {
   let isNative = false;
   try {
@@ -164,10 +181,12 @@ function collectEnvironmentInfo(): DiagnosticEnvironmentInfo {
       ? Math.round(window.devicePixelRatio * 10) / 10
       : 1;
   const online = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  const deviceLabel = detectDeviceLabel(isNative);
 
   return {
     platform: isNative ? 'android_apk' : 'web',
     platformLabelKa: isNative ? 'Android APK (Capacitor)' : 'ვებ-ბრაუზერი (Web)',
+    deviceLabel,
     appVersion: getCurrentAppVersion(),
     viewport: `${width}×${height}px (${dpr}x)`,
     safeAreaBottomPx: measureSafeAreaBottomPx(),
@@ -207,6 +226,20 @@ function resolveOptionalBool(value: unknown): boolean | null {
     }
   }
   return null;
+}
+
+/**
+ * Formats an endpoint label for diagnostic output without any query params, keys, or tokens.
+ */
+function formatSafeEndpointPath(baseUrl: string, path: string): string {
+  try {
+    const parsed = new URL(baseUrl);
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    return `${parsed.host}${cleanPath}`;
+  } catch {
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    return cleanPath;
+  }
 }
 
 /**
@@ -466,13 +499,21 @@ function runDataIntegrityChecks(
     }
   }
 
-  // 2c. Appointments / clients missing required fields
-  let clientsMissingRequired = 0;
+  // 2c. Refined missing fields check:
+  // Separate CRITICAL customer fields (name / phone) from OPTIONAL address details (street / district)
+  let clientsMissingCritical = 0;
+  let clientsMissingOptionalAddress = 0;
   for (const client of clients) {
     const missingName = !String(client.name || '').trim();
     const missingPhone = !String(client.phone || '').trim();
     if (missingName || missingPhone) {
-      clientsMissingRequired += 1;
+      clientsMissingCritical += 1;
+    } else {
+      const missingStreet = !String(client.street || '').trim();
+      const missingDistrict = !String(client.district || '').trim();
+      if (missingStreet || missingDistrict) {
+        clientsMissingOptionalAddress += 1;
+      }
     }
   }
 
@@ -490,6 +531,16 @@ function runDataIntegrityChecks(
   }
 
   const latencyMs = Math.max(1, Math.round(nowMs() - t0));
+
+  const missingFieldsOk = clientsMissingCritical === 0 && appointmentsMissingRequired === 0;
+  const optionalAddrNote =
+    clientsMissingOptionalAddress > 0
+      ? ` ინფორმაციულად: არასავალდებულო მისამართი/უბანი არ აქვს ${clientsMissingOptionalAddress} მომხმარებელს.`
+      : '';
+
+  const missingFieldsSummary = missingFieldsOk
+    ? `ყველა მომხმარებელს (${clients.length}) და ჩანაწერს (${appointments.length}) შევსებული აქვს კრიტიკული ველები (სახელი/ტელეფონი/თარიღი).${optionalAddrNote}`
+    : `კრიტიკული ველი აკლია: ${clientsMissingCritical} მომხმარებელს (სახელი ან ტელეფონი) და ${appointmentsMissingRequired} ჩანაწერს.${optionalAddrNote}`;
 
   return [
     {
@@ -532,17 +583,14 @@ function runDataIntegrityChecks(
       category: 'integrity',
       categoryLabelKa: 'მონაცემთა მთლიანობა',
       titleKa: 'არასრული ჩანაწერები და მომხმარებლები',
-      status:
-        clientsMissingRequired === 0 && appointmentsMissingRequired === 0 ? 'ok' : 'warn',
+      status: missingFieldsOk ? 'ok' : 'warn',
       latencyMs,
-      summaryKa:
-        clientsMissingRequired === 0 && appointmentsMissingRequired === 0
-          ? `ყველა მომხმარებელს (${clients.length}) და ჩანაწერს (${appointments.length}) შევსებული აქვს სავალდებულო ველები.`
-          : `სავალდებულო ველი აკლია: ${clientsMissingRequired} მომხმარებელს და ${appointmentsMissingRequired} ჩანაწერს.`,
+      summaryKa: missingFieldsSummary,
       metrics: {
         totalClients: clients.length,
         totalAppointments: appointments.length,
-        clientsMissingRequired,
+        clientsMissingCritical,
+        clientsMissingOptionalAddress,
         appointmentsMissingRequired,
       },
     },
@@ -550,7 +598,9 @@ function runDataIntegrityChecks(
 }
 
 /**
- * 3. Read-only Render Backend checks (/health, Telegram config, Brevo email, WhatsApp Avatar API)
+ * 3. Read-only Render Backend checks — each service is checked INDEPENDENTLY!
+ * Never cascades a /health 404 into false failures on Telegram, Brevo, or WhatsApp Avatar.
+ * Always reports exact checked endpoint path (strictly WITHOUT API keys, tokens, or phone numbers).
  */
 async function runBackendChecks(params: {
   settings: UserSettings;
@@ -559,173 +609,25 @@ async function runBackendChecks(params: {
   adminEmailRecipientCount: number;
 }): Promise<DiagnosticCheckResult[]> {
   const { settings, telegramConfig, emailNotificationsEnabled, adminEmailRecipientCount } = params;
-  const checks: DiagnosticCheckResult[] = [];
   const baseUrl = resolveTelegramApiBase(settings.waAvatarApiUrl);
+  const emailBaseUrl = resolveEmailApiBase(settings.waAvatarApiUrl);
   const apiKey = resolveEmailApiKey(settings.waAvatarApiKey);
   const waCustomUrl = normalizeWaAvatarApiUrl(settings.waAvatarApiUrl);
   const waBaseUrl = waCustomUrl || baseUrl;
 
-  // 3a. /health wakeup ping & latency
-  let healthReachable = false;
-  let healthHttpStatus: number | null = null;
-  let healthData: HealthCheckPayload | null = null;
+  // 3a. Render Backend reachability: try GET /health, fallback to GET / on HTTP 404
+  const healthProbePromise = (async (): Promise<{
+    check: DiagnosticCheckResult;
+    healthData: HealthCheckPayload | null;
+    serverRespondedHttp: boolean;
+  }> => {
+    const tHealth = nowMs();
+    const healthPathLabel = `GET ${formatSafeEndpointPath(baseUrl, '/health')}`;
+    const rootPathLabel = `GET ${formatSafeEndpointPath(baseUrl, '/')}`;
 
-  const tHealth = nowMs();
-  try {
-    const res = await fetchWithTimeout(
-      `${baseUrl}/health`,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          ...(apiKey ? { 'x-api-key': apiKey } : {}),
-        },
-      },
-      BACKEND_PING_TIMEOUT_MS
-    );
-    const latencyMs = Math.round(nowMs() - tHealth);
-    healthHttpStatus = res.status;
-    healthReachable = res.ok;
-    healthData = (await res.json().catch(() => null)) as HealthCheckPayload | null;
-
-    if (!res.ok) {
-      checks.push({
-        id: 'backend_health',
-        category: 'backend',
-        categoryLabelKa: 'Render სერვერი',
-        titleKa: 'Render Backend (/health)',
-        status: 'fail',
-        latencyMs,
-        summaryKa: `სერვერმა დააბრუნა HTTP ${res.status} (${latencyMs} ms).`,
-        metrics: { httpStatus: res.status, reachable: false },
-      });
-    } else {
-      const slowWakeup = latencyMs > 4500;
-      checks.push({
-        id: 'backend_health',
-        category: 'backend',
-        categoryLabelKa: 'Render სერვერი',
-        titleKa: 'Render Backend (/health)',
-        status: slowWakeup ? 'warn' : 'ok',
-        latencyMs,
-        summaryKa: slowWakeup
-          ? `სერვერი გაიღვიძა და უპასუხა HTTP ${res.status} (${latencyMs} ms — ცივი სტარტის დაყოვნება).`
-          : `სერვერი აქტიურია (HTTP ${res.status}, ${latencyMs} ms).`,
-        metrics: {
-          httpStatus: res.status,
-          reachable: true,
-          coldStartSlow: slowWakeup,
-        },
-      });
-    }
-  } catch (err) {
-    const latencyMs = Math.round(nowMs() - tHealth);
-    const timedOut = isTimeoutError(err);
-    const errText = sanitizeLogText(err instanceof Error ? err.message : String(err));
-    checks.push({
-      id: 'backend_health',
-      category: 'backend',
-      categoryLabelKa: 'Render სერვერი',
-      titleKa: 'Render Backend (/health)',
-      status: 'fail',
-      latencyMs,
-      summaryKa: timedOut
-        ? `სერვერის პინგის დრო ამოიწურა (${Math.round(BACKEND_PING_TIMEOUT_MS / 1000)} წმ — შესაძლოა სერვერი გათიშულია ან ძალიან ნელა იღვიძებს).`
-        : `სერვერთან კავშირი ვერ დამყარდა: ${errText.slice(0, 140)}`,
-      metrics: { reachable: false, timedOut },
-    });
-  }
-
-  // 3b. Telegram bot configuration status (read-only, NEVER exposes botToken or chatIds)
-  const tTg = nowMs();
-  let tgEnabled = Boolean(telegramConfig?.enabled);
-  let tgHasToken = Boolean(telegramConfig?.botToken?.trim());
-  let tgActiveRecipients = Array.isArray(telegramConfig?.recipients)
-    ? telegramConfig.recipients.filter((r) => r.enabled && String(r.chatId || '').trim()).length
-    : Array.isArray(telegramConfig?.chatIds)
-      ? telegramConfig.chatIds.filter((id) => String(id || '').trim()).length
-      : 0;
-  let tgDocReadable = Boolean(telegramConfig);
-
-  try {
-    const { db } = getFirebaseInstances();
-    if (db) {
-      const snap = await getDoc(doc(db, 'config', 'telegram'));
-      if (snap.exists()) {
-        tgDocReadable = true;
-        const raw = snap.data() as Partial<TelegramConfig>;
-        tgEnabled = raw.enabled === true;
-        tgHasToken = Boolean(typeof raw.botToken === 'string' && raw.botToken.trim().length > 10);
-        if (Array.isArray(raw.recipients) && raw.recipients.length > 0) {
-          tgActiveRecipients = raw.recipients.filter(
-            (r) => r && r.enabled && String(r.chatId || '').trim().length > 0
-          ).length;
-        } else if (Array.isArray(raw.chatIds)) {
-          tgActiveRecipients = raw.chatIds.filter((id) => String(id || '').trim().length > 0).length;
-        }
-      }
-    }
-  } catch {
-    // Keep in-memory state if direct read fails
-  }
-
-  const tgHealthFlag = resolveOptionalBool(healthData?.telegramConfigured ?? healthData?.telegram);
-  const lastTgStatus = loadLocalLastTelegramStatus();
-  const tgLatencyMs = Math.round(nowMs() - tTg);
-
-  let tgStatus: DiagnosticStatus = 'ok';
-  let tgSummary = '';
-  if (!healthReachable) {
-    tgStatus = 'fail';
-    tgSummary = 'Render სერვერი მიუწვდომელია — Telegram შეტყობინებები ვერ გაიგზავნება.';
-  } else if (!tgEnabled) {
-    tgStatus = 'warn';
-    tgSummary = `Telegram შეტყობინებები გამორთულია პარამეტრებში (მიმღებები: ${tgActiveRecipients}).`;
-  } else if (!tgHasToken && tgHealthFlag !== true) {
-    tgStatus = 'fail';
-    tgSummary = 'Telegram ჩართულია, მაგრამ Bot Token არ არის შევსებული.';
-  } else if (tgActiveRecipients === 0) {
-    tgStatus = 'warn';
-    tgSummary = 'Telegram ბოტი კონფიგურირებულია, მაგრამ აქტიური მიმღები (Chat ID) 0-ია.';
-  } else if (lastTgStatus && !lastTgStatus.ok) {
-    tgStatus = 'warn';
-    tgSummary = `კონფიგურაცია სრულია (${tgActiveRecipients} მიმღები), მაგრამ ბოლო გაგზავნა დასრულდა შეცდომით (${sanitizeLogText(lastTgStatus.reason).slice(0, 80)}).`;
-  } else {
-    tgStatus = 'ok';
-    tgSummary = `Telegram ბოტი გამართულია · ჩართულია · აქტიური მიმღებები: ${tgActiveRecipients}.`;
-  }
-
-  checks.push({
-    id: 'backend_telegram',
-    category: 'backend',
-    categoryLabelKa: 'Render სერვერი',
-    titleKa: 'Telegram ბოტის კონფიგურაცია',
-    status: tgStatus,
-    latencyMs: tgLatencyMs,
-    summaryKa: tgSummary,
-    metrics: {
-      enabled: tgEnabled,
-      configReadable: tgDocReadable,
-      botTokenConfigured: tgHasToken || tgHealthFlag === true,
-      activeRecipients: tgActiveRecipients,
-      lastDeliveryOk: lastTgStatus ? lastTgStatus.ok : null,
-    },
-  });
-
-  // 3c. Brevo email endpoint status (strictly read-only — NEVER sends an email!)
-  const emailBaseUrl = resolveEmailApiBase(settings.waAvatarApiUrl);
-  const brevoHealthFlag = resolveOptionalBool(
-    healthData?.brevoConfigured ?? healthData?.emailConfigured ?? healthData?.brevo ?? healthData?.email
-  );
-  const lastEmailStatus = loadLocalLastEmailStatus();
-  const tEmail = nowMs();
-  let emailEndpointStatus: number | null = null;
-  let emailEndpointReachable = healthReachable;
-
-  if (healthReachable) {
     try {
-      const probeRes = await fetchWithTimeout(
-        `${emailBaseUrl}/email/status`,
+      const res = await fetchWithTimeout(
+        `${baseUrl}/health`,
         {
           method: 'GET',
           headers: {
@@ -733,140 +635,444 @@ async function runBackendChecks(params: {
             ...(apiKey ? { 'x-api-key': apiKey } : {}),
           },
         },
-        SUB_PROBE_TIMEOUT_MS
+        BACKEND_PING_TIMEOUT_MS
       );
-      emailEndpointStatus = probeRes.status;
-      if (probeRes.ok) {
-        emailEndpointReachable = true;
-      } else if (probeRes.status === 404 || probeRes.status === 405) {
-        // Companion server may expose POST /email/notify without GET /email/status; server itself is reachable via /health
-        emailEndpointReachable = healthReachable;
-      } else if (probeRes.status === 401 || probeRes.status === 403) {
-        emailEndpointReachable = false;
+      const latencyMs = Math.round(nowMs() - tHealth);
+
+      if (res.ok) {
+        const healthData = (await res.json().catch(() => null)) as HealthCheckPayload | null;
+        const slowWakeup = latencyMs > 4500;
+        return {
+          check: {
+            id: 'backend_health',
+            category: 'backend',
+            categoryLabelKa: 'Render სერვერი',
+            titleKa: 'Render Backend ხელმისაწვდომობა',
+            status: slowWakeup ? 'warn' : 'ok',
+            latencyMs,
+            summaryKa: slowWakeup
+              ? `${healthPathLabel} → HTTP ${res.status} (${latencyMs} ms — ცივი სტარტის დაყოვნება).`
+              : `${healthPathLabel} → HTTP ${res.status} (${latencyMs} ms). სერვერი აქტიურია.`,
+            metrics: {
+              checkedEndpoint: healthPathLabel,
+              httpStatus: res.status,
+              reachable: true,
+              coldStartSlow: slowWakeup,
+            },
+          },
+          healthData,
+          serverRespondedHttp: true,
+        };
       }
-    } catch {
-      // Fall back to /health reachability
-      emailEndpointReachable = healthReachable;
-    }
-  }
-  const emailLatencyMs = Math.round(nowMs() - tEmail);
 
-  let brevoStatus: DiagnosticStatus = 'ok';
-  let brevoSummary = '';
-  if (!healthReachable) {
-    brevoStatus = 'fail';
-    brevoSummary = 'Render სერვერი მიუწვდომელია — Brevo იმეილები ვერ გაიგზავნება.';
-  } else if (emailEndpointStatus === 401 || emailEndpointStatus === 403) {
-    brevoStatus = 'fail';
-    brevoSummary = `იმეილ ენდპოინტმა უარყო ავტორიზაცია (HTTP ${emailEndpointStatus}) — შეამოწმეთ სერვერის API გასაღები.`;
-  } else if (brevoHealthFlag === false) {
-    brevoStatus = 'fail';
-    brevoSummary = 'სერვერზე Brevo API გასაღები არ არის კონფიგურირებული.';
-  } else if (!emailNotificationsEnabled) {
-    brevoStatus = 'warn';
-    brevoSummary = 'იმეილ შეტყობინებები გამორთულია პარამეტრებში.';
-  } else if (adminEmailRecipientCount === 0) {
-    brevoStatus = 'warn';
-    brevoSummary = 'იმეილ სერვისი ხელმისაწვდომია, მაგრამ ადმინის მიმღები მისამართები ცარიელია (0).';
-  } else if (lastEmailStatus && lastEmailStatus.status === 'error') {
-    brevoStatus = 'warn';
-    brevoSummary = `ენდპოინტი ხელმისაწვდომია (${adminEmailRecipientCount} ადმინ მიმღები), მაგრამ ბოლო გაგზავნაზე დაფიქსირდა შეცდომა (${sanitizeLogText(lastEmailStatus.reason).slice(0, 80)}).`;
-  } else {
-    brevoStatus = 'ok';
-    brevoSummary = `Brevo იმეილ ენდპოინტი მზად არის · ჩართულია · ადმინ მიმღებები: ${adminEmailRecipientCount}.`;
-  }
+      if (res.status === 404) {
+        // /health route is not defined on this companion server — probe root / independently
+        let rootStatus: number | null = null;
+        let rootOk = false;
+        try {
+          const rootRes = await fetchWithTimeout(
+            `${baseUrl}/`,
+            {
+              method: 'GET',
+              headers: {
+                Accept: 'application/json, text/plain, */*',
+                ...(apiKey ? { 'x-api-key': apiKey } : {}),
+              },
+            },
+            SUB_PROBE_TIMEOUT_MS
+          );
+          rootStatus = rootRes.status;
+          rootOk = rootRes.ok;
+        } catch {
+          rootStatus = null;
+        }
 
-  checks.push({
-    id: 'backend_brevo',
-    category: 'backend',
-    categoryLabelKa: 'Render სერვერი',
-    titleKa: 'Brevo იმეილ სერვისი',
-    status: brevoStatus,
-    latencyMs: emailLatencyMs,
-    summaryKa: brevoSummary,
-    metrics: {
-      endpointReachable: emailEndpointReachable,
-      probeHttpStatus: emailEndpointStatus ?? healthHttpStatus,
-      enabled: emailNotificationsEnabled,
-      adminRecipientsCount: adminEmailRecipientCount,
-      brevoConfiguredFlag: brevoHealthFlag,
-      lastEmailStatus: lastEmailStatus ? lastEmailStatus.status : null,
-    },
-  });
+        const totalLatencyMs = Math.round(nowMs() - tHealth);
+        const checkedEndpoints = `${healthPathLabel} (404), ${rootPathLabel} (${rootStatus ?? 'err'})`;
 
-  // 3d. WhatsApp Avatar API reachability (read-only — never queries any real customer phone)
-  const tWa = nowMs();
-  let waReachable = false;
-  let waReadyFlag = resolveOptionalBool(
-    healthData?.whatsappReady ?? healthData?.whatsappConnected ?? healthData?.whatsapp ?? healthData?.ready
-  );
-  let waHttpStatus: number | null = null;
+        // If root / returns 2xx, server is alive with root route -> warn (not fail!) because /health isn't present
+        // Even if root / also returns 404/405, Render Express replied over HTTP -> warn (not fail!), services tested independently
+        const isServerError = rootStatus !== null && rootStatus >= 500;
+        return {
+          check: {
+            id: 'backend_health',
+            category: 'backend',
+            categoryLabelKa: 'Render სერვერი',
+            titleKa: 'Render Backend ხელმისაწვდომობა',
+            status: isServerError ? 'fail' : 'warn',
+            latencyMs: totalLatencyMs,
+            summaryKa: isServerError
+              ? `${healthPathLabel} → HTTP 404; ${rootPathLabel} → HTTP ${rootStatus} (${totalLatencyMs} ms) — სერვერული შეცდომა.`
+              : rootOk
+                ? `${healthPathLabel} → HTTP 404, მაგრამ ${rootPathLabel} აქტიურია (HTTP ${rootStatus}, ${totalLatencyMs} ms). სერვისები შემოწმებულია დამოუკიდებლად.`
+                : `Render სერვერი ჩართულია (${totalLatencyMs} ms), მაგრამ /health ენდპოინტი არ არის განსაზღვრული (${checkedEndpoints}). სერვისები შემოწმებულია დამოუკიდებლად.`,
+            metrics: {
+              checkedEndpoint: checkedEndpoints,
+              httpStatus: rootStatus ?? res.status,
+              healthHttpStatus: res.status,
+              rootHttpStatus: rootStatus,
+              reachable: !isServerError,
+            },
+          },
+          healthData: null,
+          serverRespondedHttp: !isServerError,
+        };
+      }
 
-  try {
-    const waProbeRes = await fetchWithTimeout(
-      `${waBaseUrl}/status`,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          ...(apiKey ? { 'x-api-key': apiKey } : {}),
+      const isServerFailure = res.status >= 500;
+      return {
+        check: {
+          id: 'backend_health',
+          category: 'backend',
+          categoryLabelKa: 'Render სერვერი',
+          titleKa: 'Render Backend ხელმისაწვდომობა',
+          status: isServerFailure ? 'fail' : 'warn',
+          latencyMs,
+          summaryKa: `${healthPathLabel} → HTTP ${res.status} (${latencyMs} ms).`,
+          metrics: {
+            checkedEndpoint: healthPathLabel,
+            httpStatus: res.status,
+            reachable: !isServerFailure,
+          },
         },
-      },
-      SUB_PROBE_TIMEOUT_MS
-    );
-    waHttpStatus = waProbeRes.status;
-    if (waProbeRes.ok) {
-      waReachable = true;
-      const waJson = (await waProbeRes.json().catch(() => null)) as Record<string, unknown> | null;
-      const parsedFlag = resolveOptionalBool(
-        waJson?.ready ?? waJson?.connected ?? waJson?.authenticated ?? waJson?.whatsapp
-      );
-      if (parsedFlag !== null) {
-        waReadyFlag = parsedFlag;
-      }
-    } else if (waProbeRes.status === 404) {
-      // Same Render host without /status — fall back to /health result
-      waReachable = waBaseUrl === baseUrl ? healthReachable : false;
+        healthData: null,
+        serverRespondedHttp: !isServerFailure,
+      };
+    } catch (err) {
+      const latencyMs = Math.round(nowMs() - tHealth);
+      const timedOut = isTimeoutError(err);
+      const errText = sanitizeLogText(err instanceof Error ? err.message : String(err));
+      return {
+        check: {
+          id: 'backend_health',
+          category: 'backend',
+          categoryLabelKa: 'Render სერვერი',
+          titleKa: 'Render Backend ხელმისაწვდომობა',
+          status: 'fail',
+          latencyMs,
+          summaryKa: timedOut
+            ? `${healthPathLabel} — პინგის დრო ამოიწურა (${Math.round(BACKEND_PING_TIMEOUT_MS / 1000)} წმ).`
+            : `${healthPathLabel} — კავშირი ვერ დამყარდა: ${errText.slice(0, 120)}`,
+          metrics: {
+            checkedEndpoint: healthPathLabel,
+            reachable: false,
+            timedOut,
+          },
+        },
+        healthData: null,
+        serverRespondedHttp: false,
+      };
     }
-  } catch {
-    waReachable = waBaseUrl === baseUrl ? healthReachable : false;
-  }
+  })();
 
-  const waLatencyMs = Math.round(nowMs() - tWa);
-  let waStatus: DiagnosticStatus = 'ok';
-  let waSummary = '';
+  // Wait for health probe first so Render wakes up once before independent service probes run in parallel
+  const healthResult = await healthProbePromise;
+  const { healthData, serverRespondedHttp } = healthResult;
 
-  if (!waReachable) {
-    waStatus = 'fail';
-    waSummary = `WhatsApp Avatar API მიუწვდომელია (${waHttpStatus ? `HTTP ${waHttpStatus}` : 'კავშირის შეცდომა'}).`;
-  } else if (waReadyFlag === false) {
-    waStatus = 'warn';
-    waSummary = `WhatsApp Avatar API სერვერი ჩართულია (${waLatencyMs} ms), მაგრამ WhatsApp სესია არ არის დაკავშირებული (საჭიროა QR სკანირება).`;
-  } else if (waReadyFlag === true) {
-    waStatus = 'ok';
-    waSummary = `WhatsApp Avatar API აქტიურია და სესია დაკავშირებულია (${waLatencyMs} ms).`;
-  } else {
-    waStatus = 'ok';
-    waSummary = `WhatsApp Avatar API სერვერი ხელმისაწვდომია (${waLatencyMs} ms).`;
-  }
+  // Run Telegram, Brevo Email, and WhatsApp Avatar checks completely INDEPENDENTLY in parallel!
+  const [telegramCheck, brevoCheck, whatsappCheck] = await Promise.all([
+    // 3b. Telegram bot config + independent OPTIONS /telegram/notify probe (NEVER sends a real message!)
+    (async (): Promise<DiagnosticCheckResult> => {
+      const tTg = nowMs();
+      const tgEndpointLabel = `OPTIONS ${formatSafeEndpointPath(baseUrl, '/telegram/notify')}`;
 
-  checks.push({
-    id: 'backend_whatsapp',
-    category: 'backend',
-    categoryLabelKa: 'Render სერვერი',
-    titleKa: 'WhatsApp Avatar API ხელმისაწვდომობა',
-    status: waStatus,
-    latencyMs: waLatencyMs,
-    summaryKa: waSummary,
-    metrics: {
-      reachable: waReachable,
-      sessionReady: waReadyFlag,
-      httpStatus: waHttpStatus ?? healthHttpStatus,
-      customUrlConfigured: Boolean(waCustomUrl),
-    },
-  });
+      let tgEnabled = Boolean(telegramConfig?.enabled);
+      let tgHasToken = Boolean(telegramConfig?.botToken?.trim());
+      let tgActiveRecipients = Array.isArray(telegramConfig?.recipients)
+        ? telegramConfig.recipients.filter((r) => r.enabled && String(r.chatId || '').trim()).length
+        : Array.isArray(telegramConfig?.chatIds)
+          ? telegramConfig.chatIds.filter((id) => String(id || '').trim()).length
+          : 0;
+      let tgDocReadable = Boolean(telegramConfig);
 
-  return checks;
+      const readConfigPromise = (async () => {
+        try {
+          const { db } = getFirebaseInstances();
+          if (db) {
+            const snap = await getDoc(doc(db, 'config', 'telegram'));
+            if (snap.exists()) {
+              tgDocReadable = true;
+              const raw = snap.data() as Partial<TelegramConfig>;
+              tgEnabled = raw.enabled === true;
+              tgHasToken = Boolean(typeof raw.botToken === 'string' && raw.botToken.trim().length > 10);
+              if (Array.isArray(raw.recipients) && raw.recipients.length > 0) {
+                tgActiveRecipients = raw.recipients.filter(
+                  (r) => r && r.enabled && String(r.chatId || '').trim().length > 0
+                ).length;
+              } else if (Array.isArray(raw.chatIds)) {
+                tgActiveRecipients = raw.chatIds.filter((id) => String(id || '').trim().length > 0).length;
+              }
+            }
+          }
+        } catch {
+          // Keep in-memory state if direct read fails
+        }
+      })();
+
+      let tgProbeStatus: number | null = null;
+      let tgProbeReachable = false;
+      let tgProbeError = '';
+      const probeEndpointPromise = (async () => {
+        try {
+          const res = await fetchWithTimeout(
+            `${baseUrl}/telegram/notify`,
+            {
+              method: 'OPTIONS',
+              headers: {
+                Accept: 'application/json',
+              },
+            },
+            SUB_PROBE_TIMEOUT_MS
+          );
+          tgProbeStatus = res.status;
+          tgProbeReachable = res.status < 500 && res.status !== 404;
+        } catch (err) {
+          tgProbeError = sanitizeLogText(err instanceof Error ? err.message : String(err));
+          tgProbeReachable = false;
+        }
+      })();
+
+      await Promise.all([readConfigPromise, probeEndpointPromise]);
+
+      const tgHealthFlag = resolveOptionalBool(healthData?.telegramConfigured ?? healthData?.telegram);
+      const lastTgStatus = loadLocalLastTelegramStatus();
+      const tgLatencyMs = Math.round(nowMs() - tTg);
+      const endpointOk = tgProbeReachable || (tgProbeStatus === null && serverRespondedHttp);
+
+      let tgStatus: DiagnosticStatus = 'ok';
+      let tgSummary = '';
+
+      if (tgProbeStatus !== null && tgProbeStatus >= 500) {
+        tgStatus = 'fail';
+        tgSummary = `${tgEndpointLabel} → HTTP ${tgProbeStatus} — სერვერის შეცდომა.`;
+      } else if (tgProbeStatus === 404) {
+        tgStatus = 'fail';
+        tgSummary = `${tgEndpointLabel} → HTTP 404 — Telegram მარშრუტი ვერ მოიძებნა.`;
+      } else if (!endpointOk) {
+        tgStatus = 'fail';
+        tgSummary = `${tgEndpointLabel} — კავშირი ვერ დამყარდა${tgProbeError ? ` (${tgProbeError.slice(0, 90)})` : ''}.`;
+      } else if (!tgEnabled) {
+        tgStatus = 'warn';
+        tgSummary = `Telegram გამორთულია პარამეტრებში (მიმღებები: ${tgActiveRecipients}) · ${tgEndpointLabel} → ${tgProbeStatus ? `HTTP ${tgProbeStatus}` : 'სერვერი აქტიურია'}.`;
+      } else if (!tgHasToken && tgHealthFlag !== true) {
+        tgStatus = 'fail';
+        tgSummary = `Telegram ჩართულია, მაგრამ Bot Token არ არის შევსებული (${tgEndpointLabel}).`;
+      } else if (tgActiveRecipients === 0) {
+        tgStatus = 'warn';
+        tgSummary = `Telegram ბოტი კონფიგურირებულია (${tgEndpointLabel}), მაგრამ აქტიური მიმღები (Chat ID) 0-ია.`;
+      } else if (lastTgStatus && !lastTgStatus.ok) {
+        tgStatus = 'warn';
+        tgSummary = `${tgEndpointLabel} → ${tgProbeStatus ? `HTTP ${tgProbeStatus}` : 'OK'} (${tgActiveRecipients} მიმღები), მაგრამ ბოლო გაგზავნა დასრულდა შეცდომით (${sanitizeLogText(lastTgStatus.reason).slice(0, 80)}).`;
+      } else {
+        tgStatus = 'ok';
+        tgSummary = `Telegram ბოტი გამართულია · ${tgEndpointLabel} → ${tgProbeStatus ? `HTTP ${tgProbeStatus}` : 'OK'} · აქტიური მიმღებები: ${tgActiveRecipients}.`;
+      }
+
+      return {
+        id: 'backend_telegram',
+        category: 'backend',
+        categoryLabelKa: 'Render სერვერი',
+        titleKa: 'Telegram ბოტი და /telegram/notify',
+        status: tgStatus,
+        latencyMs: tgLatencyMs,
+        summaryKa: tgSummary,
+        metrics: {
+          checkedEndpoint: tgEndpointLabel,
+          probeHttpStatus: tgProbeStatus,
+          endpointReachable: endpointOk,
+          enabled: tgEnabled,
+          configReadable: tgDocReadable,
+          botTokenConfigured: tgHasToken || tgHealthFlag === true,
+          activeRecipients: tgActiveRecipients,
+          lastDeliveryOk: lastTgStatus ? lastTgStatus.ok : null,
+        },
+      };
+    })(),
+
+    // 3c. Brevo email service — independent OPTIONS /email/notify probe (NEVER sends an email!)
+    (async (): Promise<DiagnosticCheckResult> => {
+      const tEmail = nowMs();
+      const emailEndpointLabel = `OPTIONS ${formatSafeEndpointPath(emailBaseUrl, '/email/notify')}`;
+      const brevoHealthFlag = resolveOptionalBool(
+        healthData?.brevoConfigured ?? healthData?.emailConfigured ?? healthData?.brevo ?? healthData?.email
+      );
+      const lastEmailStatus = loadLocalLastEmailStatus();
+
+      let emailProbeStatus: number | null = null;
+      let emailProbeReachable = false;
+      let emailProbeError = '';
+
+      try {
+        const probeRes = await fetchWithTimeout(
+          `${emailBaseUrl}/email/notify`,
+          {
+            method: 'OPTIONS',
+            headers: {
+              Accept: 'application/json',
+            },
+          },
+          SUB_PROBE_TIMEOUT_MS
+        );
+        emailProbeStatus = probeRes.status;
+        emailProbeReachable =
+          probeRes.status < 500 &&
+          probeRes.status !== 404 &&
+          probeRes.status !== 401 &&
+          probeRes.status !== 403;
+      } catch (err) {
+        emailProbeError = sanitizeLogText(err instanceof Error ? err.message : String(err));
+        emailProbeReachable = false;
+      }
+
+      const emailLatencyMs = Math.round(nowMs() - tEmail);
+      const endpointOk = emailProbeReachable || (emailProbeStatus === null && serverRespondedHttp);
+
+      let brevoStatus: DiagnosticStatus = 'ok';
+      let brevoSummary = '';
+
+      if (emailProbeStatus === 401 || emailProbeStatus === 403) {
+        brevoStatus = 'fail';
+        brevoSummary = `${emailEndpointLabel} → HTTP ${emailProbeStatus} — ავტორიზაცია უარყოფილია.`;
+      } else if (emailProbeStatus === 404) {
+        brevoStatus = 'fail';
+        brevoSummary = `${emailEndpointLabel} → HTTP 404 — იმეილ მარშრუტი ვერ მოიძებნა.`;
+      } else if (emailProbeStatus !== null && emailProbeStatus >= 500) {
+        brevoStatus = 'fail';
+        brevoSummary = `${emailEndpointLabel} → HTTP ${emailProbeStatus} — სერვერული შეცდომა.`;
+      } else if (!endpointOk) {
+        brevoStatus = 'fail';
+        brevoSummary = `${emailEndpointLabel} — კავშირი ვერ დამყარდა${emailProbeError ? ` (${emailProbeError.slice(0, 90)})` : ''}.`;
+      } else if (brevoHealthFlag === false) {
+        brevoStatus = 'fail';
+        brevoSummary = `სერვერზე Brevo API გასაღები არ არის კონფიგურირებული (${emailEndpointLabel}).`;
+      } else if (!emailNotificationsEnabled) {
+        brevoStatus = 'warn';
+        brevoSummary = `იმეილ შეტყობინებები გამორთულია პარამეტრებში · ${emailEndpointLabel} → ${emailProbeStatus ? `HTTP ${emailProbeStatus}` : 'OK'}.`;
+      } else if (adminEmailRecipientCount === 0) {
+        brevoStatus = 'warn';
+        brevoSummary = `${emailEndpointLabel} → ${emailProbeStatus ? `HTTP ${emailProbeStatus}` : 'OK'}, მაგრამ ადმინის მიმღები მისამართები ცარიელია (0).`;
+      } else if (lastEmailStatus && lastEmailStatus.status === 'error') {
+        brevoStatus = 'warn';
+        brevoSummary = `${emailEndpointLabel} → ${emailProbeStatus ? `HTTP ${emailProbeStatus}` : 'OK'} (${adminEmailRecipientCount} ადმინ მიმღები), მაგრამ ბოლო გაგზავნაზე დაფიქსირდა შეცდომა (${sanitizeLogText(lastEmailStatus.reason).slice(0, 80)}).`;
+      } else {
+        brevoStatus = 'ok';
+        brevoSummary = `Brevo იმეილ სერვისი მზად არის · ${emailEndpointLabel} → ${emailProbeStatus ? `HTTP ${emailProbeStatus}` : 'OK'} · ადმინ მიმღებები: ${adminEmailRecipientCount}.`;
+      }
+
+      return {
+        id: 'backend_brevo',
+        category: 'backend',
+        categoryLabelKa: 'Render სერვერი',
+        titleKa: 'Brevo იმეილ სერვისი (/email/notify)',
+        status: brevoStatus,
+        latencyMs: emailLatencyMs,
+        summaryKa: brevoSummary,
+        metrics: {
+          checkedEndpoint: emailEndpointLabel,
+          endpointReachable: endpointOk,
+          probeHttpStatus: emailProbeStatus,
+          enabled: emailNotificationsEnabled,
+          adminRecipientsCount: adminEmailRecipientCount,
+          brevoConfiguredFlag: brevoHealthFlag,
+          lastEmailStatus: lastEmailStatus ? lastEmailStatus.status : null,
+        },
+      };
+    })(),
+
+    // 3d. WhatsApp Avatar API — independent GET /avatar probe (NO phone param -> ZERO PII!)
+    (async (): Promise<DiagnosticCheckResult> => {
+      const tWa = nowMs();
+      const waEndpointLabel = `GET ${formatSafeEndpointPath(waBaseUrl, '/avatar')}`;
+      let waHttpStatus: number | null = null;
+      let waErrorText = '';
+      let waBodyHint = '';
+
+      try {
+        const waProbeRes = await fetchWithTimeout(
+          `${waBaseUrl}/avatar`,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              ...(apiKey ? { 'x-api-key': apiKey } : {}),
+            },
+          },
+          SUB_PROBE_TIMEOUT_MS
+        );
+        waHttpStatus = waProbeRes.status;
+        const contentType = waProbeRes.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const json = (await waProbeRes.json().catch(() => null)) as Record<string, unknown> | null;
+          const rawMsg = String(json?.error || json?.message || json?.status || '').trim();
+          waBodyHint = sanitizeLogText(rawMsg).slice(0, 100);
+        }
+      } catch (err) {
+        waErrorText = sanitizeLogText(err instanceof Error ? err.message : String(err));
+      }
+
+      const waLatencyMs = Math.round(nowMs() - tWa);
+      let waStatus: DiagnosticStatus = 'ok';
+      let waSummary = '';
+      let waReachable = false;
+      let waSessionReady: boolean | null = resolveOptionalBool(
+        healthData?.whatsappReady ?? healthData?.whatsappConnected ?? healthData?.whatsapp ?? healthData?.ready
+      );
+
+      if (waHttpStatus === 200 || waHttpStatus === 400) {
+        // HTTP 400 on GET /avatar without ?phone proves route exists and x-api-key is valid!
+        waReachable = true;
+        waStatus = waSessionReady === false ? 'warn' : 'ok';
+        waSummary =
+          waSessionReady === false
+            ? `${waEndpointLabel} → HTTP ${waHttpStatus} (${waLatencyMs} ms) — სერვერი ჩართულია, მაგრამ WhatsApp სესია არ არის დაკავშირებული (საჭიროა QR სკანირება).`
+            : `${waEndpointLabel} → HTTP ${waHttpStatus} (${waLatencyMs} ms) — WhatsApp Avatar ენდპოინტი აქტიურია (ტესტი პირადი ნომრის გარეშე).`;
+      } else if (waHttpStatus === 503) {
+        waReachable = true;
+        waSessionReady = false;
+        waStatus = 'warn';
+        waSummary = `${waEndpointLabel} → HTTP 503 (${waLatencyMs} ms) — სერვერი ჩართულია, მაგრამ WhatsApp სესია არ არის დაკავშირებული (საჭიროა QR სკანირება).`;
+      } else if (waHttpStatus === 401 || waHttpStatus === 403) {
+        waReachable = false;
+        waStatus = 'fail';
+        waSummary = `${waEndpointLabel} → HTTP ${waHttpStatus} (${waLatencyMs} ms) — API გასაღები (x-api-key) უარყოფილია.`;
+      } else if (waHttpStatus === 404) {
+        // If server returned structured avatar/phone not-found JSON, route exists; otherwise route missing
+        const isAvatarNotFound = /phone|avatar|not[_\s-]?found|whatsapp/i.test(waBodyHint);
+        waReachable = isAvatarNotFound;
+        waStatus = isAvatarNotFound ? 'ok' : 'warn';
+        waSummary = isAvatarNotFound
+          ? `${waEndpointLabel} → HTTP 404 (${waLatencyMs} ms, ${waBodyHint}) — WhatsApp Avatar ენდპოინტი აქტიურია.`
+          : `${waEndpointLabel} → HTTP 404 (${waLatencyMs} ms) — სერვერზე /avatar მარშრუტი არ მოიძებნა.`;
+      } else if (waHttpStatus !== null && waHttpStatus >= 500) {
+        waReachable = false;
+        waStatus = 'fail';
+        waSummary = `${waEndpointLabel} → HTTP ${waHttpStatus} (${waLatencyMs} ms) — სერვერული შეცდომა.`;
+      } else {
+        waReachable = false;
+        waStatus = 'fail';
+        waSummary = `${waEndpointLabel} — კავშირი ვერ დამყარდა${waErrorText ? ` (${waErrorText.slice(0, 100)})` : ''}.`;
+      }
+
+      return {
+        id: 'backend_whatsapp',
+        category: 'backend',
+        categoryLabelKa: 'Render სერვერი',
+        titleKa: 'WhatsApp Avatar API (/avatar)',
+        status: waStatus,
+        latencyMs: waLatencyMs,
+        summaryKa: waSummary,
+        metrics: {
+          checkedEndpoint: waEndpointLabel,
+          reachable: waReachable,
+          sessionReady: waSessionReady,
+          httpStatus: waHttpStatus,
+          customUrlConfigured: Boolean(waCustomUrl),
+        },
+      };
+    })(),
+  ]);
+
+  return [healthResult.check, telegramCheck, brevoCheck, whatsappCheck];
 }
 
 /**
@@ -977,7 +1183,6 @@ async function runGeminiLivePing(params: {
         rawErr?.error?.message || rawErr?.error?.status || response.statusText || `HTTP ${response.status}`
       );
 
-      // Auth / billing failures won't be fixed by trying another model
       if (response.status === 401 || response.status === 402 || response.status === 403) {
         break;
       }
@@ -1022,13 +1227,13 @@ function runRuntimeCheck(
 
   if (!env.online) {
     status = 'fail';
-    summaryKa = `მოწყობილობა ოფლაინ რეჟიმშია · ${env.platformLabelKa} · v${env.appVersion} · ეკრანი ${env.viewport}.`;
+    summaryKa = `მოწყობილობა ოფლაინ რეჟიმშია · ${env.deviceLabel} · v${env.appVersion} · ეკრანი ${env.viewport}.`;
   } else if (runtimeErrors.length > 0) {
     status = 'warn';
-    summaryKa = `${env.platformLabelKa} · v${env.appVersion} · ეკრანი ${env.viewport} · safe-area-bottom: ${env.safeAreaBottomPx}px · დაფიქსირებულია ${runtimeErrors.length} სისტემური შეცდომა ბუფერში.`;
+    summaryKa = `${env.deviceLabel} (${env.platformLabelKa}) · v${env.appVersion} · ეკრანი ${env.viewport} · safe-area-bottom: ${env.safeAreaBottomPx}px · დაფიქსირებულია ${runtimeErrors.length} სისტემური შეცდომა ბუფერში.`;
   } else {
     status = 'ok';
-    summaryKa = `${env.platformLabelKa} · v${env.appVersion} · ეკრანი ${env.viewport} · safe-area-bottom: ${env.safeAreaBottomPx}px · ინტერნეტი აქტიურია · შეცდომები: 0.`;
+    summaryKa = `${env.deviceLabel} (${env.platformLabelKa}) · v${env.appVersion} · ეკრანი ${env.viewport} · safe-area-bottom: ${env.safeAreaBottomPx}px · ინტერნეტი აქტიურია · შეცდომები: 0.`;
   }
 
   return {
@@ -1041,6 +1246,7 @@ function runRuntimeCheck(
     summaryKa,
     metrics: {
       platform: env.platform,
+      deviceLabel: env.deviceLabel,
       appVersion: env.appVersion,
       viewport: env.viewport,
       safeAreaBottomPx: env.safeAreaBottomPx,
@@ -1103,6 +1309,7 @@ async function requestGeminiDiagnosticOpinion(params: {
     app: 'ეკოNail',
     environment: {
       platform: params.environment.platform,
+      deviceLabel: params.environment.deviceLabel,
       appVersion: params.environment.appVersion,
       viewport: params.environment.viewport,
       safeAreaBottomPx: params.environment.safeAreaBottomPx,
@@ -1173,7 +1380,6 @@ async function requestGeminiDiagnosticOpinion(params: {
 
     if (!rawText) return null;
 
-    // Final safety redaction on model output before displaying/exporting
     return rawText
       .split('\n')
       .map((line) => sanitizeLogText(line))
@@ -1216,7 +1422,7 @@ function buildCompactMarkdownReport(params: {
   const lines: string[] = [
     `# ეკოNail — თვითდიაგნოსტიკის ანგარიში`,
     `- **დრო:** ${generatedAtLabelKa} (${generatedAtIso})`,
-    `- **პლატფორმა:** ${environment.platformLabelKa} · **ვერსია:** v${environment.appVersion}`,
+    `- **მოწყობილობა:** ${environment.deviceLabel} (${environment.platformLabelKa}) · **ვერსია:** v${environment.appVersion}`,
     `- **ეკრანი:** ${environment.viewport} · **safe-area-bottom:** ${environment.safeAreaBottomPx}px · **ონლაინ:** ${environment.online ? 'დიახ' : 'არა'}`,
     `- **შედეგი:** 🔴 ${counts.fail} · 🟡 ${counts.warn} · 🟢 ${counts.ok} (${totalDurationMs} ms)`,
     '',
@@ -1262,6 +1468,216 @@ function buildCompactMarkdownReport(params: {
   );
 
   return lines.join('\n');
+}
+
+/**
+ * Persists the latest strictly sanitized diagnostic snapshot to Firestore (`config/last_diagnostics`)
+ * so Super Admin can run diagnostics on one device (e.g. Tesla) and view/copy the report from another (e.g. phone).
+ * Strictly ZERO API keys, tokens, emails, phone numbers, or customer names.
+ */
+export async function saveLastDiagnosticsReportCloud(
+  report: SelfDiagnosticsReport
+): Promise<boolean> {
+  if (!isFirebaseConfigured()) return false;
+  const { db } = getFirebaseInstances();
+  if (!db) return false;
+
+  try {
+    const cleanDeviceLabel = sanitizeLogText(
+      report.environment.deviceLabel || report.environment.platformLabelKa
+    ).slice(0, 80);
+
+    const payload = {
+      generatedAtIso: sanitizeLogText(report.generatedAtIso).slice(0, 40),
+      generatedAtLabelKa: sanitizeLogText(report.generatedAtLabelKa).slice(0, 60),
+      totalDurationMs: Math.max(0, Math.min(600000, Math.round(report.totalDurationMs || 0))),
+      deviceLabel: cleanDeviceLabel,
+      environment: {
+        platform: report.environment.platform === 'android_apk' ? 'android_apk' : 'web',
+        platformLabelKa: sanitizeLogText(report.environment.platformLabelKa).slice(0, 80),
+        deviceLabel: cleanDeviceLabel,
+        appVersion: sanitizeLogText(report.environment.appVersion).slice(0, 40),
+        viewport: sanitizeLogText(report.environment.viewport).slice(0, 60),
+        safeAreaBottomPx: Math.max(0, Math.min(500, Math.round(report.environment.safeAreaBottomPx || 0))),
+        online: Boolean(report.environment.online),
+      },
+      counts: {
+        ok: Math.max(0, Math.min(100, Math.round(report.counts.ok || 0))),
+        warn: Math.max(0, Math.min(100, Math.round(report.counts.warn || 0))),
+        fail: Math.max(0, Math.min(100, Math.round(report.counts.fail || 0))),
+      },
+      checks: report.checks.slice(0, 25).map((c) => ({
+        id: sanitizeLogText(c.id).slice(0, 64),
+        category: c.category,
+        categoryLabelKa: sanitizeLogText(c.categoryLabelKa).slice(0, 64),
+        titleKa: sanitizeLogText(c.titleKa).slice(0, 120),
+        status: c.status,
+        latencyMs: c.latencyMs === null ? null : Math.max(0, Math.min(600000, Math.round(c.latencyMs))),
+        summaryKa: sanitizeLogText(c.summaryKa).slice(0, 420),
+      })),
+      deterministicVerdict: {
+        critical: report.deterministicVerdict.critical
+          .slice(0, 25)
+          .map((s) => sanitizeLogText(s).slice(0, 320)),
+        improvements: report.deterministicVerdict.improvements
+          .slice(0, 25)
+          .map((s) => sanitizeLogText(s).slice(0, 320)),
+        healthy: report.deterministicVerdict.healthy
+          .slice(0, 25)
+          .map((s) => sanitizeLogText(s).slice(0, 320)),
+      },
+      aiVerdict: report.aiVerdict ? sanitizeLogText(report.aiVerdict).slice(0, 4000) : null,
+      aiVerdictSource: report.aiVerdictSource === 'gemini' ? 'gemini' : 'deterministic',
+      aiVerdictModel: sanitizeLogText(report.aiVerdictModel || '').slice(0, 80),
+      runtimeErrorCount: Math.max(0, Math.min(100, report.runtimeErrors.length)),
+      markdownReport: sanitizeLogText(report.markdownReport).slice(0, 24000),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(doc(db, 'config', 'last_diagnostics'), payload);
+    return true;
+  } catch (err) {
+    console.warn(
+      'Last diagnostics cloud save skipped:',
+      sanitizeLogText(err instanceof Error ? err.message : String(err))
+    );
+    return false;
+  }
+}
+
+/**
+ * Loads the latest saved sanitized diagnostic report from Firestore (`config/last_diagnostics`).
+ * Strictly readable ONLY by Super Admin per Firestore security rules.
+ */
+export async function loadLastDiagnosticsReportCloud(): Promise<SelfDiagnosticsReport | null> {
+  if (!isFirebaseConfigured()) return null;
+  const { db } = getFirebaseInstances();
+  if (!db) return null;
+
+  try {
+    const snap = await getDoc(doc(db, 'config', 'last_diagnostics'));
+    if (!snap.exists()) return null;
+
+    const raw = snap.data() as Record<string, unknown>;
+    const rawEnv = (raw.environment && typeof raw.environment === 'object'
+      ? raw.environment
+      : {}) as Record<string, unknown>;
+    const rawCounts = (raw.counts && typeof raw.counts === 'object'
+      ? raw.counts
+      : {}) as Record<string, unknown>;
+    const rawVerdict = (raw.deterministicVerdict && typeof raw.deterministicVerdict === 'object'
+      ? raw.deterministicVerdict
+      : {}) as Record<string, unknown>;
+
+    const validCategories = new Set<DiagnosticCategory>([
+      'firebase',
+      'integrity',
+      'backend',
+      'gemini',
+      'runtime',
+    ]);
+    const validStatuses = new Set<DiagnosticStatus>(['ok', 'warn', 'fail']);
+
+    const checks: DiagnosticCheckResult[] = Array.isArray(raw.checks)
+      ? raw.checks
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .slice(0, 25)
+          .map((item, idx) => {
+            const cat = validCategories.has(item.category as DiagnosticCategory)
+              ? (item.category as DiagnosticCategory)
+              : 'runtime';
+            const st = validStatuses.has(item.status as DiagnosticStatus)
+              ? (item.status as DiagnosticStatus)
+              : 'warn';
+            return {
+              id: typeof item.id === 'string' && item.id ? item.id : `cloud_check_${idx}`,
+              category: cat,
+              categoryLabelKa: typeof item.categoryLabelKa === 'string' ? item.categoryLabelKa : 'სისტემა',
+              titleKa: typeof item.titleKa === 'string' ? item.titleKa : 'შემოწმება',
+              status: st,
+              latencyMs: typeof item.latencyMs === 'number' && Number.isFinite(item.latencyMs)
+                ? item.latencyMs
+                : null,
+              summaryKa: typeof item.summaryKa === 'string' ? item.summaryKa : '',
+              metrics: {},
+            };
+          })
+      : [];
+
+    const toStringArray = (val: unknown, fallback: string): string[] => {
+      if (!Array.isArray(val)) return [fallback];
+      const cleaned = val.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+      return cleaned.length > 0 ? cleaned : [fallback];
+    };
+
+    const generatedAtIso =
+      typeof raw.generatedAtIso === 'string' && raw.generatedAtIso
+        ? raw.generatedAtIso
+        : new Date().toISOString();
+    const generatedAtLabelKa =
+      typeof raw.generatedAtLabelKa === 'string' && raw.generatedAtLabelKa
+        ? raw.generatedAtLabelKa
+        : formatTbilisiTimestamp(generatedAtIso);
+    const platform: 'android_apk' | 'web' =
+      rawEnv.platform === 'android_apk' ? 'android_apk' : 'web';
+    const platformLabelKa =
+      typeof rawEnv.platformLabelKa === 'string' && rawEnv.platformLabelKa
+        ? rawEnv.platformLabelKa
+        : platform === 'android_apk'
+          ? 'Android APK (Capacitor)'
+          : 'ვებ-ბრაუზერი (Web)';
+    const deviceLabel =
+      typeof raw.deviceLabel === 'string' && raw.deviceLabel
+        ? raw.deviceLabel
+        : typeof rawEnv.deviceLabel === 'string' && rawEnv.deviceLabel
+          ? rawEnv.deviceLabel
+          : platformLabelKa;
+
+    return {
+      generatedAtIso,
+      generatedAtLabelKa,
+      totalDurationMs:
+        typeof raw.totalDurationMs === 'number' && Number.isFinite(raw.totalDurationMs)
+          ? raw.totalDurationMs
+          : 0,
+      environment: {
+        platform,
+        platformLabelKa,
+        deviceLabel,
+        appVersion: typeof rawEnv.appVersion === 'string' ? rawEnv.appVersion : getCurrentAppVersion(),
+        viewport: typeof rawEnv.viewport === 'string' ? rawEnv.viewport : '—',
+        safeAreaBottomPx:
+          typeof rawEnv.safeAreaBottomPx === 'number' && Number.isFinite(rawEnv.safeAreaBottomPx)
+            ? rawEnv.safeAreaBottomPx
+            : 0,
+        online: rawEnv.online !== false,
+      },
+      checks,
+      counts: {
+        ok: typeof rawCounts.ok === 'number' ? rawCounts.ok : checks.filter((c) => c.status === 'ok').length,
+        warn: typeof rawCounts.warn === 'number' ? rawCounts.warn : checks.filter((c) => c.status === 'warn').length,
+        fail: typeof rawCounts.fail === 'number' ? rawCounts.fail : checks.filter((c) => c.status === 'fail').length,
+      },
+      runtimeErrors: getDiagnosticErrors(),
+      savedRuntimeErrorCount:
+        typeof raw.runtimeErrorCount === 'number' && Number.isFinite(raw.runtimeErrorCount)
+          ? raw.runtimeErrorCount
+          : 0,
+      deterministicVerdict: {
+        critical: toStringArray(rawVerdict.critical, 'კრიტიკული ხარვეზები არ დაფიქსირდა.'),
+        improvements: toStringArray(rawVerdict.improvements, 'გასაუმჯობესებელი შენიშვნები ამ ეტაპზე არ არის.'),
+        healthy: toStringArray(rawVerdict.healthy, 'გამართული შემოწმებები ვერ დაფიქსირდა.'),
+      },
+      aiVerdict: typeof raw.aiVerdict === 'string' && raw.aiVerdict.trim() ? raw.aiVerdict : null,
+      aiVerdictSource: raw.aiVerdictSource === 'gemini' ? 'gemini' : 'deterministic',
+      aiVerdictModel:
+        typeof raw.aiVerdictModel === 'string' && raw.aiVerdictModel ? raw.aiVerdictModel : undefined,
+      markdownReport: typeof raw.markdownReport === 'string' ? raw.markdownReport : '',
+      source: 'cloud',
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1355,10 +1771,12 @@ export async function runSelfDiagnostics(
     checks,
     counts,
     runtimeErrors,
+    savedRuntimeErrorCount: runtimeErrors.length,
     deterministicVerdict,
     aiVerdict,
     aiVerdictSource: aiVerdict ? 'gemini' : 'deterministic',
     aiVerdictModel,
     markdownReport,
+    source: 'live',
   };
 }

@@ -364,6 +364,76 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDiagnosticsEnvironment(env) {
+      return env is map
+        && env.keys().hasAll([
+          'platform', 'platformLabelKa', 'deviceLabel',
+          'appVersion', 'viewport', 'safeAreaBottomPx', 'online'
+        ])
+        && env.keys().hasOnly([
+          'platform', 'platformLabelKa', 'deviceLabel',
+          'appVersion', 'viewport', 'safeAreaBottomPx', 'online'
+        ])
+        && env.platform in ['android_apk', 'web']
+        && env.platformLabelKa is string && env.platformLabelKa.size() <= 80
+        && env.deviceLabel is string && env.deviceLabel.size() <= 80
+        && env.appVersion is string && env.appVersion.size() <= 40
+        && env.viewport is string && env.viewport.size() <= 60
+        && env.safeAreaBottomPx is number && env.safeAreaBottomPx >= 0 && env.safeAreaBottomPx <= 500
+        && env.online is bool;
+    }
+
+    function isValidDiagnosticsCounts(counts) {
+      return counts is map
+        && counts.keys().hasAll(['ok', 'warn', 'fail'])
+        && counts.keys().hasOnly(['ok', 'warn', 'fail'])
+        && counts.ok is number && counts.ok >= 0 && counts.ok <= 100
+        && counts.warn is number && counts.warn >= 0 && counts.warn <= 100
+        && counts.fail is number && counts.fail >= 0 && counts.fail <= 100;
+    }
+
+    function isValidDiagnosticsVerdict(verdict) {
+      return verdict is map
+        && verdict.keys().hasAll(['critical', 'improvements', 'healthy'])
+        && verdict.keys().hasOnly(['critical', 'improvements', 'healthy'])
+        && verdict.critical is list && verdict.critical.size() <= 25
+        && (verdict.critical.size() == 0 || (verdict.critical[0] is string && verdict.critical[0].size() <= 320))
+        && verdict.improvements is list && verdict.improvements.size() <= 25
+        && (verdict.improvements.size() == 0 || (verdict.improvements[0] is string && verdict.improvements[0].size() <= 320))
+        && verdict.healthy is list && verdict.healthy.size() <= 25
+        && (verdict.healthy.size() == 0 || (verdict.healthy[0] is string && verdict.healthy[0].size() <= 320));
+    }
+
+    function isValidLastDiagnosticsReport(data) {
+      return data.keys().hasAll([
+          'generatedAtIso', 'generatedAtLabelKa', 'totalDurationMs', 'deviceLabel',
+          'environment', 'counts', 'checks', 'deterministicVerdict',
+          'aiVerdict', 'aiVerdictSource', 'aiVerdictModel', 'runtimeErrorCount',
+          'markdownReport', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'generatedAtIso', 'generatedAtLabelKa', 'totalDurationMs', 'deviceLabel',
+          'environment', 'counts', 'checks', 'deterministicVerdict',
+          'aiVerdict', 'aiVerdictSource', 'aiVerdictModel', 'runtimeErrorCount',
+          'markdownReport', 'updatedAt'
+        ])
+        && data.generatedAtIso is string && data.generatedAtIso.size() >= 10 && data.generatedAtIso.size() <= 40
+        && data.generatedAtLabelKa is string && data.generatedAtLabelKa.size() >= 1 && data.generatedAtLabelKa.size() <= 60
+        && data.totalDurationMs is number && data.totalDurationMs >= 0 && data.totalDurationMs <= 600000
+        && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 80
+        && isValidDiagnosticsEnvironment(data.environment)
+        && isValidDiagnosticsCounts(data.counts)
+        && data.checks is list && data.checks.size() <= 25
+        && (data.checks.size() == 0 || data.checks[0] is map)
+        && isValidDiagnosticsVerdict(data.deterministicVerdict)
+        && (data.aiVerdict == null || (data.aiVerdict is string && data.aiVerdict.size() <= 4000))
+        && data.aiVerdictSource in ['gemini', 'deterministic']
+        && data.aiVerdictModel is string && data.aiVerdictModel.size() <= 80
+        && data.runtimeErrorCount is number && data.runtimeErrorCount >= 0 && data.runtimeErrorCount <= 100
+        && data.markdownReport is string && data.markdownReport.size() <= 25000
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSharedGeminiModelField(data) {
       return (!('geminiModel' in data) || (
         data.geminiModel is string
@@ -724,12 +794,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Dynamic Config Documents (config/admins, config/telegram & config/telegram_status = Admin Read; config/site_settings & config/public_ai = Public Read, Admin Write)
+    // Dynamic Config Documents (config/admins, config/telegram & config/telegram_status = Admin Read; config/last_diagnostics = Super Admin Only; config/site_settings & config/public_ai = Public Read, Admin Write)
     match /config/{configId} {
       allow get: if isValidId(configId)
         && (
           configId in ['site_settings', 'public_ai']
           || (configId in ['admins', 'telegram', 'telegram_status'] && isAdmin())
+          || (configId == 'last_diagnostics' && isSuperAdmin())
         );
       allow list, delete: if false;
       allow create: if isValidId(configId)
@@ -747,6 +818,11 @@ service cloud.firestore {
               )
               || (configId == 'public_ai' && isValidPublicAiConfig(incoming()))
             )
+          )
+          || (
+            configId == 'last_diagnostics'
+            && isSuperAdmin()
+            && isValidLastDiagnosticsReport(incoming())
           )
           || (
             configId == 'telegram_status'
@@ -801,6 +877,18 @@ service cloud.firestore {
                 ])
               )
             )
+          )
+          ||
+          (
+            configId == 'last_diagnostics'
+            && isSuperAdmin()
+            && isValidLastDiagnosticsReport(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'generatedAtIso', 'generatedAtLabelKa', 'totalDurationMs', 'deviceLabel',
+              'environment', 'counts', 'checks', 'deterministicVerdict',
+              'aiVerdict', 'aiVerdictSource', 'aiVerdictModel', 'runtimeErrorCount',
+              'markdownReport', 'updatedAt'
+            ])
           )
           ||
           (

@@ -392,6 +392,33 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "chatId", "senderUid", "senderName", "senderRole", "text", "attachments", "createdAt"]
+    },
+    "LastDiagnosticsReport": {
+      "title": "LastDiagnosticsReport",
+      "description": "Latest sanitized zero-PII self-diagnostics snapshot readable and writable exclusively by Super Admin for cross-device troubleshooting.",
+      "type": "object",
+      "properties": {
+        "generatedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "generatedAtLabelKa": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "totalDurationMs": { "type": "number" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "environment": { "type": "object" },
+        "counts": { "type": "object" },
+        "checks": { "type": "array" },
+        "deterministicVerdict": { "type": "object" },
+        "aiVerdict": { "type": ["string", "null"], "maxLength": 4000 },
+        "aiVerdictSource": { "type": "string", "enum": ["gemini", "deterministic"] },
+        "aiVerdictModel": { "type": "string", "maxLength": 80 },
+        "runtimeErrorCount": { "type": "number" },
+        "markdownReport": { "type": "string", "maxLength": 25000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "generatedAtIso", "generatedAtLabelKa", "totalDurationMs", "deviceLabel",
+        "environment", "counts", "checks", "deterministicVerdict",
+        "aiVerdict", "aiVerdictSource", "aiVerdictModel", "runtimeErrorCount",
+        "markdownReport", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -434,6 +461,10 @@
     "/config/public_ai": {
       "schema": { "$ref": "#/entities/PublicAiConfig" },
       "description": "Publicly readable, admin-only writable configuration for the EkoNails public website AI consultant widget."
+    },
+    "/config/last_diagnostics": {
+      "schema": { "$ref": "#/entities/LastDiagnosticsReport" },
+      "description": "Super-admin-only latest sanitized self-diagnostics report for cross-device review."
     },
     "/ekonails_shared/{docId}": {
       "schema": { "$ref": "#/entities/SharedAppState" },
