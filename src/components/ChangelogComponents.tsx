@@ -170,12 +170,12 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
     otaProgress.stage === 'reloading';
   const showApkFallback = !updateInfo.otaBundleUrl || otaProgress.stage === 'error';
 
-  const progressLabel =
+  const progressBoxLabel =
     otaProgress.stage === 'reloading'
       ? ka.changelog.otaReloading
       : otaProgress.stage === 'installing'
         ? ka.changelog.otaInstalling
-        : ka.changelog.otaDownloadingProgress(otaProgress.percent);
+        : ka.changelog.otaDownloading;
 
   return (
     <div
@@ -204,7 +204,7 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
               </div>
               <h2
                 id="update-available-modal-title"
-                className="text-base sm:text-lg font-bold text-on-surface leading-snug break-words"
+                className="text-lg sm:text-xl font-bold text-on-surface leading-snug"
               >
                 {ka.changelog.updateModalTitle(updateInfo.latestVersion)}
               </h2>
@@ -239,11 +239,11 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
           {isOtaActive && (
             <div className="rounded-2xl bg-primary-container/60 border border-primary/25 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary-deep">
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span>{progressLabel}</span>
+                  <span className="truncate">{progressBoxLabel}</span>
                 </span>
-                <span className="tabular-nums">{otaProgress.percent}%</span>
+                <span className="tabular-nums shrink-0">{otaProgress.percent}%</span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-surface-card overflow-hidden border border-outline/60">
                 <div
@@ -272,7 +272,7 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
               type="button"
               disabled={isOtaActive}
               onClick={onClose}
-              className="h-11 px-4 rounded-2xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
+              className="min-h-[44px] py-2.5 px-4 rounded-2xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 whitespace-nowrap"
             >
               {ka.changelog.btnLater}
             </button>
@@ -281,14 +281,14 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
                 type="button"
                 disabled={isOtaActive}
                 onClick={onUpdateNow}
-                className="h-11 px-5 rounded-2xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-60"
+                className="min-h-[44px] py-2.5 px-5 rounded-2xl bg-[#9E5242] hover:bg-[#8A4436] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 {isOtaActive ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
                 ) : (
-                  <Download className="w-4 h-4" />
+                  <Download className="w-4 h-4 shrink-0" />
                 )}
-                <span>{isOtaActive ? progressLabel : ka.changelog.btnUpdateNow}</span>
+                <span>{isOtaActive ? ka.changelog.otaButtonBusy : ka.changelog.btnUpdateNow}</span>
               </button>
             )}
           </div>

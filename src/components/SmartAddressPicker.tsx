@@ -876,10 +876,12 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
           value={address}
           placeholder={addressPlaceholder}
           localSuggestions={localStreetSuggestions}
+          debounceMs={400}
           remoteFetcher={(q) =>
             fetchPlaceAutocomplete({
               input: q,
               city: city || 'თბილისი',
+              district,
               type: 'street',
               sessionToken: sessionTokenRef.current,
             })

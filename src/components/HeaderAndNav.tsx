@@ -19,6 +19,7 @@ import {
   Bot,
   Globe,
   ExternalLink,
+  ScanLine,
   Shield,
 } from 'lucide-react';
 import { AdminPermissions, SettingsSubPage, TabId, ThemeMode } from '../types';
@@ -44,6 +45,7 @@ interface TopBarProps {
   onToggleAssistant: () => void;
   unreadDirectCount?: number;
   onOpenPublicWebsite?: () => void;
+  onOpenQrScanner?: () => void;
   permissions?: AdminPermissions;
 }
 
@@ -68,6 +70,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleAssistant,
   unreadDirectCount = 0,
   onOpenPublicWebsite,
+  onOpenQrScanner,
   permissions = FULL_SUPER_ADMIN_PERMISSIONS,
 }) => {
   const showMessengerBtn = permissions.canUseAdminChat || permissions.canManageGemini;
@@ -173,6 +176,19 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
+          {isCloudSignedIn && onOpenQrScanner && (
+            <button
+              type="button"
+              onClick={onOpenQrScanner}
+              title="QR სკანერი"
+              aria-label="QR სკანერი"
+              data-testid="mobile-topbar-qr-scanner-btn"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
+            >
+              <ScanLine className="w-[18px] h-[18px]" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleTheme}
@@ -233,6 +249,7 @@ export interface UnifiedNavProps {
     pendingSiteBookings?: number;
   };
   onOpenPublicWebsite?: () => void;
+  onOpenQrScanner?: () => void;
   permissions?: AdminPermissions;
   isSuperAdminView?: boolean;
 }
@@ -288,6 +305,7 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
   isOnline,
   counts,
   onOpenPublicWebsite,
+  onOpenQrScanner,
   permissions = FULL_SUPER_ADMIN_PERMISSIONS,
   isSuperAdminView = false,
   onAfterNavigate,
@@ -564,6 +582,19 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
             <Cloud className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{userEmail ? userEmail : syncLabel}</span>
           </button>
+
+          {isCloudSignedIn && onOpenQrScanner && (
+            <button
+              type="button"
+              onClick={wrap(onOpenQrScanner)}
+              aria-label="QR სკანერი"
+              title="QR სკანერი"
+              data-testid="sidebar-qr-scanner-btn"
+              className="w-9 h-9 shrink-0 rounded-xl bg-surface-variant border border-outline flex items-center justify-center text-on-surface hover:bg-outline/50 transition-colors cursor-pointer"
+            >
+              <ScanLine className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"

@@ -1,5 +1,9 @@
 import { RouteEstimate, TransportMode } from '../types';
-import { estimateOfflineRoute, haversineKm } from '../utils/scheduling';
+import {
+  estimateOfflineRoute,
+  haversineKm,
+  isGenericCityCenterCoords,
+} from '../utils/scheduling';
 import {
   GEORGIA_CITIES,
   GEORGIA_DISTRICTS,
@@ -7,16 +11,13 @@ import {
 } from '../data/georgiaLocations';
 import { isClientMapsKeyConfigured } from '../utils/firebaseConfig';
 import { DEFAULT_BACKEND_API_URL } from '../utils/cmsUtils';
-import {
-  buildExactGoogleMapsSearchUrl,
-  buildGoogleMapsMiniEmbedUrl,
-} from '../utils/uiHelpers';
+import { buildGoogleMapsMiniEmbedUrl } from '../utils/uiHelpers';
 
 export interface PlaceSuggestion {
   id: string;
   mainText: string;
   secondaryText: string;
-  source: 'live' | 'offline';
+  source: 'live' | 'nominatim' | 'offline';
   city?: string;
   district?: string;
   lat?: number;
@@ -31,11 +32,64 @@ export interface ResolvedPlaceAddress {
   lng?: number;
 }
 
+export interface GeocodedWaypointResult {
+  lat: number;
+  lng: number;
+  city: string;
+  district: string;
+  street: string;
+  precision: 'geocoded_address' | 'district' | 'city_fallback';
+}
+
 // In-memory session cache & failure latches (halts on 429/403/400 without retrying)
 const routeCache = new Map<string, RouteEstimate>();
+const nominatimAutocompleteCache = new Map<string, { ts: number; items: PlaceSuggestion[] }>();
+const geocodeMemCache = new Map<string, { ts: number; result: GeocodedWaypointResult | null }>();
 let mapsRouteBlocked = false;
 let mapsAutocompleteBlocked = false;
 let mapsPlaceDetailsBlocked = false;
+
+const GEOCODE_LS_KEY = 'ekonails_geocode_cache_v1';
+const GEOCODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const GEOCODE_MISS_TTL_MS = 10 * 60 * 1000;
+
+interface StoredGeocodeEntry {
+  ts: number;
+  result: GeocodedWaypointResult;
+}
+
+function readGeocodeLsCache(): Record<string, StoredGeocodeEntry> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(GEOCODE_LS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoredGeocodeEntry>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeGeocodeLsCache(key: string, result: GeocodedWaypointResult): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const map = readGeocodeLsCache();
+    map[key] = { ts: Date.now(), result };
+    const entries = Object.entries(map);
+    if (entries.length > 150) {
+      entries.sort((a, b) => b[1].ts - a[1].ts);
+      const trimmed: Record<string, StoredGeocodeEntry> = {};
+      for (const [k, v] of entries.slice(0, 150)) {
+        trimmed[k] = v;
+      }
+      localStorage.setItem(GEOCODE_LS_KEY, JSON.stringify(trimmed));
+    } else {
+      localStorage.setItem(GEOCODE_LS_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function getMapsProxyUrls(path: string): string[] {
   const urls: string[] = [path];
@@ -58,16 +112,38 @@ function getMapsProxyUrls(path: string): string[] {
   return urls;
 }
 
-async function postMapsProxyJson(path: string, body: unknown): Promise<Response | null> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 4500
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function postMapsProxyJson(
+  path: string,
+  body: unknown,
+  timeoutMs = 4000
+): Promise<Response | null> {
   const urls = getMapsProxyUrls(path);
   let lastRes: Response | null = null;
   for (const url of urls) {
     try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        timeoutMs
+      );
       if (res.status === 429 || res.status === 403 || res.status === 400) {
         return res;
       }
@@ -171,6 +247,7 @@ const DISTRICT_ALIAS_MAP: Record<string, string> = {
   'სამგორის რაიონი': 'სამგორი',
   'კრწანისის რაიონი': 'კრწანისი',
   'გლდანის რაიონი': 'გლდანი',
+  'დიღმის მასივი': 'დიღმის მასივი',
 };
 
 function canonicalizeCityKa(raw: string): string {
@@ -246,6 +323,274 @@ function preserveTypedStreetNumber(selectedStreet: string, typedInput?: string):
   return cleanSelected;
 }
 
+interface NominatimAddressObj {
+  road?: string;
+  pedestrian?: string;
+  footway?: string;
+  residential?: string;
+  path?: string;
+  square?: string;
+  house_number?: string;
+  suburb?: string;
+  quarter?: string;
+  neighbourhood?: string;
+  city_district?: string;
+  borough?: string;
+  city?: string;
+  town?: string;
+  village?: string;
+  municipality?: string;
+  state?: string;
+}
+
+interface NominatimItem {
+  place_id?: number | string;
+  lat?: string;
+  lon?: string;
+  display_name?: string;
+  class?: string;
+  type?: string;
+  addresstype?: string;
+  address?: NominatimAddressObj;
+}
+
+function parseNominatimItem(
+  item: NominatimItem,
+  fallbackCity?: string
+): {
+  street: string;
+  city: string;
+  district: string;
+  secondaryText: string;
+  lat?: number;
+  lng?: number;
+  isSpecificAddress: boolean;
+} {
+  const addr = item.address || {};
+  const latNum = Number(item.lat);
+  const lngNum = Number(item.lon);
+  const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum);
+
+  const rawCity =
+    addr.city || addr.town || addr.village || addr.municipality || addr.state || fallbackCity || '';
+  let city = canonicalizeCityKa(rawCity);
+
+  const rawDistrict =
+    addr.suburb || addr.quarter || addr.neighbourhood || addr.city_district || addr.borough || '';
+  let district = canonicalizeDistrictKa(rawDistrict, city);
+
+  if (!district && hasCoords) {
+    const nearest = findNearestDistrictByCoords(latNum, lngNum, city);
+    if (nearest) {
+      district = nearest.district;
+      if (!city) city = nearest.city;
+    }
+  }
+
+  const road =
+    addr.road ||
+    addr.pedestrian ||
+    addr.residential ||
+    addr.footway ||
+    addr.square ||
+    addr.path ||
+    '';
+  const houseNumber = addr.house_number || '';
+  const roadWithNum = [road, houseNumber].filter(Boolean).join(' ').trim();
+  const firstDisplayPart = (item.display_name || '').split(',')[0]?.trim() || '';
+  const street = roadWithNum || firstDisplayPart;
+
+  const isSpecificAddress = Boolean(
+    roadWithNum ||
+      item.addresstype === 'road' ||
+      item.addresstype === 'building' ||
+      item.addresstype === 'house' ||
+      item.addresstype === 'amenity' ||
+      item.class === 'highway' ||
+      item.class === 'building' ||
+      item.class === 'place' && item.type !== 'city' && item.type !== 'country'
+  );
+
+  const secondaryParts = [city, district].filter(Boolean);
+  const secondaryText =
+    secondaryParts.length > 0
+      ? secondaryParts.join(', ')
+      : (item.display_name || '')
+          .split(',')
+          .slice(1, 3)
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .join(', ');
+
+  return {
+    street,
+    city,
+    district,
+    secondaryText,
+    lat: hasCoords ? latNum : undefined,
+    lng: hasCoords ? lngNum : undefined,
+    isSpecificAddress,
+  };
+}
+
+export async function fetchNominatimAutocomplete(params: {
+  input: string;
+  city?: string;
+  district?: string;
+}): Promise<PlaceSuggestion[]> {
+  const rawInput = params.input.trim();
+  if (rawInput.length < 2) return [];
+
+  const cityPart = (params.city || '').trim();
+  const distPart = (params.district || '').trim();
+  const inputLower = rawInput.toLowerCase();
+
+  const queryParts = [rawInput];
+  if (distPart && !inputLower.includes(distPart.toLowerCase())) {
+    queryParts.push(distPart);
+  }
+  if (cityPart && !inputLower.includes(cityPart.toLowerCase())) {
+    queryParts.push(cityPart);
+  }
+  const fullQuery = queryParts.join(', ');
+  const cacheKey = fullQuery.toLowerCase();
+
+  const cached = nominatimAutocompleteCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 5 * 60 * 1000) {
+    return cached.items;
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=ge&accept-language=ka&limit=6&q=${encodeURIComponent(
+      fullQuery
+    )}`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      5500
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as NominatimItem[];
+    if (!Array.isArray(data) || data.length === 0) return [];
+
+    const seen = new Set<string>();
+    const results: PlaceSuggestion[] = [];
+    for (const item of data) {
+      const parsed = parseNominatimItem(item, cityPart);
+      if (!parsed.street) continue;
+      const mainText = preserveTypedStreetNumber(parsed.street, rawInput);
+      const dedupeKey = `${mainText.toLowerCase()}|${parsed.district.toLowerCase()}|${parsed.city.toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      results.push({
+        id: `osm-${item.place_id ?? results.length}`,
+        mainText,
+        secondaryText: parsed.secondaryText || parsed.city || 'საქართველო',
+        source: 'nominatim',
+        city: parsed.city || cityPart || 'თბილისი',
+        district: parsed.district,
+        lat: parsed.lat,
+        lng: parsed.lng,
+      });
+    }
+
+    nominatimAutocompleteCache.set(cacheKey, { ts: Date.now(), items: results });
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+export async function geocodeAddressNominatim(
+  query: string,
+  expectedCity?: string
+): Promise<GeocodedWaypointResult | null> {
+  const cleanQuery = query.trim();
+  if (cleanQuery.length < 2) return null;
+
+  const cacheKey = `${cleanQuery.toLowerCase()}|${(expectedCity || '').trim().toLowerCase()}`;
+  const mem = geocodeMemCache.get(cacheKey);
+  if (mem) {
+    const ttl = mem.result ? GEOCODE_TTL_MS : GEOCODE_MISS_TTL_MS;
+    if (Date.now() - mem.ts < ttl) return mem.result;
+  }
+
+  const lsMap = readGeocodeLsCache();
+  const lsEntry = lsMap[cacheKey];
+  if (lsEntry && Date.now() - lsEntry.ts < GEOCODE_TTL_MS && lsEntry.result) {
+    geocodeMemCache.set(cacheKey, { ts: lsEntry.ts, result: lsEntry.result });
+    return lsEntry.result;
+  }
+
+  try {
+    const queryWithCountry = /საქართველო|georgia/i.test(cleanQuery)
+      ? cleanQuery
+      : `${cleanQuery}, საქართველო`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=ge&accept-language=ka&limit=3&q=${encodeURIComponent(
+      queryWithCountry
+    )}`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      5500
+    );
+    if (!res.ok) {
+      geocodeMemCache.set(cacheKey, { ts: Date.now(), result: null });
+      return null;
+    }
+    const items = (await res.json()) as NominatimItem[];
+    if (!Array.isArray(items) || items.length === 0) {
+      geocodeMemCache.set(cacheKey, { ts: Date.now(), result: null });
+      return null;
+    }
+
+    const parsedList = items
+      .map((item) => parseNominatimItem(item, expectedCity))
+      .filter(
+        (p): p is typeof p & { lat: number; lng: number } =>
+          typeof p.lat === 'number' && typeof p.lng === 'number'
+      );
+
+    if (parsedList.length === 0) {
+      geocodeMemCache.set(cacheKey, { ts: Date.now(), result: null });
+      return null;
+    }
+
+    const best =
+      parsedList.find((p) => p.isSpecificAddress && !isGenericCityCenterCoords(p.lat, p.lng, p.city)) ||
+      parsedList[0];
+
+    const precision: GeocodedWaypointResult['precision'] =
+      best.isSpecificAddress && !isGenericCityCenterCoords(best.lat, best.lng, best.city)
+        ? 'geocoded_address'
+        : best.district && !isGenericCityCenterCoords(best.lat, best.lng, best.city)
+          ? 'district'
+          : 'city_fallback';
+
+    const result: GeocodedWaypointResult = {
+      lat: best.lat,
+      lng: best.lng,
+      city: best.city || expectedCity || 'თბილისი',
+      district: best.district,
+      street: best.street,
+      precision,
+    };
+
+    geocodeMemCache.set(cacheKey, { ts: Date.now(), result });
+    writeGeocodeLsCache(cacheKey, result);
+    return result;
+  } catch {
+    geocodeMemCache.set(cacheKey, { ts: Date.now(), result: null });
+    return null;
+  }
+}
+
 export function extractCityDistrictFromSuggestion(
   item: PlaceSuggestion,
   typedInput?: string
@@ -295,6 +640,21 @@ export function extractCityDistrictFromSuggestion(
     }
   }
 
+  // If coordinates exist on the suggestion and district is still empty, infer nearest Tbilisi/Georgia district
+  if (
+    !district &&
+    typeof item.lat === 'number' &&
+    typeof item.lng === 'number' &&
+    Number.isFinite(item.lat) &&
+    Number.isFinite(item.lng)
+  ) {
+    const nearest = findNearestDistrictByCoords(item.lat, item.lng, city);
+    if (nearest) {
+      district = nearest.district;
+      if (!city) city = nearest.city;
+    }
+  }
+
   return {
     street: preserveTypedStreetNumber(item.mainText, typedInput),
     city,
@@ -311,7 +671,7 @@ export async function resolvePlaceAddressComponents(
 ): Promise<ResolvedPlaceAddress> {
   const local = extractCityDistrictFromSuggestion(item, typedInput);
 
-  // Only call server-side Place Details proxy for live Google predictions with a valid Place ID
+  // Nominatim and offline items already contain street, city, district, and lat/lng
   if (
     item.source !== 'live' ||
     mapsPlaceDetailsBlocked ||
@@ -397,37 +757,108 @@ export async function checkMapsApiStatus(): Promise<boolean> {
 export async function fetchPlaceAutocomplete(params: {
   input: string;
   city?: string;
+  district?: string;
   type: 'city' | 'district' | 'street';
   sessionToken: string;
 }): Promise<PlaceSuggestion[]> {
-  if (mapsAutocompleteBlocked || params.input.trim().length < 2) {
+  if (params.input.trim().length < 2) {
     return [];
   }
 
-  try {
-    const res = await postMapsProxyJson('/api/maps/autocomplete', params);
-    if (!res) return [];
-
-    if (res.status === 429 || res.status === 403 || res.status === 400) {
-      mapsAutocompleteBlocked = true;
-      return [];
+  // 1. Try Google Places proxy when not latched/blocked
+  if (!mapsAutocompleteBlocked) {
+    try {
+      const res = await postMapsProxyJson('/api/maps/autocomplete', params, 3500);
+      if (res) {
+        if (res.status === 429 || res.status === 403 || res.status === 400) {
+          mapsAutocompleteBlocked = true;
+        } else if (res.ok) {
+          const data = (await res.json()) as {
+            configured?: boolean;
+            predictions?: Array<{ placeId: string; mainText: string; secondaryText: string }>;
+          };
+          if (data.configured && Array.isArray(data.predictions) && data.predictions.length > 0) {
+            return data.predictions.map((p) => ({
+              id: p.placeId || p.mainText,
+              mainText: p.mainText,
+              secondaryText: p.secondaryText,
+              source: 'live' as const,
+            }));
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to OpenStreetMap Nominatim
     }
+  }
 
-    if (!res.ok) return [];
+  // 2. Automatic OpenStreetMap Nominatim fallback (works reliably in Tesla browser, APK, and static web)
+  if (params.type === 'street') {
+    return fetchNominatimAutocomplete({
+      input: params.input,
+      city: params.city,
+      district: params.district,
+    });
+  }
+
+  return [];
+}
+
+export function getRouteLegCacheKey(
+  origin: { lat: number; lng: number },
+  destination: { lat: number; lng: number },
+  mode: TransportMode
+): string {
+  return `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}->${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}:${mode}`;
+}
+
+async function fetchOsrmDrivingRoute(
+  origin: { lat: number; lng: number },
+  destination: { lat: number; lng: number },
+  mode: TransportMode
+): Promise<RouteEstimate | null> {
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng.toFixed(
+      6
+    )},${origin.lat.toFixed(6)};${destination.lng.toFixed(6)},${destination.lat.toFixed(
+      6
+    )}?overview=false`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      4500
+    );
+    if (!res.ok) return null;
     const data = (await res.json()) as {
-      configured?: boolean;
-      predictions?: Array<{ placeId: string; mainText: string; secondaryText: string }>;
+      code?: string;
+      routes?: Array<{ distance?: number; duration?: number }>;
     };
-
-    if (!data.configured || !Array.isArray(data.predictions)) return [];
-    return data.predictions.map((p) => ({
-      id: p.placeId || p.mainText,
-      mainText: p.mainText,
-      secondaryText: p.secondaryText,
-      source: 'live' as const,
-    }));
+    const best = data.routes?.[0];
+    if (
+      data.code !== 'Ok' ||
+      !best ||
+      typeof best.distance !== 'number' ||
+      typeof best.duration !== 'number'
+    ) {
+      return null;
+    }
+    const distanceKm = Math.max(0.1, Math.round((best.distance / 1000) * 10) / 10);
+    const baseMinutes = Math.max(3, Math.round(best.duration / 60));
+    // Urban Tbilisi traffic + transit wait adjustment
+    const durationMinutes =
+      mode === 'transit'
+        ? Math.max(8, Math.round(baseMinutes * 1.45 + 6))
+        : Math.max(4, Math.round(baseMinutes * 1.15));
+    return {
+      distanceKm,
+      durationMinutes,
+      source: 'live',
+    };
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -436,40 +867,40 @@ export async function computeRouteWithFallback(
   destination: { lat: number; lng: number },
   mode: TransportMode
 ): Promise<RouteEstimate> {
-  const key = `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}->${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}:${mode}`;
+  const key = getRouteLegCacheKey(origin, destination, mode);
   const cached = routeCache.get(key);
   if (cached) return cached;
 
   const fallback = estimateOfflineRoute(origin, destination, mode);
-  if (mapsRouteBlocked) {
-    routeCache.set(key, fallback);
-    return fallback;
-  }
 
-  try {
-    const res = await fetch('/api/maps/route', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ origin, destination, mode }),
-    });
-
-    if (res.status === 429 || res.status === 403 || res.status === 400) {
-      mapsRouteBlocked = true;
-      routeCache.set(key, fallback);
-      return fallback;
-    }
-
-    if (res.ok) {
-      const data = (await res.json()) as { configured?: boolean; route?: RouteEstimate | null };
-      if (data.configured && data.route) {
-        routeCache.set(key, data.route);
-        return data.route;
+  // 1. Try server-side Google Routes proxy if available
+  if (!mapsRouteBlocked) {
+    try {
+      const res = await postMapsProxyJson('/api/maps/route', { origin, destination, mode }, 3500);
+      if (res) {
+        if (res.status === 429 || res.status === 403 || res.status === 400) {
+          mapsRouteBlocked = true;
+        } else if (res.ok) {
+          const data = (await res.json()) as { configured?: boolean; route?: RouteEstimate | null };
+          if (data.configured && data.route) {
+            routeCache.set(key, data.route);
+            return data.route;
+          }
+        }
       }
+    } catch {
+      // Fall through to OSRM
     }
-  } catch {
-    // Fall back silently to offline Georgia coordinate estimation
   }
 
+  // 2. Try OSRM real road driving distance & time
+  const osrmRoute = await fetchOsrmDrivingRoute(origin, destination, mode);
+  if (osrmRoute) {
+    routeCache.set(key, osrmRoute);
+    return osrmRoute;
+  }
+
+  // 3. Road-adjusted Haversine offline fallback
   routeCache.set(key, fallback);
   return fallback;
 }
@@ -478,7 +909,7 @@ export interface ReverseGeocodeResult {
   address: string;
   city: string;
   district: string;
-  source: 'google' | 'offline';
+  source: 'google' | 'nominatim' | 'offline';
 }
 
 export async function reverseGeocodeCoords(
@@ -487,47 +918,38 @@ export async function reverseGeocodeCoords(
 ): Promise<ReverseGeocodeResult> {
   // 1. Try server-side Maps proxy first (works whenever GOOGLE_MAPS_API_KEY is configured on server)
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    try {
-      const res = await fetch('/api/maps/reverse-geocode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lat, lng }),
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          configured?: boolean;
-          result?: { address?: string; city?: string; district?: string } | null;
+    const res = await postMapsProxyJson('/api/maps/reverse-geocode', { lat, lng }, 4500);
+    if (res && res.ok) {
+      const data = (await res.json()) as {
+        configured?: boolean;
+        result?: { address?: string; city?: string; district?: string } | null;
+      };
+      if (
+        data.configured &&
+        data.result &&
+        (data.result.address || data.result.city || data.result.district)
+      ) {
+        return {
+          address: (data.result.address || '').slice(0, 240),
+          city: (data.result.city || '').slice(0, 80),
+          district: (data.result.district || '').slice(0, 80),
+          source: 'google',
         };
-        if (data.configured && data.result && (data.result.address || data.result.city || data.result.district)) {
-          return {
-            address: (data.result.address || '').slice(0, 240),
-            city: (data.result.city || '').slice(0, 80),
-            district: (data.result.district || '').slice(0, 80),
-            source: 'google',
-          };
-        }
       }
-    } finally {
-      clearTimeout(timer);
     }
   } catch {
-    // Static/APK or offline environment — continue to client key or offline fallback
+    // Static/APK or offline environment — continue to client key / Nominatim / offline fallback
   }
 
   // 2. Try direct client key if configured (e.g., Capacitor Android APK)
   const clientKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim();
 
   if (isClientMapsKeyConfigured(clientKey) && clientKey) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
     try {
       const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(
         `${lat},${lng}`
       )}&language=ka&key=${encodeURIComponent(clientKey)}`;
-      const res = await fetch(url, { signal: controller.signal });
+      const res = await fetchWithTimeout(url, { method: 'GET' }, 5000);
       if (res.ok) {
         const data = (await res.json()) as {
           status?: string;
@@ -559,13 +981,37 @@ export async function reverseGeocodeCoords(
         }
       }
     } catch {
-      // Fall back cleanly to offline nearest district/city lookup
-    } finally {
-      clearTimeout(timer);
+      // Fall through to Nominatim
     }
   }
 
-  // Offline fallback: pick nearest known Georgian district (within 8 km) or city (within 25 km)
+  // 3. OpenStreetMap Nominatim reverse geocode (works in Tesla browser, APK, and static web)
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&accept-language=ka&lat=${encodeURIComponent(
+      lat.toFixed(6)
+    )}&lon=${encodeURIComponent(lng.toFixed(6))}`;
+    const res = await fetchWithTimeout(
+      url,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      5000
+    );
+    if (res.ok) {
+      const data = (await res.json()) as NominatimItem;
+      const parsed = parseNominatimItem({ ...data, lat: String(lat), lon: String(lng) });
+      if (parsed.street || parsed.city || parsed.district) {
+        return {
+          address: (parsed.street || `${lat.toFixed(5)}, ${lng.toFixed(5)}`).slice(0, 240),
+          city: parsed.city.slice(0, 80),
+          district: parsed.district.slice(0, 80),
+          source: 'nominatim',
+        };
+      }
+    }
+  } catch {
+    // Fall back cleanly to offline nearest district/city lookup
+  }
+
+  // 4. Offline fallback: pick nearest known Georgian district (within 8 km) or city (within 25 km)
   let bestDist: { city: string; district: string; km: number } | null = null;
   for (const d of GEORGIA_DISTRICTS) {
     const km = haversineKm(lat, lng, d.lat, d.lng);
@@ -609,9 +1055,34 @@ export async function reverseGeocodeCoords(
 export function buildGoogleMapsNavUrl(
   city?: string,
   district?: string,
-  street?: string
+  street?: string,
+  coords?: { lat?: number | null; lng?: number | null; isExact?: boolean }
 ): string {
-  return buildExactGoogleMapsSearchUrl(city, district, street);
+  const cleanStreet = (street || '').trim();
+  const cleanDistrict = (district || '').trim();
+  const cleanCity = (city || '').trim();
+
+  if (
+    coords &&
+    coords.isExact &&
+    typeof coords.lat === 'number' &&
+    typeof coords.lng === 'number' &&
+    Number.isFinite(coords.lat) &&
+    Number.isFinite(coords.lng) &&
+    !isGenericCityCenterCoords(coords.lat, coords.lng, cleanCity)
+  ) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+      `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}`
+    )}`;
+  }
+
+  const parts = [cleanStreet, cleanDistrict, cleanCity].filter(Boolean);
+  const hasGeorgia = parts.some((p) => /საქართველო|georgia/i.test(p));
+  if (parts.length > 0 && !hasGeorgia) {
+    parts.push('საქართველო');
+  }
+  const query = parts.length > 0 ? parts.join(', ') : 'თბილისი, საქართველო';
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
 export { buildGoogleMapsMiniEmbedUrl };

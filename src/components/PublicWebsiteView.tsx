@@ -9,6 +9,7 @@ import {
   Moon,
   Newspaper,
   QrCode,
+  ScanLine,
   Settings,
   ShoppingBag,
   Sparkles,
@@ -66,6 +67,7 @@ interface PublicWebsiteViewProps {
   onOpenAdminPanel: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
+  onOpenQrScanner?: () => void;
   siteSettings: PublicSiteSettings;
   publicAiConfig: PublicAiConfig;
   publicAvailability?: PublicAvailabilityState;
@@ -157,6 +159,7 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
   onOpenAdminPanel,
   theme = 'light',
   onToggleTheme,
+  onOpenQrScanner,
   siteSettings,
   publicAiConfig,
   publicAvailability = DEFAULT_PUBLIC_AVAILABILITY,
@@ -685,6 +688,18 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
 
           {/* Right: Dark/Light Theme Toggle + Admin Toggle + Customer Auth */}
           <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
+            {firebaseUser && onOpenQrScanner && (
+              <button
+                type="button"
+                onClick={onOpenQrScanner}
+                title="QR სკანერი"
+                aria-label="QR სკანერი"
+                data-testid="public-qr-scanner-btn"
+                className="inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5DDD8] dark:border-[#322A26] bg-white dark:bg-[#1B1614] text-[#574E52] dark:text-[#F5EFEA] transition-colors hover:border-[#9E2A4A]/40 dark:hover:border-[#D68A77]/50 hover:bg-[#F3ECE8] dark:hover:bg-[#251F1C] hover:text-[#9E2A4A] dark:hover:text-[#F4B6C9] cursor-pointer"
+              >
+                <ScanLine className="h-4 w-4 shrink-0" />
+              </button>
+            )}
             {onToggleTheme && (
               <button
                 type="button"

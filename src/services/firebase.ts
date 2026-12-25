@@ -879,7 +879,13 @@ export function subscribeUserCollections(
     query(collection(db, aptsPath), where('ownerId', '==', uid), limit(500)),
     (snap) => {
       handlers.onAppointments(
-        snap.docs.map((d) => decodeAppointmentFromFirestore(d.data() as Appointment))
+        snap.docs.map((d) => {
+          const raw = d.data() as Appointment;
+          return decodeAppointmentFromFirestore({
+            ...raw,
+            id: d.id || raw.id,
+          });
+        })
       );
     },
     (err) => {

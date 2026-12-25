@@ -1,6 +1,6 @@
 {
   "name": "EkoNails",
   "description": "ეკო • პედიკური და მანიკური გამოძახებით — მობილური სპეციალისტის განრიგი, უბნები, მარშრუტები, AI იმპორტი და ფინანსური ანალიტიკა მთელ საქართველოში.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

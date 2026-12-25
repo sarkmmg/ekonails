@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Phone,
   MessageCircle,
@@ -21,22 +21,33 @@ import {
   Route,
   Sparkles,
   Check,
+  AlertTriangle,
 } from 'lucide-react';
-import { Appointment, Client, UserSettings } from '../types';
+import { Appointment, Client, RouteEstimate, UserSettings } from '../types';
 import { ka } from '../locales/ka';
 import {
   addDaysToIso,
   formatDurationKa,
+  haversineKm,
   minutesToTime,
 } from '../utils/scheduling';
-import { buildDailyScheduleMetrics } from '../utils/scheduleSummary';
+import {
+  buildDailyScheduleMetrics,
+  makeScheduleLegKey,
+  resolveAppointmentWaypoint,
+  ResolvedWaypoint,
+  resolveHomeWaypoint,
+} from '../utils/scheduleSummary';
 import {
   buildGoogleMapsMiniEmbedUrl,
   buildGoogleMapsNavUrl,
   buildSmsUrl,
   buildTelUrl,
   buildWhatsAppUrl,
+  computeRouteWithFallback,
+  geocodeAddressNominatim,
 } from '../services/routing';
+import { extractHomeBaseFromSettings, hasConfiguredHomeBase } from '../utils/settingsSync';
 import { getLocalIsoDate } from '../data/sampleData';
 import { ClientAvatar } from './CommonUI';
 import { TouchDatePicker } from './TouchDateTimePickers';
@@ -47,6 +58,7 @@ import {
   isDurationUnknown,
   isPriceUnknown,
   isServiceUnknown,
+  isTimeUnknown,
   TBD_BADGE_LABELS,
 } from '../utils/flexibleBooking';
 
@@ -144,13 +156,178 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     });
   }, [todayIso, appointments, daysOff]);
 
+  const [resolvedStopCoords, setResolvedStopCoords] = useState<Record<string, ResolvedWaypoint>>(
+    {}
+  );
+  const [resolvedHome, setResolvedHome] = useState<ResolvedWaypoint | null>(null);
+  const [liveLegs, setLiveLegs] = useState<Record<string, RouteEstimate>>({});
+
   const dayAppointments = useMemo(() => {
     return appointments.filter((a) => a.date === selectedDate && a.status !== 'cancelled');
   }, [appointments, selectedDate]);
 
+  const routeRecalcSignature = useMemo(() => {
+    const timedSig = dayAppointments
+      .filter((a) => !isTimeUnknown(a))
+      .sort((a, b) => a.startMinutes - b.startMinutes)
+      .map(
+        (a) =>
+          `${a.id}:${a.date}:${a.startMinutes}:${a.city}:${a.district}:${a.street}:${a.lat}:${a.lng}`
+      )
+      .join('|');
+    return [
+      selectedDate,
+      settings.transportMode,
+      settings.homeCity || '',
+      settings.homeDistrict || '',
+      settings.homeAddress || '',
+      settings.homeLat ?? '',
+      settings.homeLng ?? '',
+      settings.includeReturnTripHome !== false ? '1' : '0',
+      timedSig,
+    ].join('||');
+  }, [
+    dayAppointments,
+    selectedDate,
+    settings.transportMode,
+    settings.homeCity,
+    settings.homeDistrict,
+    settings.homeAddress,
+    settings.homeLat,
+    settings.homeLng,
+    settings.includeReturnTripHome,
+  ]);
+
+  // Live waypoint geocoding (Nominatim) + OSRM real road routing whenever day/address/home changes
+  useEffect(() => {
+    const timedSorted = dayAppointments
+      .filter((a) => !isTimeUnknown(a))
+      .sort((a, b) => a.startMinutes - b.startMinutes);
+
+    if (timedSorted.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const run = async () => {
+      const hasHome = hasConfiguredHomeBase(settings);
+      let nextHome = resolveHomeWaypoint(settings);
+
+      if (hasHome && nextHome && nextHome.precision !== 'exact_coords') {
+        const homeCfg = extractHomeBaseFromSettings(settings);
+        const homeTextParts = [homeCfg.address, homeCfg.district, homeCfg.city || 'თბილისი']
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (homeCfg.address.trim() || homeCfg.district.trim()) {
+          const geo = await geocodeAddressNominatim(
+            homeTextParts.join(', '),
+            homeCfg.city || 'თბილისი'
+          );
+          if (cancelled) return;
+          if (geo && geo.precision !== 'city_fallback') {
+            nextHome = {
+              lat: geo.lat,
+              lng: geo.lng,
+              precision: geo.precision,
+              matchedDistrict: geo.district || undefined,
+            };
+            setResolvedHome(nextHome);
+          }
+        }
+      } else {
+        setResolvedHome(null);
+      }
+
+      const nextStops: Record<string, ResolvedWaypoint> = {};
+      const orderedWaypoints: ResolvedWaypoint[] = [];
+
+      for (const apt of timedSorted) {
+        const matchedClient =
+          (apt.clientId ? clientLookup.byId.get(apt.clientId) : undefined) ||
+          clientLookup.byPhone.get(normalizePhoneKey(apt.clientPhone));
+        let wp = resolveAppointmentWaypoint(apt, { matchedClient });
+
+        if (wp.precision !== 'exact_coords' && (apt.street?.trim() || apt.district?.trim())) {
+          const query = [apt.street, apt.district, apt.city || 'თბილისი']
+            .map((p) => (p || '').trim())
+            .filter(Boolean)
+            .join(', ');
+          const geo = await geocodeAddressNominatim(query, apt.city || 'თბილისი');
+          if (cancelled) return;
+          if (geo && geo.precision !== 'city_fallback') {
+            wp = {
+              lat: geo.lat,
+              lng: geo.lng,
+              precision: geo.precision,
+              matchedDistrict: geo.district || wp.matchedDistrict,
+            };
+          }
+        }
+        nextStops[apt.id] = wp;
+        orderedWaypoints.push(wp);
+      }
+
+      if (cancelled) return;
+      setResolvedStopCoords(nextStops);
+
+      // Compute real road legs via Google proxy -> OSRM -> Haversine fallback
+      const pairs: Array<{ from: ResolvedWaypoint; to: ResolvedWaypoint }> = [];
+      if (hasHome && nextHome && orderedWaypoints.length > 0) {
+        pairs.push({ from: nextHome, to: orderedWaypoints[0] });
+      }
+      for (let i = 1; i < orderedWaypoints.length; i += 1) {
+        pairs.push({ from: orderedWaypoints[i - 1], to: orderedWaypoints[i] });
+      }
+      if (
+        hasHome &&
+        nextHome &&
+        settings.includeReturnTripHome !== false &&
+        orderedWaypoints.length > 0
+      ) {
+        pairs.push({ from: orderedWaypoints[orderedWaypoints.length - 1], to: nextHome });
+      }
+
+      const legUpdates: Record<string, RouteEstimate> = {};
+      await Promise.all(
+        pairs.map(async ({ from, to }) => {
+          const straightKm = haversineKm(from.lat, from.lng, to.lat, to.lng);
+          if (
+            straightKm < 0.05 &&
+            (from.precision === 'city_fallback' || to.precision === 'city_fallback')
+          ) {
+            return;
+          }
+          const est = await computeRouteWithFallback(
+            { lat: from.lat, lng: from.lng },
+            { lat: to.lat, lng: to.lng },
+            settings.transportMode
+          );
+          legUpdates[makeScheduleLegKey(from, to, settings.transportMode)] = est;
+        })
+      );
+
+      if (cancelled) return;
+      if (Object.keys(legUpdates).length > 0) {
+        setLiveLegs((prev) => ({ ...prev, ...legUpdates }));
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [routeRecalcSignature, clientLookup]);
+
   const { enriched, tbdTimeItems, summary } = useMemo(
-    () => buildDailyScheduleMetrics(dayAppointments, settings),
-    [dayAppointments, settings]
+    () =>
+      buildDailyScheduleMetrics(dayAppointments, settings, {
+        clients,
+        resolvedStopCoords,
+        resolvedHome,
+        liveLegs,
+      }),
+    [dayAppointments, settings, clients, resolvedStopCoords, resolvedHome, liveLegs]
   );
 
   const selectedDateSubtitle = useMemo(() => {
@@ -434,6 +611,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 (
                   {
                     apt,
+                    waypoint,
                     leg,
                     legCost,
                     parking,
@@ -456,12 +634,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   const districtText =
                     apt.city === 'თბილისი' && apt.district
                       ? `${apt.city} • ${apt.district}`
-                      : apt.city || 'თბილისი';
+                      : apt.street && !apt.district
+                        ? `${apt.city || 'თბილისი'} • ${apt.street}`
+                        : apt.city || 'თბილისი';
                   const streetAddress = [apt.street, apt.apartment].filter(Boolean).join(', ');
                   const fullAddress = [apt.city, apt.district, apt.street, apt.apartment]
                     .filter(Boolean)
                     .join(', ');
-                  const mapsUrl = buildGoogleMapsNavUrl(apt.city, apt.district, apt.street);
+                  const mapsUrl = buildGoogleMapsNavUrl(apt.city, apt.district, apt.street, {
+                    lat: waypoint.lat,
+                    lng: waypoint.lng,
+                    isExact: waypoint.precision === 'exact_coords' && !apt.street?.trim(),
+                  });
                   const miniMapEmbedUrl = buildGoogleMapsMiniEmbedUrl(
                     apt.city,
                     apt.district,
@@ -1009,6 +1193,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                         {/* Dedicated Action Row — never crowds or overlaps badges */}
                         <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2.5 border-t border-outline/60 min-w-0">
+                          {fullAddress && (
+                            <a
+                              href={buildGoogleMapsNavUrl(apt.city, apt.district, apt.street)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`${ka.schedule.navigate}: ${apt.clientName}`}
+                              className="h-8 px-2.5 rounded-lg bg-surface-variant hover:bg-outline/60 text-on-surface text-xs font-semibold inline-flex items-center gap-1 transition-colors shrink-0"
+                            >
+                              <Navigation className="w-3.5 h-3.5 text-[#9E5242] dark:text-[#F2B5A7]" />
+                              <span>{ka.schedule.navigate}</span>
+                            </a>
+                          )}
                           <button
                             type="button"
                             onClick={() => onEditAppointment(apt)}
@@ -1094,6 +1290,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     </React.Fragment>
                   ))}
                 </span>
+              </div>
+            )}
+
+            {summary.hasApproximateAddress && (
+              <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300/70 dark:border-amber-700/60 px-3 py-2 text-[11.5px] font-semibold text-amber-800 dark:text-amber-200 leading-snug">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>მისამართი დასაზუსტებელია — ზუსტი მანძილისთვის მიუთითეთ ქუჩა ან უბანი</span>
               </div>
             )}
 

@@ -48,6 +48,46 @@ export function extractQrLoginSessionIdFromUrl(): string | null {
   }
 }
 
+export function extractQrLoginSessionIdFromText(rawText: string | null | undefined): string | null {
+  if (typeof rawText !== 'string') return null;
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+
+  const tryParseParams = (search: string): string | null => {
+    try {
+      const params = new URLSearchParams(search);
+      const value = params.get(QR_LOGIN_QUERY_PARAM)?.trim() || '';
+      return isValidQrSessionId(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Support full http(s) URLs as well as relative "/?qr_login=..." or "?qr_login=..." strings
+  try {
+    const parsed = /^https?:\/\//i.test(trimmed)
+      ? new URL(trimmed)
+      : new URL(trimmed.startsWith('?') || trimmed.startsWith('/') ? trimmed : `/${trimmed}`, 'https://ekonail.local');
+    const fromSearch = tryParseParams(parsed.search);
+    if (fromSearch) return fromSearch;
+
+    // Handle hash-routed URLs if present (e.g. https://.../#/?qr_login=...)
+    const hashQueryIdx = parsed.hash.indexOf('?');
+    if (hashQueryIdx !== -1) {
+      const fromHash = tryParseParams(parsed.hash.slice(hashQueryIdx));
+      if (fromHash) return fromHash;
+    }
+  } catch {
+    // Fallback to bare query string match if URL parsing failed
+    const match = trimmed.match(/(?:^|[?&])qr_login=([a-f0-9]{16,128})(?:&|#|$)/i);
+    if (match?.[1] && isValidQrSessionId(match[1])) {
+      return match[1];
+    }
+  }
+
+  return null;
+}
+
 export function clearQrLoginParamFromUrl(): void {
   if (typeof window === 'undefined') return;
   try {

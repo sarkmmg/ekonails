@@ -376,7 +376,7 @@ export const ka = {
     historySubtitle: 'განახლებების ისტორია, სიახლეები და გასწორებები',
     whatsNewTitle: (version: string) => `რა განახლდა ვერსიაში v${version} 🎉`,
     whatsNewSubtitle: 'აპლიკაცია წარმატებით განახლდა — ნახე მთავარი სიახლეები',
-    updateModalTitle: (version: string) => `ხელმისაწვდომია ახალი ვერსია v${version}`,
+    updateModalTitle: (version: string) => `ახალი ვერსია v${version}`,
     updateModalSubtitle: (current: string, latest: string) =>
       `მიმდინარე: v${current} → ახალი: v${latest}`,
     catAdded: 'ახალი ფუნქციები',
@@ -395,6 +395,8 @@ export const ka = {
     emptyNotes: 'ამ ვერსიისთვის დამატებითი აღწერა მითითებული არ არის.',
     loadingHistory: 'იტვირთება განახლებების ისტორია...',
     updatingOtaToast: 'მიმდინარეობს განახლების ჩამოტვირთვა...',
+    otaDownloading: 'იტვირთება განახლება...',
+    otaButtonBusy: 'იტვირთება...',
     otaDownloadingProgress: (percent: number) => `იტვირთება განახლება... ${percent}%`,
     otaInstalling: 'ინსტალაცია...',
     otaReloading: 'აპლიკაცია იტვირთება...',

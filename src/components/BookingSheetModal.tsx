@@ -30,6 +30,7 @@ import {
   calculateTravelCost,
   computeCascadeShifts,
   formatDurationKa,
+  isGenericCityCenterCoords,
   minutesToTime,
   resolveLocationCoords,
   timeToMinutes,
@@ -106,6 +107,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   const [city, setCity] = useState('თბილისი');
   const [district, setDistrict] = useState('საბურთალო');
   const [street, setStreet] = useState('');
+  const [explicitCoords, setExplicitCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [apartment, setApartment] = useState('');
   const [accessNotes, setAccessNotes] = useState('');
   const [date, setDate] = useState(initialDate);
@@ -136,9 +138,31 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     return valid.length > 0 ? valid : null;
   };
 
-  // Reset form when opening
+  const lastInitKeyRef = useRef<string | null>(null);
+  const clientsLatestRef = useRef(clients);
+  clientsLatestRef.current = clients;
+  const servicesLatestRef = useRef(services);
+  servicesLatestRef.current = services;
+
+  // Reset form ONLY when modal opens or switches target record (never when background clients/services arrays refresh)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = [
+      editingAppointment?.id || '',
+      prefillClient?.id || '',
+      aiPrefill ? `${aiPrefill.clientName || ''}|${aiPrefill.district || ''}` : '',
+      initialDate,
+      String(initialStartMinutes ?? ''),
+    ].join('::');
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
+    const currentClients = clientsLatestRef.current;
+    const currentServices = servicesLatestRef.current;
+
     setValidationError(null);
     setPendingOffHoursPayload(null);
     setClientAvatar64('');
@@ -147,7 +171,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
 
     const aiServiceIds =
       aiPrefill?.serviceIds && aiPrefill.serviceIds.length > 0
-        ? aiPrefill.serviceIds.filter((id) => services.some((s) => s.id === id))
+        ? aiPrefill.serviceIds.filter((id) => currentServices.some((s) => s.id === id))
         : [];
 
     if (editingAppointment) {
@@ -160,6 +184,15 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setCity(editingAppointment.city || 'თბილისი');
       setDistrict(editingAppointment.district);
       setStreet(editingAppointment.street);
+      const hasPreciseExistingCoords =
+        typeof editingAppointment.lat === 'number' &&
+        typeof editingAppointment.lng === 'number' &&
+        !isGenericCityCenterCoords(editingAppointment.lat, editingAppointment.lng, editingAppointment.city);
+      setExplicitCoords(
+        hasPreciseExistingCoords
+          ? { lat: editingAppointment.lat, lng: editingAppointment.lng }
+          : null
+      );
       setApartment(editingAppointment.apartment);
       setAccessNotes(editingAppointment.accessNotes);
       setDate(editingAppointment.date);
@@ -181,6 +214,13 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setCity(prefillClient.city || 'თბილისი');
       setDistrict(aiPrefill?.district || prefillClient.district);
       setStreet(prefillClient.street);
+      const hasPrecisePrefill =
+        typeof prefillClient.lat === 'number' &&
+        typeof prefillClient.lng === 'number' &&
+        !isGenericCityCenterCoords(prefillClient.lat, prefillClient.lng, prefillClient.city);
+      setExplicitCoords(
+        hasPrecisePrefill ? { lat: prefillClient.lat, lng: prefillClient.lng } : null
+      );
       setApartment(prefillClient.apartment);
       setAccessNotes(prefillClient.accessNotes);
       setDate(initialDate);
@@ -193,7 +233,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
           ? []
           : aiServiceIds.length > 0
             ? aiServiceIds
-            : regIds || (services[0] ? [services[0].id] : [])
+            : regIds || (currentServices[0] ? [currentServices[0].id] : [])
       );
       setAutoFilledServices(!aiServiceTbd && aiServiceIds.length === 0 && Boolean(regIds));
       setUseBuffer(false);
@@ -212,6 +252,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setCity('თბილისი');
       setDistrict(aiPrefill.district || '');
       setStreet('');
+      setExplicitCoords(null);
       setApartment('');
       setAccessNotes('');
       setDate(initialDate);
@@ -223,8 +264,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
           ? []
           : aiServiceIds.length > 0
             ? aiServiceIds
-            : services[0]
-              ? [services[0].id]
+            : currentServices[0]
+              ? [currentServices[0].id]
               : []
       );
       setAutoFilledServices(false);
@@ -232,7 +273,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setPaidParking(settings.transportMode === 'car');
       setNotes('');
     } else {
-      const firstClient = clients[0];
+      const firstClient = currentClients[0];
       setClientMode(firstClient ? 'existing' : 'new');
       setSelectedClientId(firstClient?.id || '');
       setClientName(firstClient?.name || '');
@@ -240,6 +281,14 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setCity(firstClient?.city || 'თბილისი');
       setDistrict(firstClient?.district || '');
       setStreet(firstClient?.street || '');
+      const hasPreciseFirst =
+        firstClient &&
+        typeof firstClient.lat === 'number' &&
+        typeof firstClient.lng === 'number' &&
+        !isGenericCityCenterCoords(firstClient.lat, firstClient.lng, firstClient.city);
+      setExplicitCoords(
+        hasPreciseFirst && firstClient ? { lat: firstClient.lat, lng: firstClient.lng } : null
+      );
       setApartment(firstClient?.apartment || '');
       setAccessNotes(firstClient?.accessNotes || '');
       setDate(initialDate);
@@ -248,7 +297,9 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       const regIds = resolveRegularServiceIds(firstClient);
       setServiceUnknown(false);
       setSelectedServiceIds(
-        aiServiceIds.length > 0 ? aiServiceIds : regIds || (services[0] ? [services[0].id] : [])
+        aiServiceIds.length > 0
+          ? aiServiceIds
+          : regIds || (currentServices[0] ? [currentServices[0].id] : [])
       );
       setAutoFilledServices(aiServiceIds.length === 0 && Boolean(regIds));
       setUseBuffer(false);
@@ -262,8 +313,6 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
     aiPrefill,
     initialDate,
     initialStartMinutes,
-    clients,
-    services,
     settings.transportMode,
   ]);
 
@@ -287,6 +336,11 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       setCity(found.city);
       setDistrict(found.district);
       setStreet(found.street);
+      const hasPreciseFound =
+        typeof found.lat === 'number' &&
+        typeof found.lng === 'number' &&
+        !isGenericCityCenterCoords(found.lat, found.lng, found.city);
+      setExplicitCoords(hasPreciseFound ? { lat: found.lat, lng: found.lng } : null);
       setApartment(found.apartment);
       setAccessNotes(found.accessNotes);
       const regIds = resolveRegularServiceIds(found);
@@ -389,8 +443,8 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
   );
 
   const targetCoords = useMemo(
-    () => resolveLocationCoords(city || 'თბილისი', district, street),
-    [city, district, street]
+    () => explicitCoords || resolveLocationCoords(city || 'თბილისი', district, street),
+    [explicitCoords, city, district, street]
   );
 
   const proposedStartMinutes = useMemo(
@@ -1046,10 +1100,20 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
                   cityLabel={ka.booking.cityLabel}
                   districtLabel={ka.booking.districtLabel}
                   extraLocalSuggestions={savedAddressSuggestions}
-                  onChange={({ address, city: nextCity, district: nextDistrict }) => {
+                  onChange={({ address, city: nextCity, district: nextDistrict, lat, lng }) => {
                     setStreet(address);
                     setCity(nextCity);
                     setDistrict(nextDistrict);
+                    if (
+                      typeof lat === 'number' &&
+                      typeof lng === 'number' &&
+                      Number.isFinite(lat) &&
+                      Number.isFinite(lng)
+                    ) {
+                      setExplicitCoords({ lat, lng });
+                    } else {
+                      setExplicitCoords(null);
+                    }
                   }}
                 />
 

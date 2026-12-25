@@ -40,7 +40,7 @@ import {
   compressImageToAvatarDataUrl,
   getClientAvatarSrc,
 } from '../utils/avatarUtils';
-import { buildExactGoogleMapsSearchUrl } from '../utils/uiHelpers';
+import { buildGoogleMapsNavUrl } from '../services/routing';
 import { ClientAvatar } from './CommonUI';
 import { CustomSelect } from './CustomSelect';
 import { SmartAddressPicker } from './SmartAddressPicker';
@@ -225,7 +225,11 @@ export const ClientDetailInspector: React.FC<ClientDetailInspectorProps> = ({
 
   const phoneDigits = (client?.phone || '').replace(/\D/g, '');
   const mapsUrl = client
-    ? buildExactGoogleMapsSearchUrl(client.city, client.district, client.street)
+    ? buildGoogleMapsNavUrl(client.city, client.district, client.street, {
+        lat: client.lat,
+        lng: client.lng,
+        isExact: !client.street?.trim(),
+      })
     : '';
   const hasAddressForMap = Boolean(
     client && (client.city.trim() || client.district.trim() || client.street.trim())

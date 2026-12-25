@@ -119,33 +119,211 @@ export function filterStreets(city: string, district: string, query: string): ty
   return ranked.map((r) => r.item).slice(0, 12);
 }
 
-export function resolveLocationCoords(city: string, district?: string, street?: string): { lat: number; lng: number } {
-  const cClean = city.trim().toLowerCase();
+export type LocationMatchPrecision = 'street_catalog' | 'district' | 'city_fallback';
+
+/**
+ * Replaces an existing appointment in-place by `id` (deduplicating any stale duplicates)
+ * or appends it if new. Guarantees an edited/rescheduled appointment never leaves a copy
+ * on its previous date.
+ */
+export function upsertAppointmentInList(
+  list: Appointment[],
+  incoming: Appointment
+): Appointment[] {
+  const seen = new Set<string>();
+  let replaced = false;
+  const result: Appointment[] = [];
+
+  for (const item of list) {
+    if (!item?.id) continue;
+    if (item.id === incoming.id) {
+      if (!replaced) {
+        result.push(incoming);
+        seen.add(incoming.id);
+        replaced = true;
+      }
+      continue;
+    }
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+
+  if (!replaced) {
+    result.push(incoming);
+  }
+  return result;
+}
+
+function normalizeStreetCoreTokens(raw: string): string[] {
+  const cleaned = (raw || '')
+    .toLowerCase()
+    .replace(/[.,/#№()\-]+/g, ' ')
+    .replace(/\b\d+[a-zა-ჰ]*\b/gi, ' ')
+    .replace(
+      /\b(ქუჩა|ქ|გამზირი|გამზ|ჩიხი|შესახვევი|შეს|ხეივანი|მოედანი|კორპუსი|კორპ|ბინა|სართული|სადარბაზო|st|str|street|ave|avenue|blvd)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  return cleaned
+    .split(' ')
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 3);
+}
+
+function stripGeorgianGenitive(word: string): string {
+  // e.g. "ლუბლიანას" -> "ლუბლიანა", "პეკინის" -> "პეკინ"
+  if (word.length >= 5 && word.endsWith('ის')) return word.slice(0, -2);
+  if (word.length >= 5 && word.endsWith('ს')) return word.slice(0, -1);
+  return word;
+}
+
+export function matchCatalogStreet(
+  city: string,
+  district?: string,
+  street?: string
+): (typeof GEORGIA_STREETS)[number] | null {
+  const cClean = (city || '').trim().toLowerCase();
+  const dClean = (district || '').trim().toLowerCase();
+  const sClean = (street || '').trim().toLowerCase();
+  if (!sClean) return null;
+
+  const scoped = cClean
+    ? GEORGIA_STREETS.filter((s) => s.city.toLowerCase() === cClean)
+    : GEORGIA_STREETS;
+  const pool = scoped.length > 0 ? scoped : GEORGIA_STREETS;
+
+  // 1. Direct substring match (existing fast path)
+  const direct = pool.find(
+    (s) => sClean.includes(s.name.toLowerCase()) || s.name.toLowerCase().includes(sClean)
+  );
+  if (direct) return direct;
+
+  // 2. Normalized core-token + Georgian genitive stem match (handles "ლუბლიანა 12" -> "ლუბლიანას ქუჩა")
+  const inputTokens = normalizeStreetCoreTokens(sClean);
+  if (inputTokens.length === 0) return null;
+
+  let bestMatch: { item: (typeof GEORGIA_STREETS)[number]; score: number } | null = null;
+  for (const candidate of pool) {
+    const candTokens = normalizeStreetCoreTokens(candidate.name);
+    if (candTokens.length === 0) continue;
+
+    let matchedScore = 0;
+    for (const inTok of inputTokens) {
+      const inStem = stripGeorgianGenitive(inTok);
+      for (const cTok of candTokens) {
+        const cStem = stripGeorgianGenitive(cTok);
+        if (inTok === cTok || (inStem.length >= 4 && inStem === cStem)) {
+          matchedScore += 4;
+        } else if (
+          inStem.length >= 4 &&
+          cStem.length >= 4 &&
+          (cTok.startsWith(inStem) || inTok.startsWith(cStem))
+        ) {
+          matchedScore += 3;
+        } else if (matchGeorgianOrTranslitRank(cTok, inTok) > 0) {
+          matchedScore += 2;
+        }
+      }
+    }
+
+    if (matchedScore > 0) {
+      if (dClean && candidate.district.toLowerCase() === dClean) {
+        matchedScore += 2;
+      }
+      if (!bestMatch || matchedScore > bestMatch.score) {
+        bestMatch = { item: candidate, score: matchedScore };
+      }
+    }
+  }
+
+  return bestMatch && bestMatch.score >= 3 ? bestMatch.item : null;
+}
+
+/**
+ * Checks whether coordinates are strictly identical to a generic city center fallback
+ * (e.g., default TBILISI_CENTER 41.7151, 44.8271) within ~60 meters.
+ */
+export function isGenericCityCenterCoords(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  city?: string
+): boolean {
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return true;
+  }
+  if (lat === 0 && lng === 0) return true;
+  if (Math.abs(lat - TBILISI_CENTER.lat) < 0.0006 && Math.abs(lng - TBILISI_CENTER.lng) < 0.0006) {
+    return true;
+  }
+  const cClean = (city || '').trim().toLowerCase();
+  if (cClean) {
+    const cityEntry = GEORGIA_CITIES.find((c) => c.name.toLowerCase() === cClean);
+    if (
+      cityEntry &&
+      Math.abs(lat - cityEntry.lat) < 0.0006 &&
+      Math.abs(lng - cityEntry.lng) < 0.0006
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveLocationWithPrecision(
+  city: string,
+  district?: string,
+  street?: string
+): { lat: number; lng: number; precision: LocationMatchPrecision; matchedDistrict?: string } {
+  const cClean = (city || '').trim().toLowerCase();
   const dClean = (district || '').trim().toLowerCase();
   const sClean = (street || '').trim().toLowerCase();
 
   if (sClean) {
-    const matchedStreet = GEORGIA_STREETS.find(
-      (s) =>
-        (!cClean || s.city.toLowerCase() === cClean) &&
-        (sClean.includes(s.name.toLowerCase()) || s.name.toLowerCase().includes(sClean))
-    );
-    if (matchedStreet) return { lat: matchedStreet.lat, lng: matchedStreet.lng };
+    const matchedStreet = matchCatalogStreet(city, district, street);
+    if (matchedStreet) {
+      return {
+        lat: matchedStreet.lat,
+        lng: matchedStreet.lng,
+        precision: 'street_catalog',
+        matchedDistrict: matchedStreet.district,
+      };
+    }
   }
 
   if (dClean) {
     const matchedDistrict = GEORGIA_DISTRICTS.find(
-      (d) => (!cClean || d.city.toLowerCase() === cClean) && d.name.toLowerCase() === dClean
+      (d) =>
+        (!cClean || d.city.toLowerCase() === cClean) &&
+        (d.name.toLowerCase() === dClean ||
+          d.name.toLowerCase().includes(dClean) ||
+          dClean.includes(d.name.toLowerCase()))
     );
-    if (matchedDistrict) return { lat: matchedDistrict.lat, lng: matchedDistrict.lng };
+    if (matchedDistrict) {
+      return {
+        lat: matchedDistrict.lat,
+        lng: matchedDistrict.lng,
+        precision: 'district',
+        matchedDistrict: matchedDistrict.name,
+      };
+    }
   }
 
   if (cClean) {
     const matchedCity = GEORGIA_CITIES.find((c) => c.name.toLowerCase() === cClean);
-    if (matchedCity) return { lat: matchedCity.lat, lng: matchedCity.lng };
+    if (matchedCity) {
+      return { lat: matchedCity.lat, lng: matchedCity.lng, precision: 'city_fallback' };
+    }
   }
 
-  return TBILISI_CENTER;
+  return { lat: TBILISI_CENTER.lat, lng: TBILISI_CENTER.lng, precision: 'city_fallback' };
+}
+
+export function resolveLocationCoords(city: string, district?: string, street?: string): { lat: number; lng: number } {
+  const res = resolveLocationWithPrecision(city, district, street);
+  return { lat: res.lat, lng: res.lng };
 }
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {

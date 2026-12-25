@@ -198,6 +198,7 @@ interface LocationAutocompleteProps {
   placeholder: string;
   localSuggestions: PlaceSuggestion[];
   remoteFetcher?: (query: string) => Promise<PlaceSuggestion[]>;
+  debounceMs?: number;
   onChange: (value: string) => void;
   onSelect: (item: PlaceSuggestion) => void;
   required?: boolean;
@@ -211,6 +212,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   placeholder,
   localSuggestions,
   remoteFetcher,
+  debounceMs = 400,
   onChange,
   onSelect,
   required,
@@ -229,6 +231,7 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputWrapRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLUListElement | null>(null);
+  const remoteReqIdRef = useRef(0);
 
   const computeRect = useCallback(() => {
     const anchor = inputWrapRef.current || containerRef.current;
@@ -267,11 +270,22 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
       setRemoteItems([]);
       return;
     }
+    const reqId = ++remoteReqIdRef.current;
     const timer = window.setTimeout(() => {
-      void remoteFetcher(value).then((res) => setRemoteItems(res));
-    }, 280);
+      void remoteFetcher(value)
+        .then((res) => {
+          if (remoteReqIdRef.current === reqId) {
+            setRemoteItems(res);
+          }
+        })
+        .catch(() => {
+          if (remoteReqIdRef.current === reqId) {
+            setRemoteItems([]);
+          }
+        });
+    }, debounceMs);
     return () => window.clearTimeout(timer);
-  }, [value, open, remoteFetcher, disabled]);
+  }, [value, open, remoteFetcher, debounceMs, disabled]);
 
   useLayoutEffect(() => {
     if (!open || disabled) return;
@@ -389,14 +403,16 @@ export const LocationAutocompleteInput: React.FC<LocationAutocompleteProps> = ({
                   </div>
                   <span
                     className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
-                      item.source === 'live'
+                      item.source === 'live' || item.source === 'nominatim'
                         ? 'bg-[#E3F4EA] dark:bg-[#193326] text-[#1D6B42] dark:text-[#7ADBA6]'
                         : 'bg-[#F0E8E2] dark:bg-[#2D2521] text-[#6B5D56] dark:text-[#C4B5AD]'
                     }`}
                   >
                     {item.source === 'live'
                       ? ka.booking.placesSourceLive
-                      : ka.booking.placesSourceOffline}
+                      : item.source === 'nominatim'
+                        ? 'OSM'
+                        : ka.booking.placesSourceOffline}
                   </span>
                 </button>
               </li>

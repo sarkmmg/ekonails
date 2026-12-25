@@ -170,3 +170,76 @@ test('buildDailyScheduleMetrics includes Home -> Visit 1 -> ... -> Home when hom
   assert.ok(withHomeOneWay.summary.totalDistanceKm > noHome.summary.totalDistanceKm);
   assert.deepEqual(withHomeOneWay.summary.routeChainLabels, ['🏠 სახლი', 'საბურთალო', 'ვაკე']);
 });
+
+test('upsertAppointmentInList replaces rescheduled appointment in-place without leaving old-day duplicate', async () => {
+  const { upsertAppointmentInList } = await import('./scheduling');
+  const original = makeApt({ id: 'apt-move', date: '2026-12-20', startMinutes: 600 });
+  const other = makeApt({ id: 'apt-other', date: '2026-12-20', startMinutes: 780 });
+  const rescheduled = { ...original, date: '2026-12-21', startMinutes: 660 };
+
+  const updated = upsertAppointmentInList([original, other, original], rescheduled);
+  assert.equal(updated.length, 2);
+  assert.equal(updated.filter((a) => a.date === '2026-12-20').length, 1);
+  assert.equal(updated.filter((a) => a.date === '2026-12-21').length, 1);
+  assert.equal(updated.find((a) => a.id === 'apt-move')?.date, '2026-12-21');
+});
+
+test('buildDailyScheduleMetrics resolves street without district (ლუბლიანა 12) instead of fake 0.8 km city fallback', () => {
+  const baseSettings = createDefaultSettings('u1');
+  const aptLubliana = makeApt({
+    id: 'a-lubliana',
+    city: 'თბილისი',
+    district: '',
+    street: 'ლუბლიანა 12',
+    // Simulate stale TBILISI_CENTER fallback coords saved previously
+    lat: 41.7151,
+    lng: 44.8271,
+    startMinutes: 660,
+    totalDurationMinutes: 90,
+    price: 90,
+  });
+
+  const result = buildDailyScheduleMetrics([aptLubliana], {
+    ...baseSettings,
+    homeCity: 'თბილისი',
+    homeDistrict: 'ვაკე',
+    homeAddress: 'ჭავჭავაძის 30',
+    homeLat: 41.7099,
+    homeLng: 44.7568,
+    includeReturnTripHome: true,
+  });
+
+  assert.equal(result.enriched[0].waypoint.precision, 'street_catalog');
+  assert.equal(result.summary.hasApproximateAddress, false);
+  assert.deepEqual(result.summary.routeChainLabels, ['🏠 სახლი', 'ლუბლიანა 12', '🏠 სახლი']);
+  assert.ok(result.summary.totalDistanceKm > 10, `expected > 10 km roundtrip, got ${result.summary.totalDistanceKm}`);
+  assert.ok(result.summary.travelCost > 1, `expected > 1 GEL cost, got ${result.summary.travelCost}`);
+});
+
+test('buildDailyScheduleMetrics flags hasApproximateAddress and avoids fake 0.8 km when both home and stop fall back to city center', () => {
+  const baseSettings = createDefaultSettings('u1');
+  const genericApt = makeApt({
+    id: 'a-generic',
+    city: 'თბილისი',
+    district: '',
+    street: '',
+    lat: 41.7151,
+    lng: 44.8271,
+    startMinutes: 660,
+  });
+
+  const result = buildDailyScheduleMetrics([genericApt], {
+    ...baseSettings,
+    homeCity: 'თბილისი',
+    homeDistrict: '',
+    homeAddress: '',
+    homeLat: null,
+    homeLng: null,
+    includeReturnTripHome: true,
+  });
+
+  assert.equal(result.summary.hasApproximateAddress, true);
+  assert.equal(result.summary.totalDistanceKm, 0);
+  assert.equal(result.summary.travelCost, 0);
+});
+

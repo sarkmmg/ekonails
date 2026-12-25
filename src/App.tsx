@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { App as CapApp } from '@capacitor/app';
-import { ArrowLeft, Eye, Globe } from 'lucide-react';
+import { ArrowLeft, Eye, Globe, ScanLine } from 'lucide-react';
 import {
   AdminPermissions,
   AiBookingPrefill,
@@ -77,6 +77,7 @@ import {
   resolveQrLoginBackendUrl,
 } from './services/qrLogin';
 import { QrLoginApprovalModal } from './components/QrLoginComponents';
+import { QrScannerModal } from './components/QrScannerModal';
 import {
   AdminEditPublicBookingInput,
   checkAndLoadAdminAccess,
@@ -232,6 +233,7 @@ import {
   minutesToTime,
   resolveLocationCoords,
   timeToMinutes,
+  upsertAppointmentInList,
 } from './utils/scheduling';
 import {
   normalizeUserSettings,
@@ -497,6 +499,75 @@ function EkoNailsWorkspace() {
   clientsRef.current = clients;
   const appointmentsRef = useRef(appointments);
   appointmentsRef.current = appointments;
+  const pendingAppointmentMutationsRef = useRef<
+    Map<string, { type: 'upsert'; apt: Appointment; ts: number } | { type: 'delete'; ts: number }>
+  >(new Map());
+
+  const applyPendingAppointmentMutations = useCallback((incoming: Appointment[]): Appointment[] => {
+    const now = Date.now();
+    const pending = pendingAppointmentMutationsRef.current;
+    let merged: Appointment[] = [];
+    for (const apt of incoming) {
+      merged = upsertAppointmentInList(merged, apt);
+    }
+    if (pending.size === 0) return merged;
+
+    const byId = new Map(merged.map((a) => [a.id, a]));
+    for (const [id, mut] of Array.from(pending.entries())) {
+      if (now - mut.ts > 20_000) {
+        pending.delete(id);
+        continue;
+      }
+      const cloudMatch = byId.get(id);
+      if (mut.type === 'delete') {
+        if (!cloudMatch) {
+          pending.delete(id);
+        } else {
+          merged = merged.filter((a) => a.id !== id);
+        }
+      } else {
+        const synced =
+          Boolean(cloudMatch) &&
+          cloudMatch!.date === mut.apt.date &&
+          cloudMatch!.startMinutes === mut.apt.startMinutes &&
+          Boolean(cloudMatch!.timeUnknown) === Boolean(mut.apt.timeUnknown) &&
+          cloudMatch!.status === mut.apt.status &&
+          cloudMatch!.street === mut.apt.street &&
+          cloudMatch!.district === mut.apt.district &&
+          cloudMatch!.city === mut.apt.city &&
+          cloudMatch!.price === mut.apt.price;
+        if (synced) {
+          pending.delete(id);
+        } else {
+          merged = upsertAppointmentInList(merged, mut.apt);
+        }
+      }
+    }
+    return merged;
+  }, []);
+
+  const commitAppointmentsState = useCallback(
+    (nextOrUpdater: Appointment[] | ((prev: Appointment[]) => Appointment[])) => {
+      setAppointments((prev) => {
+        const rawNext = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+        let deduped: Appointment[] = [];
+        for (const apt of rawNext) {
+          deduped = upsertAppointmentInList(deduped, apt);
+        }
+        appointmentsRef.current = deduped;
+        if (!isNativeApp || nativeLocalHydratedRef.current) {
+          try {
+            localStorage.setItem(LS_KEYS.appointments, JSON.stringify(deduped));
+          } catch {
+            // ignore storage quota errors
+          }
+        }
+        return deduped;
+      });
+    },
+    [isNativeApp]
+  );
+
   const serviceSaveTimersRef = useRef<Map<string, number>>(new Map());
   const closeClientsInspectorRef = useRef<(() => boolean) | null>(null);
   const inFlightAvatarKeysRef = useRef<Set<string>>(new Set());
@@ -603,6 +674,7 @@ function EkoNailsWorkspace() {
     }
     return valid;
   });
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const deletedClientKeysSet = useMemo(() => new Set(deletedClientIds), [deletedClientIds]);
   const deletedClientKeysRef = useRef<Set<string>>(deletedClientKeysSet);
   deletedClientKeysRef.current = deletedClientKeysSet;
@@ -1356,7 +1428,14 @@ function EkoNailsWorkspace() {
         }
 
         setClients(reconciled.clients);
-        setAppointments(reconciled.appointments);
+        if (aptsToUpdateMap.size > 0) {
+          commitAppointmentsState((prev) =>
+            prev.map((a) => {
+              const upd = aptsToUpdateMap.get(a.id);
+              return upd ? { ...a, clientId: upd.clientId, clientName: upd.clientName } : a;
+            })
+          );
+        }
         try {
           localStorage.setItem(vikaCloudFlag, '1');
           localStorage.setItem(FIX_VIKA_MIGRATION_FLAG, '1');
@@ -1788,6 +1867,7 @@ function EkoNailsWorkspace() {
             }
           },
           onAppointments: (cloudApts) => {
+            const hadAptsSnapshotBefore = sawAptsSnapshot;
             sawAptsSnapshot = true;
             latestCloudApts = cloudApts;
             const cleanedApts = cloudApts.filter((a) => !isLegacyDemoName(a.clientName));
@@ -1806,8 +1886,9 @@ function EkoNailsWorkspace() {
               getLocalIsoDate(0),
               deletedClientKeysRef.current
             );
-            if (reconciledLocal.appointments.length > 0) {
-              setAppointments(reconciledLocal.appointments);
+            const mergedApts = applyPendingAppointmentMutations(reconciledLocal.appointments);
+            if (mergedApts.length > 0 || hadAptsSnapshotBefore) {
+              commitAppointmentsState(mergedApts);
             }
             if (reconciledLocal.clients.length > 0 && reconciledLocal.addedClients.length > 0) {
               setClients(reconciledLocal.clients);
@@ -3395,9 +3476,7 @@ function EkoNailsWorkspace() {
       let movedAptToSync: Appointment | null = null;
       let removedUnscheduledApt: Appointment | null = null;
 
-      let nextAppointmentsList = payload.isEdit
-        ? prevAppointmentsSnapshot.map((a) => (a.id === savedApt.id ? savedApt : a))
-        : [...prevAppointmentsSnapshot, savedApt];
+      let nextAppointmentsList = upsertAppointmentInList(prevAppointmentsSnapshot, savedApt);
 
       if (payload.cascadeShifts && payload.cascadeShifts.length > 0) {
         const shiftMap = new Map(
@@ -3452,9 +3531,42 @@ function EkoNailsWorkspace() {
         );
       }
 
+      // Register pending mutations so stale onSnapshot echoes cannot revert the rescheduled date/time
+      const mutTs = Date.now();
+      const pendingIds: string[] = [savedApt.id];
+      pendingAppointmentMutationsRef.current.set(savedApt.id, {
+        type: 'upsert',
+        apt: savedApt,
+        ts: mutTs,
+      });
+      for (const shifted of shiftedAptsToSync) {
+        pendingIds.push(shifted.id);
+        pendingAppointmentMutationsRef.current.set(shifted.id, {
+          type: 'upsert',
+          apt: shifted,
+          ts: mutTs,
+        });
+      }
+      if (movedAptToSync) {
+        const moved = movedAptToSync as Appointment;
+        pendingIds.push(moved.id);
+        pendingAppointmentMutationsRef.current.set(moved.id, {
+          type: 'upsert',
+          apt: moved,
+          ts: mutTs,
+        });
+      }
+      if (removedUnscheduledApt) {
+        pendingIds.push(removedUnscheduledApt.id);
+        pendingAppointmentMutationsRef.current.set(removedUnscheduledApt.id, {
+          type: 'delete',
+          ts: mutTs,
+        });
+      }
+
       // Optimistic UI update, followed by awaited Firestore persistence with rollback on failure
       setClients(nextClientsList);
-      setAppointments(nextAppointmentsList);
+      commitAppointmentsState(nextAppointmentsList);
 
       if (uid) {
         try {
@@ -3464,7 +3576,8 @@ function EkoNailsWorkspace() {
           ]);
         } catch (err) {
           console.error('[EkoNails] persistBooking cloud write failed:', err);
-          setAppointments(prevAppointmentsSnapshot);
+          pendingIds.forEach((id) => pendingAppointmentMutationsRef.current.delete(id));
+          commitAppointmentsState(prevAppointmentsSnapshot);
           setClients(prevClientsSnapshot);
           showToast(
             'ვიზიტის შენახვა ვერ მოხერხდა. შეამოწმეთ კავშირი და სცადეთ თავიდან.',
@@ -3556,6 +3669,7 @@ function EkoNailsWorkspace() {
       }
     },
     [
+      commitAppointmentsState,
       dispatchAppointmentEmail,
       firebaseUser,
       settings.autoReminders,
@@ -3654,13 +3768,18 @@ function EkoNailsWorkspace() {
           }
         }
         const prevAppointmentsSnapshot = appointmentsRef.current;
-        setAppointments((prev) => prev.filter((a) => a.id !== apt.id));
+        pendingAppointmentMutationsRef.current.set(apt.id, {
+          type: 'delete',
+          ts: Date.now(),
+        });
+        commitAppointmentsState((prev) => prev.filter((a) => a.id !== apt.id));
         if (firebaseUser) {
           try {
             await deleteAppointmentCloud(firebaseUser.uid, apt.id);
           } catch (err) {
             console.error('[EkoNails] handleDeleteAppointment cloud delete failed:', err);
-            setAppointments(prevAppointmentsSnapshot);
+            pendingAppointmentMutationsRef.current.delete(apt.id);
+            commitAppointmentsState(prevAppointmentsSnapshot);
             showToast(
               'ვიზიტის წაშლა ვერ მოხერხდა. შეამოწმეთ კავშირი და სცადეთ თავიდან.',
               'error'
@@ -3682,7 +3801,12 @@ function EkoNailsWorkspace() {
       const prevAppointmentsSnapshot = appointmentsRef.current;
       const prevClientsSnapshot = clientsRef.current;
       const completed: Appointment = { ...apt, status: 'completed' };
-      setAppointments((prev) => prev.map((a) => (a.id === apt.id ? completed : a)));
+      pendingAppointmentMutationsRef.current.set(completed.id, {
+        type: 'upsert',
+        apt: completed,
+        ts: Date.now(),
+      });
+      commitAppointmentsState((prev) => upsertAppointmentInList(prev, completed));
 
       let intervalToastLabel: string | null = null;
       let prevClientStatus: Client['status'] = 'scheduled';
@@ -3729,7 +3853,8 @@ function EkoNailsWorkspace() {
           await Promise.all(writes);
         } catch (err) {
           console.error('[EkoNails] handleCompleteAppointment cloud save failed:', err);
-          setAppointments(prevAppointmentsSnapshot);
+          pendingAppointmentMutationsRef.current.delete(completed.id);
+          commitAppointmentsState(prevAppointmentsSnapshot);
           setClients(prevClientsSnapshot);
           showToast(
             'ვიზიტის დასრულების შენახვა ვერ მოხერხდა. შეამოწმეთ კავშირი და სცადეთ თავიდან.',
@@ -3931,9 +4056,12 @@ function EkoNailsWorkspace() {
       const targetApt = appointmentsRef.current.find((a) => a.id === notice.appointmentId);
       if (targetApt) {
         const restoredApt: Appointment = { ...targetApt, status: 'scheduled' };
-        setAppointments((prev) =>
-          prev.map((a) => (a.id === restoredApt.id ? restoredApt : a))
-        );
+        pendingAppointmentMutationsRef.current.set(restoredApt.id, {
+          type: 'upsert',
+          apt: restoredApt,
+          ts: Date.now(),
+        });
+        commitAppointmentsState((prev) => upsertAppointmentInList(prev, restoredApt));
         if (firebaseUser) {
           void saveAppointmentCloud(firebaseUser.uid, restoredApt, false).catch(console.error);
         }
@@ -4015,17 +4143,27 @@ function EkoNailsWorkspace() {
         }
       }
 
-      setAppointments((prev) =>
+      const shiftTs = Date.now();
+      const updatedForCloud: Appointment[] = [];
+      commitAppointmentsState((prev) =>
         prev.map((a) => {
           const shiftedStart = updates.get(a.id);
           if (shiftedStart === undefined) return a;
           const updated: Appointment = { ...a, startMinutes: shiftedStart };
-          if (firebaseUser) {
-            void saveAppointmentCloud(firebaseUser.uid, updated, false).catch(console.error);
-          }
+          pendingAppointmentMutationsRef.current.set(updated.id, {
+            type: 'upsert',
+            apt: updated,
+            ts: shiftTs,
+          });
+          updatedForCloud.push(updated);
           return updated;
         })
       );
+      if (firebaseUser) {
+        updatedForCloud.forEach((updated) => {
+          void saveAppointmentCloud(firebaseUser.uid, updated, false).catch(console.error);
+        });
+      }
 
       dismissedDelayIdsRef.current.add(appointmentId);
       setDelayAlert((curr) => (curr?.appointmentId === appointmentId ? null : curr));
@@ -5220,6 +5358,20 @@ function EkoNailsWorkspace() {
     [showToast]
   );
 
+  const handleOpenQrScanner = useCallback(() => {
+    if (!firebaseUser) return;
+    setIsQrScannerOpen(true);
+  }, [firebaseUser]);
+
+  const handleQrScannedSession = useCallback((sessionId: string) => {
+    setIsQrScannerOpen(false);
+    setPendingQrSessionId(sessionId);
+  }, []);
+
+  const handleQrScanInvalid = useCallback(() => {
+    showToast('ეს QR კოდი ეკოNail შესვლის კოდი არ არის.', 'error');
+  }, [showToast]);
+
   const handlePublicEmailSignIn = async (email: string, password: string) => {
     await signInWithEmailPassword(email, password);
   };
@@ -5738,8 +5890,11 @@ function EkoNailsWorkspace() {
     const totalDur = isUnknownSvc ? 0 : baseDur + bufMins;
     const price = isUnknownSvc ? 0 : matchedService.price;
 
+    const existingLinkedApt = prevAppointmentsSnapshot.find(
+      (a) => a.sourcePublicBookingId === booking.id
+    );
     const newApt: Appointment = {
-      id: `apt-web-${Date.now()}`,
+      id: existingLinkedApt?.id || `apt-web-${Date.now()}`,
       ownerId: uid,
       clientId: matchedClient.id,
       clientName: matchedClient.name,
@@ -5749,8 +5904,8 @@ function EkoNailsWorkspace() {
       street: booking.address || matchedClient.street || '',
       apartment: matchedClient.apartment || '',
       accessNotes: matchedClient.accessNotes || '',
-      lat: matchedClient.lat,
-      lng: matchedClient.lng,
+      lat: coords.lat || matchedClient.lat,
+      lng: coords.lng || matchedClient.lng,
       date: booking.date,
       startMinutes: startMins,
       time: isUnknownTime ? '' : booking.time,
@@ -5771,16 +5926,23 @@ function EkoNailsWorkspace() {
       travelCost: 0,
       travelSource: 'offline',
       transportMode: settingsRef.current.transportMode,
-      calendarEventId: '',
+      calendarEventId: existingLinkedApt?.calendarEventId || '',
       sourcePublicBookingId: booking.id,
       notes: booking.note ? `საიტიდან: ${booking.note}` : 'ონლაინ ჩაწერა საიტიდან',
       status: 'scheduled',
     };
 
-    setAppointments((prev) => [...prev, newApt]);
+    pendingAppointmentMutationsRef.current.set(newApt.id, {
+      type: 'upsert',
+      apt: newApt,
+      ts: Date.now(),
+    });
+    commitAppointmentsState((prev) => upsertAppointmentInList(prev, newApt));
     if (firebaseUser) {
       try {
-        const tasks: Promise<void>[] = [saveAppointmentCloud(firebaseUser.uid, newApt, true)];
+        const tasks: Promise<void>[] = [
+          saveAppointmentCloud(firebaseUser.uid, newApt, !existingLinkedApt),
+        ];
         if (clientToPersist) {
           tasks.push(
             saveClientCloud(firebaseUser.uid, clientToPersist.client, clientToPersist.isNew)
@@ -5789,7 +5951,8 @@ function EkoNailsWorkspace() {
         await Promise.all(tasks);
       } catch (err) {
         console.error('[EkoNails] handleConfirmSiteBooking cloud save failed:', err);
-        setAppointments(prevAppointmentsSnapshot);
+        pendingAppointmentMutationsRef.current.delete(newApt.id);
+        commitAppointmentsState(prevAppointmentsSnapshot);
         setClients(prevClientsSnapshot);
         showToast(
           'ვიზიტის განრიგში შენახვა ვერ მოხერხდა. შეამოწმეთ კავშირი და სცადეთ თავიდან.',
@@ -5858,6 +6021,60 @@ function EkoNailsWorkspace() {
     patch: AdminEditPublicBookingInput
   ) => {
     await updatePublicBookingByAdminCloud(booking.id, patch);
+
+    // Sync any linked schedule Appointment in-place so rescheduling/cancelling reflects immediately without refresh
+    const linkedApt = appointmentsRef.current.find((a) => a.sourcePublicBookingId === booking.id);
+    if (linkedApt) {
+      if (patch.status === 'cancelled' || patch.status === 'rejected') {
+        pendingAppointmentMutationsRef.current.set(linkedApt.id, {
+          type: 'delete',
+          ts: Date.now(),
+        });
+        commitAppointmentsState((prev) => prev.filter((a) => a.id !== linkedApt.id));
+        if (firebaseUser) {
+          await deleteAppointmentCloud(firebaseUser.uid, linkedApt.id).catch(console.error);
+        }
+      } else {
+        const matchedService = patch.serviceId
+          ? servicesRef.current.find((s) => s.id === patch.serviceId)
+          : undefined;
+        const isUnknownTime = Boolean(patch.timeUnknown || !patch.time);
+        const startMins = isUnknownTime ? 0 : timeToMinutes(patch.time);
+        const updatedApt: Appointment = {
+          ...linkedApt,
+          date: patch.date || linkedApt.date,
+          startMinutes: startMins,
+          time: isUnknownTime ? '' : patch.time,
+          timeUnknown: isUnknownTime,
+          ...(matchedService
+            ? {
+                serviceIds: [matchedService.id],
+                serviceNames: [matchedService.name],
+                serviceUnknown: false,
+                baseDurationMinutes: matchedService.durationMinutes,
+                bufferMinutes: matchedService.bufferMinutes,
+                useBuffer: matchedService.bufferMinutes > 0,
+                totalDurationMinutes:
+                  matchedService.durationMinutes + matchedService.bufferMinutes,
+                price: matchedService.price,
+                priceUnknown: false,
+              }
+            : patch.serviceName
+              ? { serviceNames: [patch.serviceName] }
+              : {}),
+        };
+        pendingAppointmentMutationsRef.current.set(updatedApt.id, {
+          type: 'upsert',
+          apt: updatedApt,
+          ts: Date.now(),
+        });
+        commitAppointmentsState((prev) => upsertAppointmentInList(prev, updatedApt));
+        if (firebaseUser) {
+          await saveAppointmentCloud(firebaseUser.uid, updatedApt, false).catch(console.error);
+        }
+      }
+    }
+
     const matchedProfile =
       booking.userId && booking.userId !== 'guest'
         ? customerProfiles.find((p) => p.uid === booking.userId)
@@ -6119,6 +6336,7 @@ function EkoNailsWorkspace() {
           onOpenAdminPanel={() => setWebViewMode('admin')}
           theme={theme}
           onToggleTheme={handleToggleTheme}
+          onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
           siteSettings={publicSiteSettings}
           publicAiConfig={publicAiConfig}
           publicAvailability={publicAvailability}
@@ -6141,6 +6359,13 @@ function EkoNailsWorkspace() {
           onSubmitPublicBooking={handleSubmitPublicBooking}
           onSubmitAiChatBooking={handleSubmitAiChatBooking}
           onCancelPublicBooking={handleCancelPublicBooking}
+        />
+
+        <QrScannerModal
+          isOpen={isQrScannerOpen && Boolean(firebaseUser)}
+          onClose={() => setIsQrScannerOpen(false)}
+          onScanSessionId={handleQrScannedSession}
+          onInvalidQr={handleQrScanInvalid}
         />
 
         <QrLoginApprovalModal
@@ -6191,6 +6416,7 @@ function EkoNailsWorkspace() {
         onToggleAssistant={() => setIsAssistantOpen((v) => !v)}
         unreadDirectCount={effectivePermissions.canUseAdminChat ? unreadDirectTotal : 0}
         onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
+        onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
         permissions={effectivePermissions}
       />
 
@@ -6229,6 +6455,7 @@ function EkoNailsWorkspace() {
         isOnline={isOnline}
         counts={sidebarCounts}
         onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
+        onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
         permissions={effectivePermissions}
         isSuperAdminView={isEffectiveSuperAdmin}
       />
@@ -6266,6 +6493,7 @@ function EkoNailsWorkspace() {
           isOnline={isOnline}
           counts={sidebarCounts}
           onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
+          onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
           permissions={effectivePermissions}
           isSuperAdminView={isEffectiveSuperAdmin}
         />
@@ -6274,6 +6502,18 @@ function EkoNailsWorkspace() {
           <div className="eko-workspace-container md:max-w-[1440px] md:mx-auto">
           {!isNativeApp && (
             <div className="hidden md:flex items-center justify-end gap-2 mb-3">
+              {firebaseUser && (
+                <button
+                  type="button"
+                  onClick={handleOpenQrScanner}
+                  title="QR სკანერი"
+                  aria-label="QR სკანერი"
+                  data-testid="desktop-topbar-qr-scanner-btn"
+                  className="w-9 h-9 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:border-primary/50 hover:text-primary-deep shadow-xs transition-colors cursor-pointer shrink-0"
+                >
+                  <ScanLine className="w-4 h-4 shrink-0" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setWebViewMode('public')}
@@ -6654,6 +6894,13 @@ function EkoNailsWorkspace() {
       />
 
       <ConfirmDialog config={confirmDialog} onClose={() => setConfirmDialog(null)} />
+
+      <QrScannerModal
+        isOpen={isQrScannerOpen && Boolean(firebaseUser)}
+        onClose={() => setIsQrScannerOpen(false)}
+        onScanSessionId={handleQrScannedSession}
+        onInvalidQr={handleQrScanInvalid}
+      />
 
       <QrLoginApprovalModal
         sessionId={pendingQrSessionId}
