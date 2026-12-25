@@ -64,7 +64,7 @@ async function callServerGeminiGenerateContent(params: {
   const { apiKey, model, systemInstruction, contents, temperature, responseMimeType } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  )}:generateContent`;
 
   const maxAttempts = 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -77,6 +77,7 @@ async function callServerGeminiGenerateContent(params: {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
             'User-Agent': 'aistudio-build',
           },
           body: JSON.stringify({

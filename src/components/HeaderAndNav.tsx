@@ -183,7 +183,9 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="QR სკანერი"
               aria-label="QR სკანერი"
               data-testid="mobile-topbar-qr-scanner-btn"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer"
+              className={`${
+                isNativePlatformSafe() ? 'flex' : 'flex md:hidden'
+              } w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface-card border border-outline items-center justify-center text-on-surface hover:bg-surface-variant transition-colors shrink-0 cursor-pointer`}
             >
               <ScanLine className="w-[18px] h-[18px]" />
             </button>
@@ -590,7 +592,9 @@ const NavigationMenuContent: React.FC<NavigationMenuContentProps> = ({
               aria-label="QR სკანერი"
               title="QR სკანერი"
               data-testid="sidebar-qr-scanner-btn"
-              className="w-9 h-9 shrink-0 rounded-xl bg-surface-variant border border-outline flex items-center justify-center text-on-surface hover:bg-outline/50 transition-colors cursor-pointer"
+              className={`${
+                isNativePlatformSafe() ? 'flex' : 'flex md:hidden'
+              } w-9 h-9 shrink-0 rounded-xl bg-surface-variant border border-outline items-center justify-center text-on-surface hover:bg-outline/50 transition-colors cursor-pointer`}
             >
               <ScanLine className="w-4 h-4" />
             </button>

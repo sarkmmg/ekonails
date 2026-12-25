@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { App as CapApp } from '@capacitor/app';
-import { ArrowLeft, Eye, Globe, ScanLine } from 'lucide-react';
+import { ArrowLeft, Eye, Globe } from 'lucide-react';
 import {
   AdminPermissions,
   AiBookingPrefill,
@@ -3788,8 +3788,10 @@ function EkoNailsWorkspace() {
           }
         }
         if (apt.sourcePublicBookingId) {
-          void syncLinkedPublicBookingStatus(apt.sourcePublicBookingId, 'cancelled');
+          await syncLinkedPublicBookingStatus(apt.sourcePublicBookingId, 'cancelled');
         }
+        dismissedDelayIdsRef.current.add(apt.id);
+        setDelayAlert((curr) => (curr?.appointmentId === apt.id ? null : curr));
         dispatchAppointmentEmail(apt, 'cancelled');
         showToast('ვიზიტი წაიშალა', 'info');
       },
@@ -4114,62 +4116,120 @@ function EkoNailsWorkspace() {
   );
 
   const handleShiftAppointmentMinutes = useCallback(
-    (appointmentId: string, deltaMinutes: number) => {
+    async (appointmentId: string, deltaMinutes: number) => {
       const target = appointmentsRef.current.find(
         (a) => a.id === appointmentId && a.status === 'scheduled'
       );
       if (!target) return;
 
       const safeDelta = Math.max(5, Math.min(180, Math.round(deltaMinutes)));
-      const newStart = Math.min(23 * 60 + 45, target.startMinutes + safeDelta);
+      const shiftIsoDateByDays = (isoDate: string, deltaDays: number): string => {
+        if (!deltaDays) return isoDate;
+        const [y, m, d] = isoDate.split('-').map(Number);
+        const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+        const yy = dt.getFullYear();
+        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getDate()).padStart(2, '0');
+        return `${yy}-${mm}-${dd}`;
+      };
+
+      const computeShiftedDateAndTime = (baseDate: string, rawMinutes: number) => {
+        const dayOffset = Math.floor(rawMinutes / 1440);
+        const wrappedMinutes = ((rawMinutes % 1440) + 1440) % 1440;
+        const date = dayOffset === 0 ? baseDate : shiftIsoDateByDays(baseDate, dayOffset);
+        return {
+          date,
+          startMinutes: wrappedMinutes,
+          time: minutesToTime(wrappedMinutes),
+        };
+      };
+
+      const rawTargetStart = target.startMinutes + safeDelta;
+      const updates = new Map<string, { date: string; startMinutes: number; time: string }>();
+      updates.set(target.id, computeShiftedDateAndTime(target.date, rawTargetStart));
+
+      // Cascade subsequent overlapping same-day appointments cleanly
       const dayPeers = appointmentsRef.current
         .filter((a) => a.date === target.date && a.status === 'scheduled')
         .sort((a, b) => a.startMinutes - b.startMinutes);
 
-      const updates = new Map<string, number>();
-      updates.set(target.id, newStart);
-
-      // Cascade subsequent overlapping same-day appointments cleanly
-      let prevEnd = newStart + target.totalDurationMinutes;
+      let prevEnd = rawTargetStart + Math.max(0, Number(target.totalDurationMinutes) || 0);
       for (const peer of dayPeers) {
         if (peer.id === target.id || peer.startMinutes < target.startMinutes) continue;
         const requiredStart = prevEnd + Math.max(5, peer.travelMinutes || 10);
         if (peer.startMinutes < requiredStart) {
-          const cascadedStart = Math.min(23 * 60 + 45, requiredStart);
-          updates.set(peer.id, cascadedStart);
-          prevEnd = cascadedStart + peer.totalDurationMinutes;
+          updates.set(peer.id, computeShiftedDateAndTime(peer.date, requiredStart));
+          prevEnd = requiredStart + Math.max(0, Number(peer.totalDurationMinutes) || 0);
         } else {
-          prevEnd = peer.startMinutes + peer.totalDurationMinutes;
+          prevEnd = peer.startMinutes + Math.max(0, Number(peer.totalDurationMinutes) || 0);
         }
       }
 
+      const prevAppointmentsSnapshot = appointmentsRef.current;
       const shiftTs = Date.now();
-      const updatedForCloud: Appointment[] = [];
-      commitAppointmentsState((prev) =>
-        prev.map((a) => {
-          const shiftedStart = updates.get(a.id);
-          if (shiftedStart === undefined) return a;
-          const updated: Appointment = { ...a, startMinutes: shiftedStart };
-          pendingAppointmentMutationsRef.current.set(updated.id, {
-            type: 'upsert',
-            apt: updated,
-            ts: shiftTs,
-          });
-          updatedForCloud.push(updated);
-          return updated;
-        })
-      );
-      if (firebaseUser) {
-        updatedForCloud.forEach((updated) => {
-          void saveAppointmentCloud(firebaseUser.uid, updated, false).catch(console.error);
+      const updatedAtIso = new Date(shiftTs).toISOString();
+      const shiftedAppointments: Appointment[] = [];
+      const updatedById = new Map<string, Appointment>();
+
+      for (const a of prevAppointmentsSnapshot) {
+        const shiftInfo = updates.get(a.id);
+        if (!shiftInfo) continue;
+        const updated: Appointment = {
+          ...a,
+          date: shiftInfo.date,
+          startMinutes: shiftInfo.startMinutes,
+          time: shiftInfo.time,
+          timeUnknown: false,
+          updatedAt: updatedAtIso,
+        };
+        shiftedAppointments.push(updated);
+        updatedById.set(updated.id, updated);
+        pendingAppointmentMutationsRef.current.set(updated.id, {
+          type: 'upsert',
+          apt: updated,
+          ts: shiftTs,
         });
+      }
+
+      if (shiftedAppointments.length === 0) return;
+
+      commitAppointmentsState((prev) => prev.map((a) => updatedById.get(a.id) ?? a));
+
+      if (firebaseUser) {
+        try {
+          await Promise.all(
+            shiftedAppointments.map((updated) =>
+              saveAppointmentCloud(firebaseUser.uid, updated, false)
+            )
+          );
+        } catch (err) {
+          console.error('[EkoNails] handleShiftAppointmentMinutes cloud save failed:', err);
+          shiftedAppointments.forEach((updated) => {
+            pendingAppointmentMutationsRef.current.delete(updated.id);
+          });
+          commitAppointmentsState(prevAppointmentsSnapshot);
+          showToast(
+            'ვიზიტის გადაწევა ვერ შეინახა. შეამოწმეთ კავშირი და სცადეთ თავიდან.',
+            'error'
+          );
+          return;
+        }
+      }
+
+      const linkedPublicShifted = shiftedAppointments.filter((apt) =>
+        Boolean(apt.sourcePublicBookingId)
+      );
+      if (linkedPublicShifted.length > 0) {
+        await Promise.all(
+          linkedPublicShifted.map((apt) => syncLinkedPublicBookingOnUpdate(apt))
+        );
       }
 
       dismissedDelayIdsRef.current.add(appointmentId);
       setDelayAlert((curr) => (curr?.appointmentId === appointmentId ? null : curr));
       showToast(ka.assistant.actionShiftedToast(target.clientName, safeDelta));
     },
-    [firebaseUser, showToast]
+    [commitAppointmentsState, firebaseUser, showToast, syncLinkedPublicBookingOnUpdate]
   );
 
   const handleSendDelayWhatsapp = useCallback(
@@ -4184,8 +4244,6 @@ function EkoNailsWorkspace() {
     (appointmentId: string) => {
       const target = appointmentsRef.current.find((a) => a.id === appointmentId);
       if (!target) return;
-      dismissedDelayIdsRef.current.add(appointmentId);
-      setDelayAlert((curr) => (curr?.appointmentId === appointmentId ? null : curr));
       handleDeleteAppointment(target);
     },
     [handleDeleteAppointment]
@@ -6493,7 +6551,7 @@ function EkoNailsWorkspace() {
           isOnline={isOnline}
           counts={sidebarCounts}
           onOpenPublicWebsite={!isNativeApp ? () => setWebViewMode('public') : undefined}
-          onOpenQrScanner={firebaseUser ? handleOpenQrScanner : undefined}
+          onOpenQrScanner={firebaseUser && isNativeApp ? handleOpenQrScanner : undefined}
           permissions={effectivePermissions}
           isSuperAdminView={isEffectiveSuperAdmin}
         />
@@ -6502,18 +6560,6 @@ function EkoNailsWorkspace() {
           <div className="eko-workspace-container md:max-w-[1440px] md:mx-auto">
           {!isNativeApp && (
             <div className="hidden md:flex items-center justify-end gap-2 mb-3">
-              {firebaseUser && (
-                <button
-                  type="button"
-                  onClick={handleOpenQrScanner}
-                  title="QR სკანერი"
-                  aria-label="QR სკანერი"
-                  data-testid="desktop-topbar-qr-scanner-btn"
-                  className="w-9 h-9 rounded-xl bg-surface-card border border-outline flex items-center justify-center text-on-surface hover:border-primary/50 hover:text-primary-deep shadow-xs transition-colors cursor-pointer shrink-0"
-                >
-                  <ScanLine className="w-4 h-4 shrink-0" />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setWebViewMode('public')}

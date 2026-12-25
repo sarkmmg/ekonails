@@ -261,6 +261,29 @@ export function resolveGeminiClientApiKey(
   return '';
 }
 
+/**
+ * Shared active Gemini API key resolver used by Admin AI Assistant, Public AI Consultant,
+ * and Self-Diagnostics. Always prioritizes the active build/env `VITE_GEMINI_API_KEY`
+ * over any stale/depleted `settings.customGeminiApiKey` stored in Firestore/localStorage,
+ * while retaining a distinct `customGeminiApiKey` only as a secondary fallback.
+ */
+export function resolveActiveGeminiApiKeys(
+  viteEnvApiKey?: string,
+  customGeminiApiKey?: string
+): string[] {
+  const keys: string[] = [];
+  const pushValid = (raw?: string) => {
+    const clean = (raw || '').trim();
+    if (!clean || clean === 'MY_GEMINI_API_KEY') return;
+    if (!keys.includes(clean)) {
+      keys.push(clean);
+    }
+  };
+  pushValid(viteEnvApiKey);
+  pushValid(customGeminiApiKey);
+  return keys;
+}
+
 export function buildAssistantContextSnapshot(params: {
   appointments: Appointment[];
   clients: Client[];
@@ -938,8 +961,13 @@ export function parseGeminiAssistantReply(rawText: string): {
 }
 
 export function formatGeminiErrorKa(status: number | null, detail?: string): string {
-  const cleanDetail = (detail || '').trim().slice(0, 220);
-  const suffix = cleanDetail ? `: ${cleanDetail}` : '';
+  const sanitizedDetail = (detail || '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/[?&](?:key|api_key|token)=[^\s&]+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+  const suffix = sanitizedDetail ? `: ${sanitizedDetail}` : '';
 
   if (status === 0) {
     return (
@@ -947,7 +975,10 @@ export function formatGeminiErrorKa(status: number | null, detail?: string): str
       'შეამოწმეთ გასაღების კონფიგურაცია.'
     );
   }
-  if (status === 408 || /timeout|aborted|დრო ამოიწურა/i.test(cleanDetail)) {
+  if (status === 402) {
+    return 'Gemini API-ის კრედიტები ან ბალანსი ამოიწურა (HTTP 402). შეამოწმეთ აქტიური API გასაღები.';
+  }
+  if (status === 408 || /timeout|aborted|დრო ამოიწურა/i.test(sanitizedDetail)) {
     return 'მოთხოვნის დრო ამოიწურა (15 წმ) — სცადეთ კიდევ ერთხელ.';
   }
   if (status === 400 || status === 401 || status === 403) {

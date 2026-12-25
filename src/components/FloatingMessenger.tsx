@@ -791,38 +791,38 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
               <div
                 role="tablist"
                 aria-label="ჩატის არხები"
-                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface/80 border border-outline/70"
+                className="grid grid-cols-2 gap-1 w-full min-w-0 p-1 rounded-xl bg-surface/80 border border-outline/70"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={effectiveTab === 'ai'}
                   onClick={() => setActiveTab('ai')}
-                  className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                  className={`min-w-0 w-full h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-[11.5px] font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer overflow-hidden ${
                     effectiveTab === 'ai'
                       ? 'bg-primary-deep text-on-primary-deep shadow-xs'
                       : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>AI ასისტენტი</span>
+                  <span className="truncate">AI ასისტენტი</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={effectiveTab === 'customers'}
                   onClick={() => setActiveTab('customers')}
-                  className={`h-8 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                  className={`min-w-0 w-full h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-[11.5px] font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer overflow-hidden ${
                     effectiveTab === 'customers'
                       ? 'bg-primary-deep text-on-primary-deep shadow-xs'
                       : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-card/70'
                   }`}
                 >
                   <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>მომხმარებლები</span>
+                  <span className="truncate">მომხმარებლები</span>
                   {totalUnreadCustomers > 0 && (
                     <span
-                      className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center tabular-nums ${
+                      className={`shrink-0 min-w-[16px] h-[16px] px-1 rounded-full text-[9.5px] font-bold inline-flex items-center justify-center tabular-nums ${
                         effectiveTab === 'customers'
                           ? 'bg-white/25 text-white'
                           : 'bg-emerald-600 text-white'
@@ -838,10 +838,10 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
 
           {/* TAB 1: AI ASSISTANT CONVERSATION */}
           {effectiveTab === 'ai' ? (
-            <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3 bg-surface/50">
+            <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3.5 py-3.5 space-y-3 bg-surface/50">
               {messages.length === 0 && (
-                <div className="space-y-2.5">
-                  <div className="p-3 rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-xs leading-relaxed text-on-surface shadow-xs">
+                <div className="space-y-2.5 min-w-0">
+                  <div className="min-w-0 max-w-full p-3 rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-xs leading-relaxed text-on-surface shadow-xs break-words [overflow-wrap:anywhere]">
                     {ka.assistant.welcomeGreeting}
                   </div>
                   <div className="grid grid-cols-1 gap-1.5">
@@ -878,7 +878,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                 return (
                   <div
                     key={msg.id}
-                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                    className={`min-w-0 w-full flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     {imageUrls.length > 0 && (
                       <div className="mb-1.5 flex flex-wrap justify-end gap-1.5 max-w-[86%]">
@@ -908,7 +908,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                     )}
 
                     <div
-                      className={`max-w-[88%] px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                      className={`min-w-0 max-w-[88%] px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                         isUser
                           ? 'rounded-2xl rounded-tr-sm bg-primary-deep text-on-primary-deep font-medium'
                           : 'rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-on-surface shadow-xs'
@@ -919,7 +919,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
 
                     {/* Inline CMS Draft Preview Card */}
                     {!isUser && draft && (
-                      <div className="mt-2 w-full max-w-[95%] rounded-2xl border-2 border-primary/40 bg-surface-card p-3 shadow-sm space-y-2">
+                      <div className="mt-2 min-w-0 w-full max-w-[95%] rounded-2xl border-2 border-primary/40 bg-surface-card p-3 shadow-sm space-y-2 break-words [overflow-wrap:anywhere]">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-bold text-primary-deep">
                             {draft.kind === 'portfolio'
@@ -1067,10 +1067,12 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
               )}
 
               {(error || localError) && (
-                <div className="p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container space-y-2">
-                  <div className="flex items-start gap-2">
+                <div className="min-w-0 max-w-full overflow-hidden p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container space-y-2">
+                  <div className="flex items-start gap-2 min-w-0">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-conflict" />
-                    <span className="break-words">{error || localError}</span>
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                      {error || localError}
+                    </span>
                   </div>
                   {error && onRetryLastMessage && !isLoading && (
                     <button
@@ -1090,7 +1092,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
             </div>
           ) : (
             /* TAB 2: CUSTOMERS DIRECT CHAT INBOX (Firestore `direct_chats`) */
-            <div className="flex-1 overflow-y-auto bg-surface/50 flex flex-col">
+            <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-surface/50 flex flex-col">
               {activeThread ? (
                 <>
                   <div className="shrink-0 px-3 py-2 border-b border-outline/70 bg-surface-card/90 flex items-center justify-between gap-2 min-w-0">
@@ -1124,7 +1126,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
+                  <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3.5 py-3 space-y-2.5">
                     {directMessages.length === 0 ? (
                       <div className="py-10 text-center text-xs text-on-surface-variant">
                         ჯერ შეტყობინებები არ არის. მიწერეთ მომხმარებელს ქვემოთ.
@@ -1135,7 +1137,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                         return (
                           <div
                             key={msg.id}
-                            className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                            className={`min-w-0 w-full flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                           >
                             {msg.attachments.length > 0 && (
                               <div className="mb-1 flex flex-wrap gap-1.5 max-w-[85%]">
@@ -1161,7 +1163,7 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                             )}
                             {msg.text && (
                               <div
-                                className={`max-w-[86%] px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                                className={`min-w-0 max-w-[86%] px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                                   isMine
                                     ? 'rounded-2xl rounded-tr-sm bg-primary-deep text-on-primary-deep font-medium'
                                     : 'rounded-2xl rounded-tl-sm bg-surface-card border border-outline text-on-surface'
@@ -1179,9 +1181,11 @@ export const FloatingMessenger: React.FC<FloatingMessengerProps> = ({
                     )}
 
                     {localError && (
-                      <div className="p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container flex items-start gap-2">
+                      <div className="min-w-0 max-w-full overflow-hidden p-2.5 rounded-xl bg-conflict-container border border-conflict/30 text-xs text-on-conflict-container flex items-start gap-2">
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-conflict" />
-                        <span>{localError}</span>
+                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                          {localError}
+                        </span>
                       </div>
                     )}
 

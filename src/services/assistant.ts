@@ -9,11 +9,12 @@ import {
   buildAssistantSystemPrompt,
   formatGeminiErrorKa,
   parseGeminiAssistantReply,
-  resolveGeminiClientApiKey,
+  resolveActiveGeminiApiKeys,
 } from '../utils/assistantContext';
 import { extractDataUrlParts } from '../utils/chatAttachments';
 import {
   DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+  GEMINI_PROXY_TIMEOUT_MS,
   GEMINI_REQUEST_TIMEOUT_MS,
   GeminiContentPart,
   appendPartsToLastUserContent,
@@ -24,6 +25,7 @@ import {
   runWithGeminiModelFallback,
   sanitizeGeminiContents,
 } from '../utils/geminiFallback';
+import { isNativePlatformSafe } from '../utils/platform';
 
 export interface AssistantChatResponse {
   reply: string;
@@ -60,7 +62,7 @@ async function callGeminiDirectRest(params: {
   const { apiKey, model, message, history, context, attachments = [] } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  )}:generateContent`;
 
   const attachmentParts: GeminiContentPart[] = [];
 
@@ -98,7 +100,10 @@ async function callGeminiDirectRest(params: {
       endpoint,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           systemInstruction: {
             parts: [{ text: buildAssistantSystemPrompt(context) }],
@@ -153,8 +158,48 @@ async function callGeminiDirectRest(params: {
   return { ok: true, data: parsed };
 }
 
+async function tryServerAssistantRoute(params: {
+  message: string;
+  history: AssistantMessage[];
+  context: AssistantContextSnapshot;
+  preferredModel?: string;
+}): Promise<AssistantChatResponse | null> {
+  if (isNativePlatformSafe()) return null;
+  try {
+    const res = await fetchWithTimeout(
+      '/api/assistant/chat',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: params.message,
+          history: params.history,
+          context: params.context,
+          preferredModel: params.preferredModel,
+        }),
+      },
+      GEMINI_PROXY_TIMEOUT_MS
+    );
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !contentType.includes('application/json')) return null;
+    const json = (await res.json().catch(() => null)) as {
+      reply?: unknown;
+      actions?: unknown;
+    } | null;
+    if (!json || typeof json.reply !== 'string' || !json.reply.trim()) return null;
+    const parsed = parseGeminiAssistantReply(
+      JSON.stringify({ reply: json.reply, actions: Array.isArray(json.actions) ? json.actions : [] })
+    );
+    return parsed || { reply: json.reply.trim(), action: null, actions: [] };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Calls Google Gemini REST API directly from the frontend (works identically on Static Web & Android APK).
+ * Calls Google Gemini REST API using the exact same active key resolver and
+ * `x-goog-api-key` header auth as Public AI Consultant and Self-Diagnostics
+ * (works identically on Static Web, Full-Stack Web, and Android APK).
  */
 export async function sendAssistantMessage(params: {
   message: string;
@@ -166,38 +211,69 @@ export async function sendAssistantMessage(params: {
 }): Promise<AssistantChatResponse> {
   const { message, history, context, customGeminiApiKey, preferredModel, attachments } = params;
 
-  const clientApiKey = resolveGeminiClientApiKey(
-    customGeminiApiKey,
-    import.meta.env.VITE_GEMINI_API_KEY as string | undefined
+  const candidateKeys = resolveActiveGeminiApiKeys(
+    import.meta.env.VITE_GEMINI_API_KEY as string | undefined,
+    customGeminiApiKey
+  );
+  const modelChain = resolveGeminiModelChain(preferredModel ?? loadStoredGeminiModel());
+  const hasImageAttachments = Boolean(
+    attachments?.some((a) => a.kind === 'image' && Boolean(a.dataUrl))
   );
 
-  if (!clientApiKey) {
+  let lastFailure: { status: number | null; detail: string } | null = null;
+
+  for (let i = 0; i < candidateKeys.length; i++) {
+    const apiKey = candidateKeys[i];
+    const result = await runWithGeminiModelFallback(
+      (model) =>
+        callGeminiDirectRest({
+          apiKey,
+          model,
+          message,
+          history,
+          context,
+          attachments,
+        }),
+      modelChain,
+      {
+        retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+        logPrefix: 'AdminAiDirect',
+        apiKey,
+      }
+    );
+
+    if (result.ok) {
+      return result.data;
+    }
+
+    lastFailure = { status: result.status, detail: result.detail };
+    const isKeyLevelError =
+      result.status === 401 ||
+      result.status === 402 ||
+      result.status === 403 ||
+      result.status === 429;
+    if (!isKeyLevelError) {
+      break;
+    }
+  }
+
+  // Fallback to server-side /api/assistant/chat when running on full-stack web
+  // and no client key succeeded (e.g. server-only GEMINI_API_KEY configured).
+  if (!hasImageAttachments) {
+    const serverReply = await tryServerAssistantRoute({
+      message,
+      history,
+      context,
+      preferredModel: preferredModel ?? loadStoredGeminiModel(),
+    });
+    if (serverReply) {
+      return serverReply;
+    }
+  }
+
+  if (!lastFailure) {
     throw new Error(formatGeminiErrorKa(0));
   }
 
-  const modelChain = resolveGeminiModelChain(preferredModel ?? loadStoredGeminiModel());
-
-  const result = await runWithGeminiModelFallback(
-    (model) =>
-      callGeminiDirectRest({
-        apiKey: clientApiKey,
-        model,
-        message,
-        history,
-        context,
-        attachments,
-      }),
-    modelChain,
-    {
-      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
-      logPrefix: 'AdminAiDirect',
-      apiKey: clientApiKey,
-    }
-  );
-
-  if (result.ok) {
-    return result.data;
-  }
-
-  throw new Error(formatGeminiErrorKa(result.status, result.detail));
+  throw new Error(formatGeminiErrorKa(lastFailure.status, lastFailure.detail));
 }

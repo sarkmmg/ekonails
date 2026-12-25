@@ -18,7 +18,7 @@ import {
   sanitizeLogText,
 } from './diagnosticsBuffer';
 import { normalizeGeorgianPhone } from '../utils/cmsUtils';
-import { resolveGeminiClientApiKey } from '../utils/assistantContext';
+import { resolveActiveGeminiApiKeys } from '../utils/assistantContext';
 import {
   fetchWithTimeout,
   isTimeoutError,
@@ -1087,10 +1087,11 @@ async function runGeminiLivePing(params: {
   apiKeyAvailable: boolean;
   resolvedApiKey: string;
 }> {
-  const apiKey = resolveGeminiClientApiKey(
-    params.customGeminiApiKey,
-    import.meta.env.VITE_GEMINI_API_KEY as string | undefined
+  const candidateKeys = resolveActiveGeminiApiKeys(
+    import.meta.env.VITE_GEMINI_API_KEY as string | undefined,
+    params.customGeminiApiKey
   );
+  const apiKey = candidateKeys[0] || '';
   const modelChain = resolveGeminiModelChain(params.preferredGeminiModel);
 
   if (!apiKey) {

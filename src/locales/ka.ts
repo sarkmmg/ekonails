@@ -540,7 +540,7 @@ export const ka = {
     undoBtn: 'დაბრუნება',
     undoneToast: 'ვიზიტი დაბრუნდა აქტიურ განრიგში',
     delayWarningBanner: (name: string, district: string) =>
-      `⚠️ შემდეგ მომხმარებელთან (${name}, ${district}) გაგვიანდება! თუ მალე არ გახვალ, დაგაგვიანდება.`,
+      `შემდეგ მომხმარებელთან (${name}, ${district}) გაგვიანდება! თუ მალე არ გახვალ, დაგაგვიანდება.`,
     delayNotifTitle: 'დაგვიანების გაფრთხილება',
     delayMeta: (minutesLeft: number, travelMins: number) =>
       minutesLeft > 0

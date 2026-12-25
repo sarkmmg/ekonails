@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   MapPin,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   MessageCircle,
   XCircle,
   X,
+  Loader2,
 } from 'lucide-react';
 import {
   GpsAutoCompletedNotice,
@@ -22,7 +23,7 @@ interface GpsSmartBannerProps {
   delayAlert: GpsDelayAlert | null;
   onUndoAutoComplete: (notice: GpsAutoCompletedNotice) => void;
   onDismissAutoCompleted: () => void;
-  onShiftDelayedVisit: (appointmentId: string, minutes: number) => void;
+  onShiftDelayedVisit: (appointmentId: string, minutes: number) => Promise<void> | void;
   onSendDelayWhatsapp: (alert: GpsDelayAlert) => void;
   onCancelDelayedVisit: (appointmentId: string) => void;
   onDismissDelayAlert: (appointmentId: string) => void;
@@ -39,7 +40,21 @@ export const GpsSmartBanner: React.FC<GpsSmartBannerProps> = ({
   onCancelDelayedVisit,
   onDismissDelayAlert,
 }) => {
+  const [shiftingMinutes, setShiftingMinutes] = useState<number | null>(null);
+
   if (!activeCheckIn && !autoCompletedNotice && !delayAlert) return null;
+
+  const isShifting = shiftingMinutes !== null;
+
+  const handleShiftClick = async (appointmentId: string, minutes: number) => {
+    if (isShifting) return;
+    setShiftingMinutes(minutes);
+    try {
+      await onShiftDelayedVisit(appointmentId, minutes);
+    } finally {
+      setShiftingMinutes(null);
+    }
+  };
 
   return (
     <div className="space-y-2.5 mb-4">
@@ -69,9 +84,10 @@ export const GpsSmartBanner: React.FC<GpsSmartBannerProps> = ({
             </div>
             <button
               type="button"
+              disabled={isShifting}
               onClick={() => onDismissDelayAlert(delayAlert.appointmentId)}
               aria-label={ka.common.close}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-on-tight-container/75 hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-on-tight-container/75 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50 shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -80,31 +96,42 @@ export const GpsSmartBanner: React.FC<GpsSmartBannerProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onShiftDelayedVisit(delayAlert.appointmentId, 15)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-primary-deep text-on-primary-deep text-[11px] font-bold hover:brightness-105 transition-all cursor-pointer"
+              disabled={isShifting}
+              onClick={() => void handleShiftClick(delayAlert.appointmentId, 15)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-primary-deep text-on-primary-deep text-[11px] font-bold hover:brightness-105 disabled:opacity-60 transition-all cursor-pointer"
             >
-              <Clock className="w-3.5 h-3.5 shrink-0" />
+              {shiftingMinutes === 15 ? (
+                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+              )}
               <span>{ka.gps.delayShift15Btn}</span>
             </button>
             <button
               type="button"
-              onClick={() => onShiftDelayedVisit(delayAlert.appointmentId, 30)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-primary/40 bg-surface-card text-primary-deep text-[11px] font-bold hover:bg-primary-container/60 transition-colors cursor-pointer"
+              disabled={isShifting}
+              onClick={() => void handleShiftClick(delayAlert.appointmentId, 30)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-primary/40 bg-surface-card text-primary-deep text-[11px] font-bold hover:bg-primary-container/60 disabled:opacity-60 transition-colors cursor-pointer"
             >
+              {shiftingMinutes === 30 && (
+                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+              )}
               <span>{ka.gps.delayShift30Btn}</span>
             </button>
             <button
               type="button"
+              disabled={isShifting}
               onClick={() => onSendDelayWhatsapp(delayAlert)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-fits/40 bg-fits-container text-on-fits-container text-[11px] font-bold hover:brightness-95 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-fits/40 bg-fits-container text-on-fits-container text-[11px] font-bold hover:brightness-95 disabled:opacity-60 transition-colors cursor-pointer"
             >
               <MessageCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{ka.gps.delayWhatsappBtn}</span>
             </button>
             <button
               type="button"
+              disabled={isShifting}
               onClick={() => onCancelDelayedVisit(delayAlert.appointmentId)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-conflict/35 bg-conflict-container text-on-conflict-container text-[11px] font-bold hover:brightness-95 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-conflict/35 bg-conflict-container text-on-conflict-container text-[11px] font-bold hover:brightness-95 disabled:opacity-60 transition-colors cursor-pointer"
             >
               <XCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{ka.gps.delayCancelBtn}</span>
