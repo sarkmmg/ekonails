@@ -1520,26 +1520,9 @@ export function buildGoogleMapsNavUrl(
 
 export { buildGoogleMapsMiniEmbedUrl };
 
-export function sanitizePhoneForLink(phone: string): string {
-  const cleaned = phone.replace(/[^\d+]/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('+')) return cleaned;
-  if (cleaned.startsWith('995')) return `+${cleaned}`;
-  if (cleaned.startsWith('5') && cleaned.length === 9) return `+995${cleaned}`;
-  return cleaned;
-}
-
-export function buildTelUrl(phone: string): string {
-  const normalized = sanitizePhoneForLink(phone);
-  return normalized ? `tel:${normalized}` : '#';
-}
-
-export function buildWhatsAppUrl(phone: string, message: string): string {
-  const digits = sanitizePhoneForLink(phone).replace(/\+/g, '');
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
-}
-
-export function buildSmsUrl(phone: string, message: string): string {
-  const normalized = sanitizePhoneForLink(phone);
-  return `sms:${normalized}?body=${encodeURIComponent(message)}`;
-}
+export {
+  buildSmsUrl,
+  buildTelUrl,
+  buildWhatsAppUrl,
+  sanitizePhoneForLink,
+} from '../utils/phoneUtils';

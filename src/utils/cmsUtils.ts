@@ -420,28 +420,7 @@ export function extractFirstImageUrlFromText(text: string): string | null {
   return converted.ok ? converted.url : null;
 }
 
-/**
- * Validates Georgian mobile phone number (5XX XX XX XX, with optional +995 / 995 prefix).
- */
-export function normalizeGeorgianPhone(raw: string): {
-  valid: boolean;
-  formatted: string;
-  digits: string;
-} {
-  const rawDigits = String(raw || '').replace(/\D/g, '');
-  let local9 = rawDigits;
-  if (local9.startsWith('995') && local9.length === 12) {
-    local9 = local9.slice(3);
-  } else if (local9.startsWith('0') && local9.length === 10) {
-    local9 = local9.slice(1);
-  }
-  const valid = /^5\d{8}$/.test(local9);
-  if (!valid) {
-    return { valid: false, formatted: String(raw || '').trim(), digits: rawDigits };
-  }
-  const formatted = `${local9.slice(0, 3)} ${local9.slice(3, 5)} ${local9.slice(5, 7)} ${local9.slice(7, 9)}`;
-  return { valid: true, formatted, digits: local9 };
-}
+export { normalizeGeorgianPhone } from './phoneUtils';
 
 export function renderTelegramTemplate(
   template: string,

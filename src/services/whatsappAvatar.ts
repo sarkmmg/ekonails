@@ -4,6 +4,9 @@ import {
   MAX_AVATAR_DATA_URL_LENGTH,
   sanitizeAvatarDataUrl,
 } from '../utils/avatarUtils';
+import { normalizeGeorgianWhatsAppPhone } from '../utils/phoneUtils';
+
+export { normalizeGeorgianWhatsAppPhone };
 
 export const WHATSAPP_AVATAR_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const FETCH_TIMEOUT_MS = 15000;
@@ -55,27 +58,6 @@ export function shouldAutoFetchWhatsAppAvatar(
   }
 
   return true;
-}
-
-/**
- * Strips spaces/symbols and normalizes Georgian numbers to international digits-only format:
- * - `5XXXXXXXX` -> `9955XXXXXXXX`
- * - `05XXXXXXXX` -> `9955XXXXXXXX`
- * - `+995 5XX XX XX XX` / `00995...` -> `9955XXXXXXXX`
- */
-export function normalizeGeorgianWhatsAppPhone(rawPhone: string): string {
-  let digits = String(rawPhone ?? '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00995')) {
-    digits = digits.slice(2);
-  }
-  if (digits.length === 10 && digits.startsWith('05')) {
-    digits = digits.slice(1);
-  }
-  if (digits.length === 9 && digits.startsWith('5')) {
-    return `995${digits}`;
-  }
-  return digits;
 }
 
 /**

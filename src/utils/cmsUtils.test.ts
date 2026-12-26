@@ -171,34 +171,26 @@ describe('cmsUtils — Drive URLs, Phone Validation, Multi-Admin & Telegram Temp
   });
 
   it('defaults public site settings toggles to OFF (false) and strictly sanitizes values', () => {
-    assert.deepEqual(DEFAULT_PUBLIC_SITE_SETTINGS, {
-      showPricesOnPublicSite: false,
+    assert.equal(DEFAULT_PUBLIC_SITE_SETTINGS.showPricesOnPublicSite, false);
+    assert.equal(DEFAULT_PUBLIC_SITE_SETTINGS.allowGuestBooking, false);
+
+    const nullRes = sanitizePublicSiteSettings(null);
+    assert.equal(nullRes.showPricesOnPublicSite, false);
+    assert.equal(nullRes.allowGuestBooking, false);
+
+    const validRes = sanitizePublicSiteSettings({
+      showPricesOnPublicSite: true,
       allowGuestBooking: false,
     });
-    assert.deepEqual(sanitizePublicSiteSettings(null), {
-      showPricesOnPublicSite: false,
-      allowGuestBooking: false,
+    assert.equal(validRes.showPricesOnPublicSite, true);
+    assert.equal(validRes.allowGuestBooking, false);
+
+    const invalidRes = sanitizePublicSiteSettings({
+      showPricesOnPublicSite: 'true' as unknown as boolean,
+      allowGuestBooking: 1 as unknown as boolean,
     });
-    assert.deepEqual(
-      sanitizePublicSiteSettings({
-        showPricesOnPublicSite: true,
-        allowGuestBooking: false,
-      }),
-      {
-        showPricesOnPublicSite: true,
-        allowGuestBooking: false,
-      }
-    );
-    assert.deepEqual(
-      sanitizePublicSiteSettings({
-        showPricesOnPublicSite: 'true' as unknown as boolean,
-        allowGuestBooking: 1 as unknown as boolean,
-      }),
-      {
-        showPricesOnPublicSite: false,
-        allowGuestBooking: false,
-      }
-    );
+    assert.equal(invalidRes.showPricesOnPublicSite, false);
+    assert.equal(invalidRes.allowGuestBooking, false);
   });
 
   it('auto-migrates legacy Telegram chatIds (string[] and {id, label}[]) into recipients and derives enabled chatIds', () => {

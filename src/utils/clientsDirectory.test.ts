@@ -98,7 +98,7 @@ test('enrichDirectoryClients classifies due, active, and new clients accurately'
   assert.equal(byId.get('c-new')?.visitCount, 0);
 
   const counts = computeDirectoryStatusCounts(enriched);
-  assert.deepEqual(counts, { all: 3, due: 1, active: 1, new: 1 });
+  assert.deepEqual(counts, { all: 3, online: 0, due: 1, active: 1, new: 1 });
 });
 
 test('filterAndSortDirectoryClients filters by search, phone digits, district, and status', () => {

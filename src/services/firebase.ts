@@ -27,6 +27,7 @@ import {
   getDocs,
   getDocFromServer,
   setDoc,
+  updateDoc,
   deleteDoc,
   collection,
   query,
@@ -35,6 +36,7 @@ import {
   limit,
   onSnapshot,
   serverTimestamp,
+  DocumentReference,
   Firestore,
   Unsubscribe,
 } from 'firebase/firestore';
@@ -1037,26 +1039,54 @@ export async function saveUserSettingsCloud(uid: string, settings: UserSettings)
   }
 }
 
+async function upsertWithCreatedAtFallback(
+  ref: DocumentReference,
+  path: string,
+  isNew: boolean,
+  buildPayload: (includeCreatedAt: boolean) => Record<string, unknown>
+): Promise<void> {
+  if (isNew) {
+    try {
+      await setDoc(ref, buildPayload(true));
+      return;
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'permission-denied' || code === 'already-exists') {
+        try {
+          await updateDoc(ref, buildPayload(false));
+          return;
+        } catch (retryError) {
+          handleFirestoreError(retryError, OperationType.UPDATE, path);
+        }
+      }
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  try {
+    await updateDoc(ref, buildPayload(false));
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'not-found') {
+      try {
+        await setDoc(ref, buildPayload(true));
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function saveServiceCloud(uid: string, item: ServiceItem, isNew: boolean): Promise<void> {
   ensureFirebaseInit();
   if (!db) return;
   const path = `${SHARED_COLLECTIONS.services}/${item.id}`;
   const ref = doc(db, SHARED_COLLECTIONS.services, item.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
-  const payload = buildServiceCloudPayload(uid, item, shouldCreate);
-  try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
-  } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+  await upsertWithCreatedAtFallback(ref, path, isNew, (includeCreatedAt) =>
+    buildServiceCloudPayload(uid, item, includeCreatedAt)
+  );
 }
 
 export async function deleteServiceCloud(_uid: string, serviceId: string): Promise<void> {
@@ -1075,19 +1105,9 @@ export async function saveClientCloud(uid: string, client: Client, isNew: boolea
   if (!db) return;
   const path = `${SHARED_COLLECTIONS.clients}/${client.id}`;
   const ref = doc(db, SHARED_COLLECTIONS.clients, client.id);
-  let shouldCreate = isNew;
-  try {
-    const existingSnap = await getDoc(ref);
-    shouldCreate = !existingSnap.exists();
-  } catch {
-    shouldCreate = isNew;
-  }
-  const payload = buildClientCloudPayload(uid, client, shouldCreate);
-  try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
-  } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+  await upsertWithCreatedAtFallback(ref, path, isNew, (includeCreatedAt) =>
+    buildClientCloudPayload(uid, client, includeCreatedAt)
+  );
 }
 
 export async function deleteClientCloud(_uid: string, clientId: string): Promise<void> {
@@ -1106,21 +1126,9 @@ export async function saveAppointmentCloud(uid: string, apt: Appointment, isNew:
   if (!db) return;
   const path = `${SHARED_COLLECTIONS.appointments}/${apt.id}`;
   const ref = doc(db, SHARED_COLLECTIONS.appointments, apt.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
-  const payload = buildAppointmentCloudPayload(uid, apt, shouldCreate);
-  try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
-  } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+  await upsertWithCreatedAtFallback(ref, path, isNew, (includeCreatedAt) =>
+    buildAppointmentCloudPayload(uid, apt, includeCreatedAt)
+  );
 }
 
 export async function deleteAppointmentCloud(_uid: string, aptId: string): Promise<void> {
@@ -1143,21 +1151,12 @@ export async function saveExpenseCloud(
   if (!db) return;
   const path = `${SHARED_COLLECTIONS.expenses}/${expense.id}`;
   const ref = doc(db, SHARED_COLLECTIONS.expenses, expense.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(expense.date || '').trim())
     ? String(expense.date).trim()
     : new Date().toISOString().slice(0, 10);
   const validCategories = ['fuel', 'parking', 'taxi', 'transit', 'supplies', 'other'] as const;
   const safeCategory = validCategories.includes(expense.category) ? expense.category : 'other';
-  const payload = {
+  await upsertWithCreatedAtFallback(ref, path, isNew, (includeCreatedAt) => ({
     id: expense.id,
     ownerId: resolveSafeOwnerId(expense.ownerId, uid),
     date: safeDate,
@@ -1166,13 +1165,8 @@ export async function saveExpenseCloud(
     note: clampStr(expense.note, 300),
     ...(expense.appointmentId ? { appointmentId: clampStr(expense.appointmentId, 128) } : {}),
     updatedAt: serverTimestamp(),
-    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
-  };
-  try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
-  } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
+    ...(includeCreatedAt ? { createdAt: serverTimestamp() } : {}),
+  }));
 }
 
 export async function deleteExpenseCloud(expenseId: string): Promise<void> {
@@ -1349,30 +1343,18 @@ export async function saveBackupCloud(
     throw new Error('სარეზერვო ფაილი ზომაში ძალიან დიდია — გამოიყენეთ JSON ექსპორტი.');
   }
 
-  let shouldCreate = false;
   try {
-    const existingSnap = await getDoc(ref);
-    shouldCreate = !existingSnap.exists();
-  } catch {
-    shouldCreate = true;
-  }
-
-  try {
-    await setDoc(
-      ref,
-      {
-        ownerId: uid,
-        app: 'EkoNails',
-        schemaVersion: payload.schemaVersion,
-        exportedAt: payload.exportedAt,
-        payloadJson,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: !shouldCreate }
-    );
+    await setDoc(ref, {
+      ownerId: uid,
+      app: 'EkoNails',
+      schemaVersion: payload.schemaVersion,
+      exportedAt: payload.exportedAt,
+      payloadJson,
+      updatedAt: serverTimestamp(),
+    });
     return { updatedAtIso: payload.exportedAt };
   } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 

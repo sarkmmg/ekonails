@@ -1,11 +1,11 @@
-import gelNudePearlImg from '../assets/images/nail_gel_nude_pearl_1797847072701.jpg';
-import frenchMicroGoldImg from '../assets/images/nail_french_micro_gold_1797847072424.jpg';
-import spaPedicureNudeImg from '../assets/images/nail_spa_pedicure_nude_1797847072216.jpg';
-import almondExtensionBlushImg from '../assets/images/nail_almond_extension_blush_1797847074985.jpg';
-import burgundyVelvetGelImg from '../assets/images/nail_burgundy_velvet_gel_1797847073241.jpg';
-import minimalFloralArtImg from '../assets/images/nail_minimal_floral_art_1797847073487.jpg';
-import classicNaturalManicureImg from '../assets/images/nail_classic_natural_manicure_1797851142754.jpg';
-import builderStrengtheningImg from '../assets/images/nail_builder_strengthening_correction_1797851141714.jpg';
+import gelNudePearlImg from '../assets/images/nail_gel_nude_pearl_1797847072701.webp';
+import frenchMicroGoldImg from '../assets/images/nail_french_micro_gold_1797847072424.webp';
+import spaPedicureNudeImg from '../assets/images/nail_spa_pedicure_nude_1797847072216.webp';
+import almondExtensionBlushImg from '../assets/images/nail_almond_extension_blush_1797847074985.webp';
+import burgundyVelvetGelImg from '../assets/images/nail_burgundy_velvet_gel_1797847073241.webp';
+import minimalFloralArtImg from '../assets/images/nail_minimal_floral_art_1797847073487.webp';
+import classicNaturalManicureImg from '../assets/images/nail_classic_natural_manicure_1797851142754.webp';
+import builderStrengtheningImg from '../assets/images/nail_builder_strengthening_correction_1797851141714.webp';
 import { PublicPortfolioItem, PublicPost } from '../types';
 import { convertExternalImageUrl } from '../utils/cmsUtils';
 

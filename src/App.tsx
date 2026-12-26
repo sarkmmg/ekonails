@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { App as CapApp } from '@capacitor/app';
 import { ArrowLeft, Eye, Globe } from 'lucide-react';
+import { useAndroidBackHandler } from './hooks/useAndroidBackHandler';
+import { useAppEnvironmentAndUpdates } from './hooks/useAppEnvironmentAndUpdates';
+import { useCustomerPresence } from './hooks/useCustomerPresence';
 import {
   AdminPermissions,
   AiBookingPrefill,
@@ -134,11 +136,9 @@ import {
   syncPublicServicesCloud,
   adminUpdateCustomerProfileCloud,
   updateCustomerHiddenOrdersCloud,
-  updateCustomerPresenceCloud,
   updatePublicBookingByAdminCloud,
   updatePublicBookingStatusCloud,
 } from './services/publicSiteFirebase';
-import { CUSTOMER_PRESENCE_HEARTBEAT_MS, isCustomerOnline } from './utils/presence';
 import {
   buildPublicAvailabilityPayload,
   findNextAvailableIsoDate,
@@ -222,7 +222,6 @@ import {
   migrateVitaToVika,
   reconcileClientsFromAppointments,
 } from './utils/clientReconciler';
-import { checkMapsApiStatus } from './services/routing';
 import {
   applyOtaBundleWithProgress,
   checkForAppUpdate,
@@ -231,7 +230,6 @@ import {
   getLocalOrCachedReleases,
   getReleaseForVersion,
   markVersionAsSeen,
-  notifyOtaReady,
   OtaProgressState,
   shouldShowPostUpdateModal,
 } from './services/updater';
@@ -689,7 +687,7 @@ function EkoNailsWorkspace() {
   const [directChatTarget, setDirectChatTarget] = useState<DirectChatOpenTarget | null>(null);
   const [unreadDirectTotal, setUnreadDirectTotal] = useState<number>(0);
   const [unreadDirectByUid, setUnreadDirectByUid] = useState<Record<string, number>>({});
-  const [presenceTickMs, setPresenceTickMs] = useState<number>(() => Date.now());
+  // Customer presence tick is managed inside useCustomerPresence hook
 
   // Public Website vs Private Admin App routing & Multi-Admin state
   const [webViewMode, setWebViewMode] = useState<'public' | 'admin'>('public');
@@ -1002,183 +1000,65 @@ function EkoNailsWorkspace() {
     localStorage.setItem(LS_KEYS.appointments, JSON.stringify(appointments));
   }, [appointments, requiresAdminAuthForCache, nativeDataReady, isAdminCacheAuthorized]);
 
-  // Online/Offline listener + Maps status
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-
-    void checkMapsApiStatus().then(setMapsConfigured);
-
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
-
-  // Native-only OTA ready & GitHub Release Update check (ONLY after APK Admin unlock)
-  useEffect(() => {
-    if (isNativeApp && nativeGateState !== 'unlocked') return;
-    const nativePolicy = getPlatformUpdatePolicy(isNativeApp);
-    if (!nativePolicy.enableAutoUpdateCheck) return;
-
-    let cancelled = false;
-    const currentVer = getCurrentAppVersion();
-    void notifyOtaReady();
-
-    void fetchReleaseHistory(10).then(({ releases, source }) => {
-      if (cancelled) return;
-      setReleaseHistory(releases);
-      setReleaseSource(source);
-      setWhatsNewRelease((current) =>
-        current ? getReleaseForVersion(currentVer, releases) : null
-      );
-    });
-
-    void checkForAppUpdate().then((result) => {
-      if (cancelled) return;
-      if (result.hasUpdate) {
-        setUpdateInfo(result);
-        if (!shouldShowPostUpdateModal(currentVer)) {
-          setIsUpdateModalOpen(true);
-        }
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isNativeApp, nativeGateState]);
+  // Online/Offline listener, Maps status & Native-only OTA / Release Update checks
+  useAppEnvironmentAndUpdates({
+    isNativeApp,
+    nativeGateState,
+    setIsOnline,
+    setMapsConfigured,
+    setReleaseHistory,
+    setReleaseSource,
+    setWhatsNewRelease,
+    setUpdateInfo,
+    setIsUpdateModalOpen,
+  });
 
   // Android Hardware Back Button / Swipe-Back Gesture Handler (@capacitor/app)
-  const backStateRef = useRef({
+  useAndroidBackHandler({
+    isNativeApp,
     nativeGateState,
     isQrScannerOpen,
-    confirmDialog,
-    pendingDuplicate,
+    hasConfirmDialog: Boolean(confirmDialog),
+    hasPendingDuplicate: Boolean(pendingDuplicate),
+    isMobileDrawerOpen,
     isAssistantOpen,
     isAssistantMinimized,
     isGpsOnboardingOpen,
     isUpdateModalOpen,
-    whatsNewRelease,
+    hasWhatsNewRelease: Boolean(whatsNewRelease),
     isBookingOpen,
-    isMobileDrawerOpen,
     isSettingsOpen,
     settingsSubPage,
     activeTab,
+    closeClientsInspectorRef,
+    onCloseQrScanner: () => setIsQrScannerOpen(false),
+    onCloseConfirmDialog: () => setConfirmDialog(null),
+    onClosePendingDuplicate: () => setPendingDuplicate(null),
+    onCloseMobileDrawer: () => setIsMobileDrawerOpen(false),
+    onMinimizeAssistant: () => setIsAssistantMinimized(true),
+    onCloseGpsOnboarding: () => {
+      try {
+        localStorage.setItem(LS_KEYS.gpsOnboardingSeen, '1');
+      } catch {
+        // ignore
+      }
+      setIsGpsOnboardingOpen(false);
+    },
+    onCloseUpdateModal: () => setIsUpdateModalOpen(false),
+    onCloseWhatsNewRelease: () => {
+      markVersionAsSeen(getCurrentAppVersion());
+      setWhatsNewRelease(null);
+    },
+    onCloseBooking: () => {
+      setIsBookingOpen(false);
+      setEditingAppointment(null);
+      setPrefillClient(null);
+      setGapStartMinutes(null);
+    },
+    onBackSettingsHub: () => setSettingsSubPage('hub'),
+    onCloseSettings: () => setIsSettingsOpen(false),
+    onSwitchToSchedule: () => setActiveTab('schedule'),
   });
-  backStateRef.current = {
-    nativeGateState,
-    isQrScannerOpen,
-    confirmDialog,
-    pendingDuplicate,
-    isAssistantOpen,
-    isAssistantMinimized,
-    isGpsOnboardingOpen,
-    isUpdateModalOpen,
-    whatsNewRelease,
-    isBookingOpen,
-    isMobileDrawerOpen,
-    isSettingsOpen,
-    settingsSubPage,
-    activeTab,
-  };
-
-  useEffect(() => {
-    let removeListener: (() => void) | null = null;
-    let disposed = false;
-
-    try {
-      void CapApp.addListener('backButton', () => {
-        const state = backStateRef.current;
-
-        if (state.isQrScannerOpen) {
-          setIsQrScannerOpen(false);
-          return;
-        }
-
-        if (isNativeApp && state.nativeGateState !== 'unlocked') {
-          void CapApp.exitApp();
-          return;
-        }
-
-        if (state.confirmDialog) {
-          setConfirmDialog(null);
-          return;
-        }
-        if (state.pendingDuplicate) {
-          setPendingDuplicate(null);
-          return;
-        }
-        if (state.isMobileDrawerOpen) {
-          setIsMobileDrawerOpen(false);
-          return;
-        }
-        if (state.isAssistantOpen && !state.isAssistantMinimized) {
-          setIsAssistantMinimized(true);
-          return;
-        }
-        if (state.isGpsOnboardingOpen) {
-          try {
-            localStorage.setItem(LS_KEYS.gpsOnboardingSeen, '1');
-          } catch {
-            // ignore
-          }
-          setIsGpsOnboardingOpen(false);
-          return;
-        }
-        if (state.isUpdateModalOpen) {
-          setIsUpdateModalOpen(false);
-          return;
-        }
-        if (state.whatsNewRelease) {
-          markVersionAsSeen(getCurrentAppVersion());
-          setWhatsNewRelease(null);
-          return;
-        }
-        if (state.isBookingOpen) {
-          setIsBookingOpen(false);
-          setEditingAppointment(null);
-          setPrefillClient(null);
-          setGapStartMinutes(null);
-          return;
-        }
-        if (closeClientsInspectorRef.current?.()) {
-          return;
-        }
-        if (state.isSettingsOpen) {
-          if (state.settingsSubPage !== 'hub') {
-            setSettingsSubPage('hub');
-          } else {
-            setIsSettingsOpen(false);
-          }
-          return;
-        }
-        if (state.activeTab !== 'schedule') {
-          setActiveTab('schedule');
-          return;
-        }
-
-        void CapApp.exitApp();
-      }).then((handle) => {
-        if (disposed) {
-          void handle.remove();
-        } else {
-          removeListener = () => {
-            void handle.remove();
-          };
-        }
-      });
-    } catch {
-      // Safe no-op on plain web browsers without native Capacitor bridge
-    }
-
-    return () => {
-      disposed = true;
-      removeListener?.();
-    };
-  }, []);
 
   // Subscribe to Public Portfolio, Services Catalog, Site Settings, Public AI Config, Shared Gemini Model & Availability
   // SECURITY: On native Android APK, ZERO Firestore subscriptions start until an authorized Admin Google account is confirmed
@@ -2600,67 +2480,15 @@ function EkoNailsWorkspace() {
     });
   }, [isAdminUser, firebaseUser, clients, customerProfiles]);
 
-  // Refresh online presence evaluation every 30s on Admin Panel
-  useEffect(() => {
-    if (!isAdminUser) return;
-    const id = window.setInterval(() => setPresenceTickMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, [isAdminUser]);
-
-  const onlineCustomerUids = useMemo(() => {
-    const set = new Set<string>();
-    for (const profile of customerProfiles) {
-      if (isCustomerOnline(profile, presenceTickMs)) {
-        set.add(profile.uid);
-      }
-    }
-    return set;
-  }, [customerProfiles, presenceTickMs]);
-
-  // Real-time Customer Online Presence Heartbeat (every 60s while Public Website tab is visible)
-  useEffect(() => {
-    const uid = firebaseUser?.uid;
-    const hasProfile = Boolean(uid && customerProfile && customerProfile.uid === uid);
-    if (isNativeApp || webViewMode !== 'public' || !uid || !hasProfile) {
-      return;
-    }
-
-    const sendHeartbeat = (online: boolean) => {
-      void updateCustomerPresenceCloud(uid, online).catch(() => {
-        // Non-blocking presence update
-      });
-    };
-
-    if (document.visibilityState === 'visible') {
-      sendHeartbeat(true);
-    }
-
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        sendHeartbeat(true);
-      }
-    }, CUSTOMER_PRESENCE_HEARTBEAT_MS);
-
-    const handleVisibilityChange = () => {
-      sendHeartbeat(document.visibilityState === 'visible');
-    };
-
-    const handlePageExit = () => {
-      sendHeartbeat(false);
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', handlePageExit);
-    window.addEventListener('beforeunload', handlePageExit);
-
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', handlePageExit);
-      window.removeEventListener('beforeunload', handlePageExit);
-      sendHeartbeat(false);
-    };
-  }, [firebaseUser?.uid, customerProfile?.uid, isNativeApp, webViewMode]);
+  // Customer Online Presence evaluation (30s tick on Admin Panel) + 60s visibility heartbeat on Public Website
+  const onlineCustomerUids = useCustomerPresence({
+    isAdminUser,
+    isNativeApp,
+    webViewMode,
+    firebaseUid: firebaseUser?.uid,
+    customerProfile,
+    customerProfiles,
+  });
 
   const handleOpenClientDirectChat = useCallback((client: Client) => {
     if (!client.customerUid) return;

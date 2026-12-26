@@ -796,6 +796,89 @@ export async function savePublicAiConfigCloud(
   }
 }
 
+interface SharedDocSubscriber {
+  onSnap: (exists: boolean, data: Record<string, unknown> | undefined) => void;
+  onError?: (err: Error) => void;
+}
+
+interface SharedDocHub {
+  unsub: () => void;
+  hasInitial: boolean;
+  exists: boolean;
+  data: Record<string, unknown> | undefined;
+  subscribers: Set<SharedDocSubscriber>;
+}
+
+const sharedDocHubs = new Map<string, SharedDocHub>();
+
+function subscribeSharedDocCached(
+  collectionName: string,
+  docId: string,
+  onSnap: (exists: boolean, data: Record<string, unknown> | undefined) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onSnap(false, undefined);
+    return () => {};
+  }
+
+  const key = `${collectionName}/${docId}`;
+  const subscriber: SharedDocSubscriber = { onSnap, onError };
+  let hub = sharedDocHubs.get(key);
+
+  if (!hub) {
+    const subscribers = new Set<SharedDocSubscriber>([subscriber]);
+    const newHub: SharedDocHub = {
+      unsub: () => {},
+      hasInitial: false,
+      exists: false,
+      data: undefined,
+      subscribers,
+    };
+    sharedDocHubs.set(key, newHub);
+    newHub.unsub = onSnapshot(
+      doc(db, collectionName, docId),
+      (snap) => {
+        newHub.hasInitial = true;
+        newHub.exists = snap.exists();
+        newHub.data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
+        for (const sub of Array.from(newHub.subscribers)) {
+          sub.onSnap(newHub.exists, newHub.data);
+        }
+      },
+      (err) => {
+        for (const sub of Array.from(newHub.subscribers)) {
+          sub.onSnap(false, undefined);
+          if (!isFirestoreOfflineError(err) && sub.onError) {
+            sub.onError(err as Error);
+          }
+        }
+      }
+    );
+    hub = newHub;
+  } else {
+    hub.subscribers.add(subscriber);
+    if (hub.hasInitial) {
+      onSnap(hub.exists, hub.data);
+    }
+  }
+
+  return () => {
+    const activeHub = sharedDocHubs.get(key);
+    if (!activeHub) return;
+    activeHub.subscribers.delete(subscriber);
+    if (activeHub.subscribers.size === 0) {
+      sharedDocHubs.delete(key);
+      try {
+        activeHub.unsub();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+  };
+}
+
 export function subscribeSharedGeminiModel(
   onModel: (model: string) => void,
   onError?: (err: Error) => void
@@ -805,23 +888,19 @@ export function subscribeSharedGeminiModel(
     onModel(loadStoredGeminiModel());
     return () => {};
   }
-  return onSnapshot(
-    doc(db, 'ekonails_shared', 'state'),
-    (snap) => {
-      if (!snap.exists()) {
+  return subscribeSharedDocCached(
+    'ekonails_shared',
+    'state',
+    (exists, data) => {
+      if (!exists) {
         const cached = loadStoredGeminiModel();
         onModel(cached || GEMINI_MODEL_AUTO);
         return;
       }
-      const data = snap.data();
       const next = saveStoredGeminiModel(data?.geminiModel);
       onModel(next);
     },
-    (err) => {
-      onModel(loadStoredGeminiModel());
-      if (isFirestoreOfflineError(err)) return;
-      if (onError) onError(err as Error);
-    }
+    onError
   );
 }
 
@@ -1045,15 +1124,12 @@ export function subscribeSharedHomeBase(
     onHome(loadStoredHomeBase());
     return () => {};
   }
-  return onSnapshot(
-    doc(db, 'ekonails_shared', 'admin_state'),
-    (snap) => {
-      if (!snap.exists()) {
-        onHome(loadStoredHomeBase());
-        return;
-      }
-      const data = snap.data() as Record<string, unknown> | undefined;
+  return subscribeSharedDocCached(
+    'ekonails_shared',
+    'admin_state',
+    (exists, data) => {
       if (
+        !exists ||
         !data ||
         (data.homeAddress === undefined &&
           data.homeCity === undefined &&
@@ -1076,11 +1152,7 @@ export function subscribeSharedHomeBase(
       });
       onHome(clean);
     },
-    (err) => {
-      onHome(loadStoredHomeBase());
-      if (isFirestoreOfflineError(err)) return;
-      if (onError) onError(err as Error);
-    }
+    onError
   );
 }
 
@@ -1155,26 +1227,18 @@ export function subscribeSharedDeletedClientIds(
     onIds(loadStoredDeletedClientIds());
     return () => {};
   }
-  return onSnapshot(
-    doc(db, 'ekonails_shared', 'admin_state'),
-    (snap) => {
-      if (!snap.exists()) {
-        onIds(loadStoredDeletedClientIds());
-        return;
-      }
-      const data = snap.data() as Record<string, unknown> | undefined;
-      if (!data || !Array.isArray(data.deletedClientIds)) {
+  return subscribeSharedDocCached(
+    'ekonails_shared',
+    'admin_state',
+    (exists, data) => {
+      if (!exists || !data || !Array.isArray(data.deletedClientIds)) {
         onIds(loadStoredDeletedClientIds());
         return;
       }
       const clean = saveStoredDeletedClientIds(data.deletedClientIds as string[]);
       onIds(clean);
     },
-    (err) => {
-      onIds(loadStoredDeletedClientIds());
-      if (isFirestoreOfflineError(err)) return;
-      if (onError) onError(err as Error);
-    }
+    onError
   );
 }
 
@@ -1268,18 +1332,9 @@ export async function savePublicPortfolioItemCloud(
   if (!db) return;
   const path = `public_portfolio/${item.id}`;
   const ref = doc(db, 'public_portfolio', item.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
   const convertedImg = convertExternalImageUrl(item.imageUrl);
   const safeImageUrl = convertedImg.ok ? convertedImg.url : '';
-  const payload = {
+  const buildPayload = (includeCreatedAt: boolean) => ({
     id: item.id,
     title: clampStr(item.title.trim() || 'ნამუშევარი', 140),
     category: item.category,
@@ -1288,12 +1343,28 @@ export async function savePublicPortfolioItemCloud(
     isSample: Boolean(item.isSample),
     sortOrder: Math.max(-1000000, Math.min(1000000, Math.round(Number(item.sortOrder) || 0))),
     updatedAt: serverTimestamp(),
-    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
-  };
+    ...(includeCreatedAt ? { createdAt: serverTimestamp() } : {}),
+  });
+  if (isNew) {
+    try {
+      await setDoc(ref, buildPayload(true));
+      return;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
   try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
+    await updateDoc(ref, buildPayload(false));
   } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+    if ((error as { code?: string } | null)?.code === 'not-found') {
+      try {
+        await setDoc(ref, buildPayload(true));
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1377,18 +1448,9 @@ export async function savePublicPostCloud(post: PublicPost, isNew: boolean): Pro
   if (!db) return;
   const path = `public_posts/${post.id}`;
   const ref = doc(db, 'public_posts', post.id);
-  let shouldCreate = isNew;
-  if (!shouldCreate) {
-    try {
-      const existingSnap = await getDoc(ref);
-      shouldCreate = !existingSnap.exists();
-    } catch {
-      shouldCreate = false;
-    }
-  }
   const convertedPostImg = post.imageUrl ? convertExternalImageUrl(post.imageUrl) : null;
   const safeImageUrl = convertedPostImg?.ok ? convertedPostImg.url : '';
-  const payload = {
+  const buildPayload = (includeCreatedAt: boolean) => ({
     id: post.id,
     title: clampStr(post.title.trim() || 'სიახლე', 180),
     body: clampStr(post.body.trim() || '...', 4000),
@@ -1396,12 +1458,28 @@ export async function savePublicPostCloud(post: PublicPost, isNew: boolean): Pro
     published: Boolean(post.published),
     authorName: clampStr((post.authorName || '').trim() || 'ეკოNail', 80),
     updatedAt: serverTimestamp(),
-    ...(shouldCreate ? { createdAt: serverTimestamp() } : {}),
-  };
+    ...(includeCreatedAt ? { createdAt: serverTimestamp() } : {}),
+  });
+  if (isNew) {
+    try {
+      await setDoc(ref, buildPayload(true));
+      return;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
   try {
-    await setDoc(ref, payload, { merge: !shouldCreate });
+    await updateDoc(ref, buildPayload(false));
   } catch (error) {
-    handleFirestoreError(error, shouldCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+    if ((error as { code?: string } | null)?.code === 'not-found') {
+      try {
+        await setDoc(ref, buildPayload(true));
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

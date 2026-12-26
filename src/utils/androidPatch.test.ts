@@ -84,7 +84,11 @@ test('patchAndroidProject patches temporary android folder end-to-end and is ide
     fs.writeFileSync(path.join(javaDir, 'MainActivity.java'), SAMPLE_MAIN_ACTIVITY, 'utf8');
 
     const first = patchAndroidProject(tmpDir);
-    assert.deepEqual(first, { manifestPatched: true, mainActivityPatched: true });
+    assert.deepEqual(first, {
+      manifestPatched: true,
+      mainActivityPatched: true,
+      gradlePatched: false,
+    });
 
     const manifestAfter = fs.readFileSync(path.join(mainDir, 'AndroidManifest.xml'), 'utf8');
     const javaAfter = fs.readFileSync(path.join(javaDir, 'MainActivity.java'), 'utf8');
@@ -97,7 +101,11 @@ test('patchAndroidProject patches temporary android folder end-to-end and is ide
     assert.ok(javaAfter.includes('ModifiedMainActivityForSocialLoginPlugin'));
 
     const second = patchAndroidProject(tmpDir);
-    assert.deepEqual(second, { manifestPatched: false, mainActivityPatched: false });
+    assert.deepEqual(second, {
+      manifestPatched: false,
+      mainActivityPatched: false,
+      gradlePatched: false,
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

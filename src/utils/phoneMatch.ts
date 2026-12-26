@@ -1,15 +1,7 @@
 import { Appointment, Client } from '../types';
+import { normalizePhoneKey } from './phoneUtils';
 
-/**
- * Strips all non-digit characters and returns the last 9 digits (Georgian mobile format, e.g. 599123456).
- * Returns an empty string if fewer than 9 digits exist so empty/partial numbers never falsely collide.
- */
-export function normalizePhoneKey(phone: string | null | undefined): string {
-  if (!phone) return '';
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 9) return '';
-  return digits.slice(-9);
-}
+export { normalizePhoneKey };
 
 /**
  * Compares two phone numbers using normalized last-9-digits matching.

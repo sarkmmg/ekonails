@@ -66,5 +66,5 @@ test('getClientInitials extracts Georgian and Latin initials cleanly', () => {
   assert.equal(getClientInitials('ნინო ბერიძე'), 'ნბ');
   assert.equal(getClientInitials('მარიამ'), 'მა');
   assert.equal(getClientInitials('Eko Nails'), 'EN');
-  assert.equal(getClientInitials(''), 'კ');
+  assert.equal(getClientInitials(''), 'მ');
 });

@@ -39,7 +39,6 @@ import {
   resolveHomeWaypoint,
 } from '../utils/scheduleSummary';
 import {
-  buildGoogleMapsMiniEmbedUrl,
   buildGoogleMapsNavUrl,
   buildSmsUrl,
   buildTelUrl,
@@ -646,10 +645,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     lng: waypoint.lng,
                     isExact: waypoint.precision === 'exact_coords' && !apt.street?.trim(),
                   });
-                  const miniMapEmbedUrl = buildGoogleMapsMiniEmbedUrl(
-                    apt.city,
-                    apt.district,
-                    apt.street
+                  const hasMapLocation = Boolean(
+                    apt.city?.trim() ||
+                      apt.district?.trim() ||
+                      apt.street?.trim() ||
+                      (typeof waypoint.lat === 'number' && typeof waypoint.lng === 'number')
                   );
                   const isTransit = settings.transportMode === 'transit';
                   const isMsgOpen = messageMenuAptId === apt.id;
@@ -891,29 +891,35 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               </div>
                             )}
 
-                            {miniMapEmbedUrl && (
-                              <div className="relative h-[112px] rounded-2xl overflow-hidden border border-outline/80 bg-surface-variant/70 group">
-                                <iframe
-                                  title={`${ka.schedule.navigate}: ${apt.clientName}`}
-                                  src={miniMapEmbedUrl}
-                                  loading="lazy"
-                                  referrerPolicy="no-referrer-when-downgrade"
-                                  tabIndex={-1}
-                                  className="w-full h-full border-0 pointer-events-none select-none"
-                                />
-                                <a
-                                  href={mapsUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  aria-label={`${ka.schedule.openMapPreview}: ${[apt.city, apt.district, apt.street].filter(Boolean).join(', ')}`}
-                                  className="absolute inset-0 z-10 flex items-end justify-end p-2 bg-gradient-to-t from-black/30 via-transparent to-transparent transition-colors group-hover:from-black/40"
-                                >
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-card/95 text-on-surface border border-outline/80 shadow-sm text-[11px] font-semibold">
-                                    <Navigation className="w-3 h-3 text-primary-deep shrink-0" />
-                                    <span>{ka.schedule.openMapPreview}</span>
+                            {hasMapLocation && (
+                              <a
+                                href={mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`${ka.schedule.openMapPreview}: ${[apt.city, apt.district, apt.street].filter(Boolean).join(', ')}`}
+                                className="relative flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl overflow-hidden border border-outline/80 bg-gradient-to-br from-[#F8F1EC] via-[#F3E9E2] to-[#EFE2DA] dark:from-[#261E1A] dark:via-[#211A17] dark:to-[#1C1614] active:scale-[0.99] transition-transform"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span className="w-8 h-8 rounded-xl bg-surface-card/90 border border-outline/70 flex items-center justify-center shrink-0 shadow-xs">
+                                    <MapPin className="w-4 h-4 text-primary-deep" />
                                   </span>
-                                </a>
-                              </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-on-surface truncate">
+                                      {[apt.district || apt.city, apt.street]
+                                        .filter(Boolean)
+                                        .join(' · ') || fullAddress}
+                                    </div>
+                                    <div className="text-[11px] text-on-surface-variant tabular-nums truncate">
+                                      {leg.distanceKm} {ka.units.km} · {leg.durationMinutes}{' '}
+                                      {ka.units.min}
+                                    </div>
+                                  </div>
+                                </div>
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-card/95 text-on-surface border border-outline/80 shadow-xs text-[11px] font-semibold shrink-0">
+                                  <Navigation className="w-3 h-3 text-primary-deep shrink-0" />
+                                  <span>{ka.schedule.openMapPreview}</span>
+                                </span>
+                              </a>
                             )}
                           </div>
                         </div>
@@ -1025,7 +1031,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               </>
                             )}
 
-                            {!miniMapEmbedUrl && (
+                            {!hasMapLocation && (
                               <a
                                 href={mapsUrl}
                                 target="_blank"
