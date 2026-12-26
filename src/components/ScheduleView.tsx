@@ -1004,22 +1004,26 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           </div>
 
                           <div className="pt-2 border-t border-outline/70 flex flex-wrap items-center gap-2">
-                            <a
-                              href={buildTelUrl(apt.clientPhone)}
-                              className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-outline/50 transition-colors"
-                            >
-                              <Phone className="w-3.5 h-3.5 text-primary-deep" />
-                              <span>{ka.schedule.call}</span>
-                            </a>
+                            {Boolean(apt.clientPhone.trim()) && (
+                              <>
+                                <a
+                                  href={buildTelUrl(apt.clientPhone)}
+                                  className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-surface-variant text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-outline/50 transition-colors"
+                                >
+                                  <Phone className="w-3.5 h-3.5 text-primary-deep" />
+                                  <span>{ka.schedule.call}</span>
+                                </a>
 
-                            <button
-                              type="button"
-                              onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
-                              className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-fits-container text-on-fits-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>{ka.schedule.whatsapp}</span>
-                            </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setMessageMenuAptId(isMsgOpen ? null : apt.id)}
+                                  className="flex-1 min-w-[110px] h-9 px-3 rounded-xl bg-fits-container text-on-fits-container text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>{ka.schedule.whatsapp}</span>
+                                </button>
+                              </>
+                            )}
 
                             {!miniMapEmbedUrl && (
                               <a
@@ -1036,7 +1040,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         </div>
 
                         {/* Pre-filled Georgian WhatsApp / SMS Quick Templates */}
-                        {isMsgOpen && (
+                        {isMsgOpen && Boolean(apt.clientPhone.trim()) && (
                           <div className="rounded-xl bg-surface-variant/80 border border-outline p-3 space-y-2">
                             <div className="text-[11px] font-bold text-on-surface-variant">
                               {ka.schedule.quickMessageTitle}

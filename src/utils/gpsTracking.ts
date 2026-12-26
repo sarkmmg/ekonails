@@ -117,10 +117,9 @@ export function evaluateGpsTrackingState(
       const aptEndMinutes = checkedApt.startMinutes + checkedApt.totalDurationMinutes;
 
       if (distFromChecked > DEPARTURE_RADIUS_METERS) {
-        if (
-          dwellMinutes >= MIN_DWELL_MINUTES_FOR_AUTO_COMPLETE ||
-          currentMinutes >= aptEndMinutes
-        ) {
+        // Require real on-site dwell (>= 20 min) so simply driving past the address after
+        // the scheduled end time never falsely auto-completes the visit.
+        if (dwellMinutes >= MIN_DWELL_MINUTES_FOR_AUTO_COMPLETE) {
           autoCompleteAppointment = checkedApt;
         }
         nextCheckIn = null;

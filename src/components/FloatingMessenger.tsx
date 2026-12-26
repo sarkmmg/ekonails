@@ -280,6 +280,7 @@ export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMes
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const emojiPopoverRef = useRef<HTMLDivElement | null>(null);
+  const emojiToggleBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const voiceSupported = isVoiceRecognitionSupported();
   const isPopupVisible = open && !isMinimized;
@@ -638,13 +639,18 @@ export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMes
     }
   }, [isPopupVisible, isListening]);
 
-  // Close emoji popover on outside click
+  // Close emoji popover on outside click (ignore clicks on the toggle button itself)
   useEffect(() => {
     if (!isEmojiOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (emojiPopoverRef.current && !emojiPopoverRef.current.contains(e.target as Node)) {
-        setIsEmojiOpen(false);
+      const target = e.target as Node;
+      if (
+        emojiPopoverRef.current?.contains(target) ||
+        emojiToggleBtnRef.current?.contains(target)
+      ) {
+        return;
       }
+      setIsEmojiOpen(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -1812,6 +1818,7 @@ export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMes
                 </button>
 
                 <button
+                  ref={emojiToggleBtnRef}
                   type="button"
                   onClick={() => setIsEmojiOpen((v) => !v)}
                   title="ემოჯის არჩევა"
@@ -1831,7 +1838,6 @@ export const FloatingMessenger = forwardRef<FloatingMessengerHandle, FloatingMes
                   type="text"
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
-                  onPaste={handlePaste}
                   placeholder={
                     isListening
                       ? ka.assistant.listeningPlaceholder

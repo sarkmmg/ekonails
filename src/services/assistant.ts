@@ -158,53 +158,124 @@ async function callGeminiDirectRest(params: {
   return { ok: true, data: parsed };
 }
 
+const DEFAULT_ASSISTANT_SERVER_ORIGIN = 'https://ekonails.onrender.com';
+
+function getAssistantProxyUrls(): string[] {
+  const path = '/api/assistant/chat';
+  const envBase = (
+    (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const remoteBase = envBase || DEFAULT_ASSISTANT_SERVER_ORIGIN;
+
+  if (isNativePlatformSafe()) {
+    return [`${remoteBase}${path}`];
+  }
+
+  const urls: string[] = [path];
+  if (typeof window !== 'undefined') {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    if (remoteBase && remoteBase !== origin) {
+      urls.push(`${remoteBase}${path}`);
+    }
+  } else if (remoteBase) {
+    urls.push(`${remoteBase}${path}`);
+  }
+  return urls;
+}
+
 async function tryServerAssistantRoute(params: {
   message: string;
   history: AssistantMessage[];
   context: AssistantContextSnapshot;
   preferredModel?: string;
-}): Promise<AssistantChatResponse | null> {
-  if (isNativePlatformSafe()) return null;
+}): Promise<
+  | { ok: true; data: AssistantChatResponse }
+  | { ok: false; status: number | null; detail: string }
+> {
+  const urls = getAssistantProxyUrls();
+  let idToken: string | null = null;
   try {
     const { getCurrentFirebaseIdToken } = await import('./firebase');
-    const idToken = await getCurrentFirebaseIdToken();
-    const res = await fetchWithTimeout(
-      '/api/assistant/chat',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
-        body: JSON.stringify({
-          message: params.message,
-          history: params.history,
-          context: params.context,
-          preferredModel: params.preferredModel,
-        }),
-      },
-      GEMINI_PROXY_TIMEOUT_MS
-    );
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (!res.ok || !contentType.includes('application/json')) return null;
-    const json = (await res.json().catch(() => null)) as {
-      reply?: unknown;
-      actions?: unknown;
-    } | null;
-    if (!json || typeof json.reply !== 'string' || !json.reply.trim()) return null;
-    const parsed = parseGeminiAssistantReply(
-      JSON.stringify({ reply: json.reply, actions: Array.isArray(json.actions) ? json.actions : [] })
-    );
-    return parsed || { reply: json.reply.trim(), action: null, actions: [] };
+    idToken = await getCurrentFirebaseIdToken();
   } catch {
-    return null;
+    idToken = null;
   }
+
+  let lastFailure: { status: number | null; detail: string } = {
+    status: null,
+    detail: 'AI სერვერთან დაკავშირება ვერ მოხერხდა',
+  };
+
+  for (const url of urls) {
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
+          body: JSON.stringify({
+            message: params.message,
+            history: params.history,
+            context: params.context,
+            preferredModel: params.preferredModel,
+          }),
+        },
+        GEMINI_PROXY_TIMEOUT_MS
+      );
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        lastFailure = { status: res.status, detail: `HTTP ${res.status}` };
+        continue;
+      }
+      const json = (await res.json().catch(() => null)) as {
+        reply?: unknown;
+        actions?: unknown;
+        error?: unknown;
+      } | null;
+      if (!res.ok) {
+        lastFailure = {
+          status: res.status,
+          detail: typeof json?.error === 'string' && json.error.trim() ? json.error.trim() : `HTTP ${res.status}`,
+        };
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          return { ok: false, ...lastFailure };
+        }
+        continue;
+      }
+      if (!json || typeof json.reply !== 'string' || !json.reply.trim()) {
+        lastFailure = { status: 502, detail: 'სერვერმა ცარიელი პასუხი დააბრუნა' };
+        continue;
+      }
+      const parsed = parseGeminiAssistantReply(
+        JSON.stringify({ reply: json.reply, actions: Array.isArray(json.actions) ? json.actions : [] })
+      );
+      return {
+        ok: true,
+        data: parsed || { reply: json.reply.trim(), action: null, actions: [] },
+      };
+    } catch (err) {
+      const timedOut = isTimeoutError(err);
+      lastFailure = {
+        status: timedOut ? 408 : null,
+        detail: err instanceof Error ? err.message : 'ქსელური შეცდომა',
+      };
+    }
+  }
+
+  return { ok: false, ...lastFailure };
 }
 
 /**
- * Calls Google Gemini REST API using the exact same active key resolver and
- * `x-goog-api-key` header auth as Public AI Consultant and Self-Diagnostics
- * (works identically on Static Web, Full-Stack Web, and Android APK).
+ * Calls server-side `/api/assistant/chat` (including from Android APK via
+ * `https://ekonails.onrender.com/api/assistant/chat` with Firebase Admin ID Token),
+ * falling back to optional `customGeminiApiKey` direct Gemini REST when needed
+ * (e.g. image attachments or if server proxy is unavailable).
  */
 export async function sendAssistantMessage(params: {
   message: string;
@@ -216,16 +287,33 @@ export async function sendAssistantMessage(params: {
 }): Promise<AssistantChatResponse> {
   const { message, history, context, customGeminiApiKey, preferredModel, attachments } = params;
 
-  const candidateKeys = resolveActiveGeminiApiKeys(
-    import.meta.env.VITE_GEMINI_API_KEY as string | undefined,
-    customGeminiApiKey
-  );
-  const modelChain = resolveGeminiModelChain(preferredModel ?? loadStoredGeminiModel());
+  const activeModel = preferredModel ?? loadStoredGeminiModel();
   const hasImageAttachments = Boolean(
     attachments?.some((a) => a.kind === 'image' && Boolean(a.dataUrl))
   );
 
   let lastFailure: { status: number | null; detail: string } | null = null;
+
+  // 1. Primary path (Web & Android APK): authenticated server proxy (keeps GEMINI_API_KEY strictly server-side)
+  if (!hasImageAttachments) {
+    const serverRes = await tryServerAssistantRoute({
+      message,
+      history,
+      context,
+      preferredModel: activeModel,
+    });
+    if (serverRes.ok) {
+      return serverRes.data;
+    }
+    lastFailure = { status: serverRes.status, detail: serverRes.detail };
+  }
+
+  // 2. Optional fallback: customGeminiApiKey from Admin Settings (or direct REST for image attachments)
+  const candidateKeys = resolveActiveGeminiApiKeys(
+    import.meta.env.VITE_GEMINI_API_KEY as string | undefined,
+    customGeminiApiKey
+  );
+  const modelChain = resolveGeminiModelChain(activeModel);
 
   for (let i = 0; i < candidateKeys.length; i++) {
     const apiKey = candidateKeys[i];
@@ -259,20 +347,6 @@ export async function sendAssistantMessage(params: {
       result.status === 429;
     if (!isKeyLevelError) {
       break;
-    }
-  }
-
-  // Fallback to server-side /api/assistant/chat when running on full-stack web
-  // and no client key succeeded (e.g. server-only GEMINI_API_KEY configured).
-  if (!hasImageAttachments) {
-    const serverReply = await tryServerAssistantRoute({
-      message,
-      history,
-      context,
-      preferredModel: preferredModel ?? loadStoredGeminiModel(),
-    });
-    if (serverReply) {
-      return serverReply;
     }
   }
 

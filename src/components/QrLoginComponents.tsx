@@ -54,6 +54,8 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
   const pollSecretRef = useRef<string>('');
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<number>(0);
+  const onApprovedRef = useRef(onApproved);
+  onApprovedRef.current = onApproved;
 
   const startNewSession = useCallback(async () => {
     activeRunIdRef.current += 1;
@@ -148,7 +150,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
           try {
             await signInWithQrCustomToken(statusRes.customToken, statusRes.rememberDevice);
             if (runId !== activeRunIdRef.current) return;
-            onApproved(statusRes.rememberDevice);
+            onApprovedRef.current(statusRes.rememberDevice);
           } catch (authErr) {
             if (runId !== activeRunIdRef.current) return;
             setErrorMessage(
@@ -196,7 +198,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [backendUrl, onApproved, phase, session]);
+  }, [backendUrl, phase, session]);
 
   const qrUrl = session ? buildQrLoginUrl(session.sessionId) : '';
   const progressPct = Math.max(0, Math.min(100, Math.round((secondsLeft / 60) * 100)));
@@ -427,9 +429,11 @@ export const QrLoginApprovalModal: React.FC<QrLoginApprovalModalProps> = ({
     setSubmitting('reject');
     setError(null);
     try {
+      const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
       await submitQrLoginDecision({
         backendUrl,
         sessionId,
+        idToken,
         approve: false,
         rememberDevice: false,
       });

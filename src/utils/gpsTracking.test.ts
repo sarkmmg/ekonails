@@ -119,6 +119,31 @@ test('evaluateGpsTrackingState does NOT auto-complete if specialist leaves after
   assert.equal(res.nextCheckIn, null);
 });
 
+test('evaluateGpsTrackingState does NOT auto-complete on a drive-by even past scheduled end time', () => {
+  const apt1 = makeApt({ id: 'apt-1', startMinutes: 600, totalDurationMinutes: 60 }); // ends 11:00 (660)
+  const arrivedAtMs = 1_000_000;
+  const departedAtMs = arrivedAtMs + 2 * 60_000; // 2 min drive-by
+
+  const res = evaluateGpsTrackingState({
+    position: { lat: 41.7082, lng: 44.7659, timestampMs: departedAtMs },
+    todayIso: '2026-05-10',
+    currentMinutes: 675, // 11:15 — past scheduled end time
+    appointments: [apt1],
+    activeCheckIn: {
+      appointmentId: 'apt-1',
+      clientName: apt1.clientName,
+      district: apt1.district,
+      arrivedAtMs,
+      distanceMeters: 40,
+    },
+    dismissedDelayIds: new Set(),
+    alreadyAutoCompletedIds: new Set(),
+  });
+
+  assert.equal(res.autoCompleteAppointment, null);
+  assert.equal(res.nextCheckIn, null);
+});
+
 test('evaluateGpsTrackingState triggers smart delay alert when still at previous client <= travel + 10m before next visit', () => {
   const apt1 = makeApt({
     id: 'apt-1',

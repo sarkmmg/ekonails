@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Banknote, Fuel, ParkingCircle } from 'lucide-react';
+import { Banknote, Fuel, ParkingCircle, Plus, Receipt, Trash2, X } from 'lucide-react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -10,6 +10,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { AnalyticsPeriod, Appointment, UserSettings } from '../types';
+import { SharedExpenseRecord } from '../services/firebase';
 import { ka } from '../locales/ka';
 import {
   addDaysToIso,
@@ -24,15 +25,59 @@ import { getNextSwipePeriod } from '../utils/uiHelpers';
 import { getLocalIsoDate } from '../data/sampleData';
 import { isPriceUnknown } from '../utils/flexibleBooking';
 
+type ExpenseCategory = SharedExpenseRecord['category'];
+
+const EXPENSE_CATEGORY_OPTIONS: Array<{ id: ExpenseCategory; label: string }> = [
+  { id: 'supplies', label: 'მასალები' },
+  { id: 'fuel', label: 'საწვავი' },
+  { id: 'parking', label: 'პარკინგი' },
+  { id: 'taxi', label: 'ტაქსი' },
+  { id: 'transit', label: 'ტრანსპორტი' },
+  { id: 'other', label: 'სხვა' },
+];
+
+const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  supplies: 'მასალები',
+  fuel: 'საწვავი',
+  parking: 'პარკინგი',
+  taxi: 'ტაქსი',
+  transit: 'ტრანსპორტი',
+  other: 'სხვა',
+};
+
 interface AnalyticsViewProps {
   appointments: Appointment[];
   settings: UserSettings;
+  expenses?: SharedExpenseRecord[];
+  onSaveExpense?: (expense: {
+    date: string;
+    category: ExpenseCategory;
+    amount: number;
+    note: string;
+  }) => Promise<void> | void;
+  onDeleteExpense?: (expenseId: string) => Promise<void> | void;
 }
 
-export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, settings }) => {
+export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  appointments,
+  settings,
+  expenses = [],
+  onSaveExpense,
+  onDeleteExpense,
+}) => {
   const [period, setPeriod] = useState<AnalyticsPeriod>('week');
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const todayIso = getLocalIsoDate(0);
+
+  // Studio Expense form state
+  const [isExpenseFormOpen, setIsExpenseFormOpen] = useState(false);
+  const [expDate, setExpDate] = useState(todayIso);
+  const [expCategory, setExpCategory] = useState<ExpenseCategory>('supplies');
+  const [expAmount, setExpAmount] = useState('');
+  const [expNote, setExpNote] = useState('');
+  const [savingExpense, setSavingExpense] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const touch = e.changedTouches[0];
@@ -54,14 +99,46 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
     }
   };
 
-  const periodAppointments = useMemo(() => {
-    const horizonDays = period === 'week' ? 7 : period === 'month' ? 30 : 365;
-    return appointments.filter((a) => {
-      if (a.status === 'cancelled') return false;
-      const diff = daysBetweenIso(a.date, todayIso);
-      return diff >= -2 && diff <= horizonDays;
-    });
-  }, [appointments, period, todayIso]);
+  // Unified non-overlapping date range shared by KPIs, charts, district breakdown, and studio expenses
+  const yearWindowMonths = useMemo(() => {
+    const [y, m] = todayIso.split('-').map(Number);
+    const months: Array<{ ym: string; label: string }> = [];
+    for (let i = 11; i >= 0; i--) {
+      const dt = new Date(y, m - 1 - i, 1);
+      const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      months.push({ ym, label: ka.days.monthsShort[dt.getMonth()] });
+    }
+    return months;
+  }, [todayIso]);
+
+  const isDateInPeriod = useMemo(() => {
+    const yearStartIso = `${yearWindowMonths[0]?.ym || todayIso.slice(0, 7)}-01`;
+    return (isoDate: string): boolean => {
+      if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+      if (period === 'week') {
+        const diff = daysBetweenIso(isoDate, todayIso);
+        return diff >= 0 && diff <= 6;
+      }
+      if (period === 'month') {
+        const diff = daysBetweenIso(isoDate, todayIso);
+        return diff >= 0 && diff <= 27;
+      }
+      return isoDate >= yearStartIso && isoDate <= todayIso;
+    };
+  }, [period, todayIso, yearWindowMonths]);
+
+  const periodAppointments = useMemo(
+    () => appointments.filter((a) => a.status !== 'cancelled' && isDateInPeriod(a.date)),
+    [appointments, isDateInPeriod]
+  );
+
+  const periodExpenses = useMemo(
+    () =>
+      expenses
+        .filter((e) => isDateInPeriod(e.date))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)),
+    [expenses, isDateInPeriod]
+  );
 
   const metrics = useMemo(() => {
     let grossRevenue = 0;
@@ -89,7 +166,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
       parkingCost += summary.parkingCost;
     });
 
-    const netProfit = grossRevenue > 0 ? grossRevenue - travelCost - parkingCost : 0;
+    const studioExpenses = periodExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    const totalExpenses = travelCost + parkingCost + studioExpenses;
+    const netProfit = grossRevenue - totalExpenses;
     const fuelLiters = calculateFuelLiters(totalKm, settings);
 
     return {
@@ -98,16 +177,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
       grossRevenue: Math.round(grossRevenue),
       travelCost: Math.round(travelCost),
       parkingCost: Math.round(parkingCost),
+      studioExpenses: Math.round(studioExpenses),
       netProfit: Math.round(netProfit),
       totalKm: Math.round(totalKm * 10) / 10,
       fuelLiters,
     };
-  }, [periodAppointments, settings]);
+  }, [periodAppointments, periodExpenses, settings]);
 
   const sumSafeRevenue = (items: Appointment[]) =>
     items.reduce((s, a) => s + (isPriceUnknown(a) ? 0 : Number(a.price) || 0), 0);
 
-  const sumSafeExpense = (items: Appointment[]) => {
+  const sumSafeVisitExpense = (items: Appointment[]) => {
     const byDate = new Map<string, Appointment[]>();
     for (const a of items) {
       const list = byDate.get(a.date) || [];
@@ -122,19 +202,23 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
     return total;
   };
 
-  // Chart buckets matching Week (6-7 days), Month (4 weeks), or Year (6 recent months)
+  const sumStudioExpense = (items: SharedExpenseRecord[]) =>
+    items.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+  // Chart buckets aligned 1:1 with KPI period: Week (7 days), Month (4 non-overlapping 7-day weeks), Year (12 months)
   const chartData = useMemo(() => {
     if (period === 'week') {
       const buckets: Array<{ name: string; revenue: number; expense: number }> = [];
-      for (let i = -5; i <= 0; i++) {
+      for (let i = -6; i <= 0; i++) {
         const iso = addDaysToIso(todayIso, i);
         const [y, m, d] = iso.split('-').map(Number);
         const dt = new Date(y, m - 1, d);
         const dayItems = periodAppointments.filter((a) => a.date === iso);
+        const dayStudioExp = periodExpenses.filter((e) => e.date === iso);
         buckets.push({
           name: ka.days.weekdaysShort[dt.getDay()],
           revenue: Math.round(sumSafeRevenue(dayItems)),
-          expense: Math.round(sumSafeExpense(dayItems)),
+          expense: Math.round(sumSafeVisitExpense(dayItems) + sumStudioExpense(dayStudioExp)),
         });
       }
       return buckets;
@@ -146,31 +230,30 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         const endDay = startDay + 7;
         const items = periodAppointments.filter((a) => {
           const diff = daysBetweenIso(a.date, todayIso);
-          return diff >= startDay - 2 && diff < endDay;
+          return diff >= startDay && diff < endDay;
+        });
+        const expItems = periodExpenses.filter((e) => {
+          const diff = daysBetweenIso(e.date, todayIso);
+          return diff >= startDay && diff < endDay;
         });
         return {
           name: `კვ. ${idx + 1}`,
           revenue: Math.round(sumSafeRevenue(items)),
-          expense: Math.round(sumSafeExpense(items)),
+          expense: Math.round(sumSafeVisitExpense(items) + sumStudioExpense(expItems)),
         };
       });
     }
 
-    // Year: last 6 months
-    const now = new Date();
-    const buckets: Array<{ name: string; revenue: number; expense: number }> = [];
-    for (let i = 5; i >= 0; i--) {
-      const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    return yearWindowMonths.map(({ ym, label }) => {
       const items = periodAppointments.filter((a) => a.date.startsWith(ym));
-      buckets.push({
-        name: ka.days.monthsShort[dt.getMonth()],
+      const expItems = periodExpenses.filter((e) => e.date.startsWith(ym));
+      return {
+        name: label,
         revenue: Math.round(sumSafeRevenue(items)),
-        expense: Math.round(sumSafeExpense(items)),
-      });
-    }
-    return buckets;
-  }, [period, periodAppointments, todayIso, settings]);
+        expense: Math.round(sumSafeVisitExpense(items) + sumStudioExpense(expItems)),
+      };
+    });
+  }, [period, periodAppointments, periodExpenses, todayIso, settings, yearWindowMonths]);
 
   const profitMarginPct = useMemo(
     () => calculateProfitMarginPct(metrics.grossRevenue, metrics.netProfit),
@@ -204,6 +287,40 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         pct: total > 0 ? Math.round((item.revenue / total) * 100) : 0,
       }));
   }, [periodAppointments]);
+
+  const handleSubmitExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveExpense || savingExpense) return;
+    const numericAmount = Number(expAmount.replace(',', '.').trim());
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 100000) return;
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(expDate) ? expDate : todayIso;
+    setSavingExpense(true);
+    try {
+      await onSaveExpense({
+        date: cleanDate,
+        category: expCategory,
+        amount: Math.round(numericAmount * 100) / 100,
+        note: expNote.trim().slice(0, 300),
+      });
+      setExpAmount('');
+      setExpNote('');
+      setExpDate(todayIso);
+      setIsExpenseFormOpen(false);
+    } finally {
+      setSavingExpense(false);
+    }
+  };
+
+  const handleConfirmDeleteExpense = async (expenseId: string) => {
+    if (!onDeleteExpense || deletingExpenseId) return;
+    setDeletingExpenseId(expenseId);
+    try {
+      await onDeleteExpense(expenseId);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingExpenseId(null);
+    }
+  };
 
   const periods: Array<{ id: AnalyticsPeriod; label: string }> = [
     { id: 'week', label: ka.analytics.week },
@@ -256,7 +373,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </div>
 
-      {/* Mobile Period Segmented Tabs (< md only — unchanged) */}
+      {/* Mobile Period Segmented Tabs (< md only) */}
       <div
         role="tablist"
         aria-label="პერიოდის არჩევა"
@@ -306,8 +423,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
           </div>
         </div>
 
-        {/* Right: 3 crisp columns (შემოსავალი | საწვავი/გზა | პარკინგი) */}
-        <div className="grid grid-cols-3 gap-5 lg:gap-8 shrink-0 lg:border-l lg:border-white/15 lg:pl-8">
+        {/* Right: 4 crisp columns (შემოსავალი | საწვავი/გზა | პარკინგი | სტუდიის ხარჯი) */}
+        <div className="grid grid-cols-4 gap-5 lg:gap-7 shrink-0 lg:border-l lg:border-white/15 lg:pl-7">
           <div>
             <div className="flex items-center gap-1.5 text-xs text-white/70">
               <Banknote className="w-3.5 h-3.5 text-[#E8B4A6]" />
@@ -337,10 +454,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
               {metrics.parkingCost} {ka.units.gel}
             </div>
           </div>
+
+          <div>
+            <div className="flex items-center gap-1.5 text-xs text-white/70">
+              <Receipt className="w-3.5 h-3.5 text-[#F5C6D6]" />
+              <span>სტუდიის ხარჯი</span>
+            </div>
+            <div className="text-xl font-bold tabular-nums mt-1">
+              {metrics.studioExpenses.toLocaleString('ka-GE')} {ka.units.gel}
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Mobile Dark Boutique Gradient Net Profit Hero Card (< md only — unchanged) */}
+      {/* Mobile Dark Boutique Gradient Net Profit Hero Card (< md only) */}
       <section className="md:hidden eko-profit-hero rounded-3xl p-4 sm:p-5 text-[#FAF8F5] shadow-md space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -356,7 +483,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <div className="min-w-0 rounded-2xl bg-white/[0.08] border border-white/10 p-2.5 flex flex-col justify-between gap-1.5">
             <div className="flex items-center gap-1 min-w-0 text-[#FAF8F5]/75">
               <Banknote className="w-3.5 h-3.5 text-[#E8B4A6] shrink-0" />
@@ -366,6 +493,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
             </div>
             <div className="text-sm sm:text-base font-bold tabular-nums leading-none truncate">
               {metrics.grossRevenue.toLocaleString('ka-GE')} {ka.units.gel}
+            </div>
+          </div>
+
+          <div className="min-w-0 rounded-2xl bg-white/[0.08] border border-white/10 p-2.5 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0 text-[#FAF8F5]/75">
+              <Receipt className="w-3.5 h-3.5 text-[#F5C6D6] shrink-0" />
+              <span className="text-[10.5px] font-medium leading-tight truncate">
+                სტუდიის ხარჯი
+              </span>
+            </div>
+            <div className="text-sm sm:text-base font-bold tabular-nums leading-none truncate">
+              {metrics.studioExpenses.toLocaleString('ka-GE')} {ka.units.gel}
             </div>
           </div>
 
@@ -395,7 +534,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
         </div>
       </section>
 
-      {/* Mobile Secondary Travel & Fuel KPI Strip (< md only — unchanged) */}
+      {/* Mobile Secondary Travel & Fuel KPI Strip (< md only) */}
       <div className="md:hidden grid grid-cols-3 gap-2.5">
         <div className="rounded-2xl bg-surface-card border border-outline p-3">
           <div className="text-[11px] text-on-surface-variant">{ka.analytics.totalVisits}</div>
@@ -447,7 +586,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
                   dataKey="name"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: 'var(--eko-on-surface-variant)', fontSize: 12, fontWeight: 500 }}
+                  tick={{ fill: 'var(--eko-on-surface-variant)', fontSize: 11, fontWeight: 500 }}
                 />
                 <YAxis
                   axisLine={false}
@@ -527,6 +666,198 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ appointments, sett
           )}
         </section>
       </div>
+
+      {/* Shared Studio Expenses (Firestore `expenses` collection — live sync across Admin & Super Admin) */}
+      <section className="rounded-3xl md:rounded-2xl bg-surface-card border border-outline p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-primary-deep shrink-0" />
+              <span>სტუდიის ხარჯები</span>
+              <span className="px-2 py-0.5 rounded-full bg-surface-variant text-on-surface-variant text-xs font-semibold tabular-nums">
+                {metrics.studioExpenses.toLocaleString('ka-GE')} {ka.units.gel}
+              </span>
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              მასალები, საწვავი, პარკინგი და სხვა ხარჯები — სინქრონულია ყველა ადმინისთვის და აკლდება წმინდა მოგებას
+            </p>
+          </div>
+          {onSaveExpense && (
+            <button
+              type="button"
+              onClick={() => setIsExpenseFormOpen((prev) => !prev)}
+              className="h-9 px-3.5 rounded-xl bg-primary-deep text-on-primary-deep text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity shrink-0"
+            >
+              {isExpenseFormOpen ? (
+                <>
+                  <X className="w-4 h-4" />
+                  <span>დახურვა</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" />
+                  <span>ხარჯის დამატება</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        {isExpenseFormOpen && onSaveExpense && (
+          <form
+            onSubmit={handleSubmitExpense}
+            className="rounded-2xl bg-surface-variant/60 border border-outline/70 p-3.5 sm:p-4 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-on-surface-variant">თარიღი</span>
+                <input
+                  type="date"
+                  required
+                  value={expDate}
+                  onChange={(e) => setExpDate(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm text-on-surface"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-on-surface-variant">კატეგორია</span>
+                <select
+                  value={expCategory}
+                  onChange={(e) => setExpCategory(e.target.value as ExpenseCategory)}
+                  className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm text-on-surface"
+                >
+                  {EXPENSE_CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-on-surface-variant">თანხა (₾)</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0.1"
+                  max="100000"
+                  step="0.5"
+                  required
+                  placeholder="მაგ. 45"
+                  value={expAmount}
+                  onChange={(e) => setExpAmount(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm text-on-surface tabular-nums"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-on-surface-variant">
+                შენიშვნა (არასავალდებულო)
+              </span>
+              <input
+                type="text"
+                maxLength={300}
+                placeholder="მაგ. გელ-ლაქები, ბაზა, ფილები..."
+                value={expNote}
+                onChange={(e) => setExpNote(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-surface-card border border-outline text-sm text-on-surface"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={savingExpense}
+                onClick={() => setIsExpenseFormOpen(false)}
+                className="h-9 px-3.5 rounded-xl bg-surface-card border border-outline text-xs sm:text-sm font-semibold text-on-surface"
+              >
+                {ka.common.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={savingExpense || !expAmount.trim() || Number(expAmount) <= 0}
+                className="h-9 px-4 rounded-xl bg-primary-deep text-on-primary-deep text-xs sm:text-sm font-semibold disabled:opacity-50"
+              >
+                {savingExpense ? ka.common.loading : 'შენახვა'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {periodExpenses.length === 0 ? (
+          <p className="text-sm text-on-surface-variant">
+            არჩეულ პერიოდში სტუდიის დამატებითი ხარჯი არ არის დაფიქსირებული.
+          </p>
+        ) : (
+          <div className="divide-y divide-outline/60">
+            {periodExpenses.map((exp) => {
+              const isConfirming = confirmDeleteId === exp.id;
+              const isDeleting = deletingExpenseId === exp.id;
+              return (
+                <div
+                  key={exp.id}
+                  className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-lg bg-surface-variant text-on-surface text-xs font-semibold">
+                        {EXPENSE_CATEGORY_LABELS[exp.category] || exp.category}
+                      </span>
+                      <span className="text-xs text-on-surface-variant tabular-nums">
+                        {exp.date}
+                      </span>
+                    </div>
+                    {exp.note && (
+                      <p className="text-xs sm:text-sm text-on-surface mt-1 break-words">
+                        {exp.note}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-bold text-on-surface tabular-nums">
+                      -{Math.round(Number(exp.amount) || 0).toLocaleString('ka-GE')} {ka.units.gel}
+                    </span>
+
+                    {onDeleteExpense &&
+                      (isConfirming ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => handleConfirmDeleteExpense(exp.id)}
+                            className="h-8 px-2.5 rounded-lg bg-conflict text-white text-xs font-semibold"
+                          >
+                            {isDeleting ? '...' : 'წაშლა'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="h-8 px-2 rounded-lg bg-surface-variant text-on-surface text-xs font-semibold"
+                          >
+                            არა
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(exp.id)}
+                          aria-label="ხარჯის წაშლა"
+                          className="p-2 rounded-lg text-on-surface-variant hover:text-conflict hover:bg-conflict-container/40 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

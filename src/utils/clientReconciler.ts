@@ -269,11 +269,15 @@ export function buildClientDeletionKeys(client: {
   const phoneKey = normalizePhoneKey(client.phone);
   if (phoneKey) keys.add(`phone:${phoneKey}`);
 
-  const nameKey = normalizeClientNameKey(client.name || '');
-  if (nameKey) keys.add(`name:${nameKey}`);
-
   const cleanEmail = (client.email || '').trim().toLowerCase();
   if (cleanEmail) keys.add(`email:${cleanEmail}`);
+
+  // Only emit a name-only tombstone when no unique identifier (uid, phone, email) exists,
+  // preventing deletion of one user (e.g. "ნინო") from hiding other distinct users with the same name.
+  if (!cleanUid && !phoneKey && !cleanEmail) {
+    const nameKey = normalizeClientNameKey(client.name || '');
+    if (nameKey) keys.add(`name:${nameKey}`);
+  }
 
   return Array.from(keys);
 }
@@ -289,16 +293,39 @@ export function isClientDeletedByKeys(
   deletedKeys?: ReadonlySet<string> | null
 ): boolean {
   if (!deletedKeys || deletedKeys.size === 0) return false;
-  const keys = buildClientDeletionKeys(candidate);
-  return keys.some((k) => deletedKeys.has(k));
+  const cleanId = (candidate.id || '').trim();
+  if (cleanId && deletedKeys.has(cleanId)) return true;
+
+  const cleanUid = (candidate.customerUid || '').trim();
+  if (cleanUid) {
+    if (deletedKeys.has(`uid:${cleanUid}`)) return true;
+    if (deletedKeys.has(`web-user-${cleanUid.replace(/[^a-zA-Z0-9_-]/g, '')}`)) return true;
+  } else if (cleanId.startsWith('web-user-')) {
+    const derivedUid = cleanId.slice('web-user-'.length).trim();
+    if (derivedUid && deletedKeys.has(`uid:${derivedUid}`)) return true;
+  }
+
+  const phoneKey = normalizePhoneKey(candidate.phone);
+  if (phoneKey && deletedKeys.has(`phone:${phoneKey}`)) return true;
+
+  const cleanEmail = (candidate.email || '').trim().toLowerCase();
+  if (cleanEmail && deletedKeys.has(`email:${cleanEmail}`)) return true;
+
+  // Never hide a user who has a distinct uid/phone/email solely because of a legacy `name:` tombstone
+  if (!cleanUid && !phoneKey && !cleanEmail) {
+    const nameKey = normalizeClientNameKey(candidate.name || '');
+    if (nameKey && deletedKeys.has(`name:${nameKey}`)) return true;
+  }
+
+  return false;
 }
 
 /**
  * Automatic Booking-to-Client Reconciler.
- * Ensures every unique clientName referenced by appointments exists as a Client
+ * Ensures every unique user referenced by appointments exists as a Client
  * in the directory (with accurate lastVisitDate, district, street, phone, status)
- * while preserving 100% of existing & manually added clients and never resurrecting
- * clients explicitly deleted by an admin.
+ * while preserving 100% of existing & manually added users, never merging distinct
+ * people with different phone numbers, and never resurrecting deleted users.
  */
 export function reconcileClientsFromAppointments(
   clients: Client[],
@@ -310,7 +337,7 @@ export function reconcileClientsFromAppointments(
   const nextClients: Client[] = clients.map((c) => ({ ...c }));
   const byId = new Map<string, Client>();
   const byPhone = new Map<string, Client>();
-  const byName = new Map<string, Client>();
+  const byName = new Map<string, Client[]>();
 
   const registerClient = (client: Client) => {
     byId.set(client.id, client);
@@ -319,8 +346,12 @@ export function reconcileClientsFromAppointments(
       byPhone.set(phoneKey, client);
     }
     const nameKey = normalizeClientNameKey(client.name);
-    if (nameKey && !byName.has(nameKey)) {
-      byName.set(nameKey, client);
+    if (nameKey) {
+      const list = byName.get(nameKey) || [];
+      if (!list.some((existing) => existing.id === client.id)) {
+        list.push(client);
+        byName.set(nameKey, list);
+      }
     }
   };
 
@@ -333,7 +364,7 @@ export function reconcileClientsFromAppointments(
   const updatedAppointmentsMap = new Map<string, Appointment>();
   let changed = false;
 
-  // Group non-cancelled appointments by resolved client so we compute accurate metadata
+  // Group non-cancelled appointments by resolved user so we compute accurate metadata
   const resolvedAppointments = appointments.map((apt) => {
     if (apt.status === 'cancelled') return apt;
 
@@ -343,8 +374,18 @@ export function reconcileClientsFromAppointments(
 
     let matched: Client | undefined =
       (apt.clientId ? byId.get(apt.clientId) : undefined) ||
-      (phoneKey ? byPhone.get(phoneKey) : undefined) ||
-      (nameKey ? byName.get(nameKey) : undefined);
+      (phoneKey ? byPhone.get(phoneKey) : undefined);
+
+    if (!matched && nameKey) {
+      const sameNameCandidates = byName.get(nameKey) || [];
+      if (phoneKey) {
+        // Only link by name when the existing record has no phone yet (never merge two different phone numbers)
+        matched = sameNameCandidates.find((c) => !normalizePhoneKey(c.phone));
+      } else if (sameNameCandidates.length === 1) {
+        // Unambiguous single record when appointment has no phone
+        matched = sameNameCandidates[0];
+      }
+    }
 
     const explicitlyDeleted =
       !matched &&
@@ -358,10 +399,11 @@ export function reconcileClientsFromAppointments(
       );
 
     if (!matched && trimmedName && !explicitlyDeleted) {
+      const hashSeed = phoneKey ? `${nameKey}|${phoneKey}` : nameKey;
       const preferredId =
         apt.clientId && apt.clientId.trim() && !byId.has(apt.clientId.trim())
           ? apt.clientId.trim()
-          : `cli-sync-${stableHash(nameKey)}`;
+          : `cli-sync-${stableHash(hashSeed)}`;
 
       let candidateId = preferredId;
       let suffix = 1;

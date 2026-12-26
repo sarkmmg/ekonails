@@ -163,9 +163,34 @@ export function isDayOffDate(dateIso: string, daysOff?: readonly string[] | null
   return daysOff.includes(dateIso);
 }
 
+const FIRESTORE_TBD_PRICE_MARKER = '__tbd_price__';
+const FIRESTORE_TBD_TIME_AND_PRICE_MARKER = '__tbd_tp__';
+
+function stripTbdCalendarMarkers(rawId: string | undefined | null): string {
+  const value = String(rawId || '').trim();
+  if (
+    value === FIRESTORE_TBD_TIME_MARKER ||
+    value === FIRESTORE_TBD_PRICE_MARKER ||
+    value === FIRESTORE_TBD_TIME_AND_PRICE_MARKER
+  ) {
+    return '';
+  }
+  for (const prefix of [
+    `${FIRESTORE_TBD_TIME_AND_PRICE_MARKER}:`,
+    `${FIRESTORE_TBD_TIME_MARKER}:`,
+    `${FIRESTORE_TBD_PRICE_MARKER}:`,
+  ]) {
+    if (value.startsWith(prefix)) {
+      return value.slice(prefix.length).trim();
+    }
+  }
+  return value;
+}
+
 /**
  * Encodes an Appointment into fields guaranteed to pass strict deployed firestore.rules
- * (non-empty serviceIds, duration >= 5, startMinutes 0..1439) without losing TBD markers.
+ * (non-empty serviceIds, duration >= 5, startMinutes 0..1439) without losing TBD markers
+ * or wiping an existing Google Calendar event ID.
  */
 export function encodeAppointmentForFirestore(apt: Appointment): {
   startMinutes: number;
@@ -204,9 +229,21 @@ export function encodeAppointmentForFirestore(apt: Appointment): {
     ? 0
     : Math.max(0, Math.min(10000, Number(apt.price) || 0));
 
-  const calendarEventId = unknownTime
-    ? FIRESTORE_TBD_TIME_MARKER
-    : String(apt.calendarEventId || '').slice(0, 200);
+  const realEventId = stripTbdCalendarMarkers(apt.calendarEventId).slice(0, 180);
+  let calendarEventId = realEventId;
+  if (unknownTime && unknownPrice) {
+    calendarEventId = realEventId
+      ? `${FIRESTORE_TBD_TIME_AND_PRICE_MARKER}:${realEventId}`
+      : FIRESTORE_TBD_TIME_AND_PRICE_MARKER;
+  } else if (unknownTime) {
+    calendarEventId = realEventId
+      ? `${FIRESTORE_TBD_TIME_MARKER}:${realEventId}`
+      : FIRESTORE_TBD_TIME_MARKER;
+  } else if (unknownPrice) {
+    calendarEventId = realEventId
+      ? `${FIRESTORE_TBD_PRICE_MARKER}:${realEventId}`
+      : FIRESTORE_TBD_PRICE_MARKER;
+  }
 
   return {
     startMinutes: safeStartMinutes,
@@ -215,18 +252,29 @@ export function encodeAppointmentForFirestore(apt: Appointment): {
     baseDurationMinutes,
     totalDurationMinutes,
     price,
-    calendarEventId,
+    calendarEventId: calendarEventId.slice(0, 200),
   };
 }
 
 /**
- * Hydrates a Firestore Appointment document back into client-side Appointment with TBD flags restored.
+ * Hydrates a Firestore Appointment document back into client-side Appointment with TBD flags
+ * and the original Google Calendar event ID cleanly restored.
  */
 export function decodeAppointmentFromFirestore(raw: Appointment): Appointment {
-  const unknownTime =
-    raw.timeUnknown === true ||
-    raw.time === '' ||
-    raw.calendarEventId === FIRESTORE_TBD_TIME_MARKER;
+  const rawCalId = String(raw.calendarEventId || '').trim();
+  const hasTimeAndPriceMarker =
+    rawCalId === FIRESTORE_TBD_TIME_AND_PRICE_MARKER ||
+    rawCalId.startsWith(`${FIRESTORE_TBD_TIME_AND_PRICE_MARKER}:`);
+  const hasTimeMarker =
+    hasTimeAndPriceMarker ||
+    rawCalId === FIRESTORE_TBD_TIME_MARKER ||
+    rawCalId.startsWith(`${FIRESTORE_TBD_TIME_MARKER}:`);
+  const hasPriceMarker =
+    hasTimeAndPriceMarker ||
+    rawCalId === FIRESTORE_TBD_PRICE_MARKER ||
+    rawCalId.startsWith(`${FIRESTORE_TBD_PRICE_MARKER}:`);
+
+  const unknownTime = raw.timeUnknown === true || raw.time === '' || hasTimeMarker;
 
   const unknownService =
     raw.serviceUnknown === true ||
@@ -236,7 +284,9 @@ export function decodeAppointmentFromFirestore(raw: Appointment): Appointment {
 
   const rawPrice = Number(raw.price);
   const unknownPrice =
-    raw.priceUnknown === true || (unknownService && (!Number.isFinite(rawPrice) || rawPrice <= 0));
+    raw.priceUnknown === true ||
+    hasPriceMarker ||
+    (unknownService && (!Number.isFinite(rawPrice) || rawPrice <= 0));
 
   const safeStartMinutes = unknownTime
     ? 0
@@ -259,7 +309,6 @@ export function decodeAppointmentFromFirestore(raw: Appointment): Appointment {
     totalDurationMinutes: unknownService ? 0 : Number(raw.totalDurationMinutes) || 0,
     price: unknownPrice ? 0 : Number.isFinite(rawPrice) ? rawPrice : 0,
     priceUnknown: unknownPrice,
-    calendarEventId:
-      raw.calendarEventId === FIRESTORE_TBD_TIME_MARKER ? '' : raw.calendarEventId || '',
+    calendarEventId: stripTbdCalendarMarkers(rawCalId),
   };
 }

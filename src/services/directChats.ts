@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -260,19 +261,23 @@ export async function sendDirectChatMessageCloud(params: {
   const msgRef = doc(db, 'direct_chats', chatId, 'messages', messageId);
 
   let existingThread: DirectChatThread | null = null;
+  let threadExists = false;
   try {
     const snap = await getDoc(threadRef);
     if (snap.exists()) {
+      threadExists = true;
       existingThread = mapDirectChatThread(snap.id, snap.data() as Record<string, unknown>);
     }
-  } catch {
-    existingThread = null;
+  } catch (err) {
+    // Do NOT fall through to create branch on transient network errors — doing so would
+    // overwrite `createdAt` and violate Firestore immutability rules.
+    handleFirestoreError(err, OperationType.GET, `direct_chats/${chatId}`);
   }
 
   const batch = writeBatch(db);
   const nowTs = serverTimestamp();
 
-  if (!existingThread) {
+  if (!threadExists) {
     batch.set(threadRef, {
       id: chatId,
       customerUid: chatId,
@@ -291,16 +296,23 @@ export async function sendDirectChatMessageCloud(params: {
     batch.set(
       threadRef,
       {
-        customerName: clampStr(customerName.trim() || existingThread.customerName || 'მომხმარებელი', 120),
-        customerEmail: clampStr(customerEmail.trim().toLowerCase() || existingThread.customerEmail, 160),
-        customerPhone: clampStr(customerPhone.trim() || existingThread.customerPhone, 30),
+        customerName: clampStr(
+          customerName.trim() || existingThread?.customerName || 'მომხმარებელი',
+          120
+        ),
+        customerEmail: clampStr(
+          customerEmail.trim().toLowerCase() || existingThread?.customerEmail || '',
+          160
+        ),
+        customerPhone: clampStr(
+          customerPhone.trim() || existingThread?.customerPhone || '',
+          30
+        ),
         lastMessageText: previewText,
         lastMessageSenderRole: senderRole,
         lastMessageAt: nowTs,
-        unreadByAdmin:
-          senderRole === 'customer' ? Math.min(999, existingThread.unreadByAdmin + 1) : 0,
-        unreadByCustomer:
-          senderRole === 'admin' ? Math.min(999, existingThread.unreadByCustomer + 1) : 0,
+        unreadByAdmin: senderRole === 'customer' ? increment(1) : 0,
+        unreadByCustomer: senderRole === 'admin' ? increment(1) : 0,
         updatedAt: nowTs,
       },
       { merge: true }

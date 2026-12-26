@@ -23,6 +23,7 @@ import {
   AdminPermissions,
   AiCmsDraft,
   AiPostMode,
+  ConfirmDialogConfig,
   PublicAiConfig,
   PublicBooking,
   PublicBookingStatus,
@@ -41,6 +42,8 @@ import {
   convertExternalImageUrl,
   getPortfolioCategoryLabel,
 } from '../utils/cmsUtils';
+import { getLocalIsoDate } from '../data/sampleData';
+import { ConfirmDialog } from './CommonUI';
 import { generateAiPostDraft } from '../services/aiPostStudio';
 import { AdminEditPublicBookingInput } from '../services/publicSiteFirebase';
 import { CustomSelect } from './CustomSelect';
@@ -314,9 +317,11 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
     }
   };
 
+  const [deleteConfirm, setDeleteConfirm] = useState<ConfirmDialogConfig | null>(null);
+
   const handleOpenEditBooking = (booking: PublicBooking) => {
     setEditTargetBooking(booking);
-    setEditDate(booking.date || new Date().toISOString().slice(0, 10));
+    setEditDate(booking.date || getLocalIsoDate(0));
     setEditTime(booking.time || '12:00');
     setEditTimeUnknown(Boolean(booking.timeUnknown || !booking.time));
     const matchedSvc = services.find(
@@ -439,6 +444,9 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
       const isNew = !editingPortfolioId;
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
+      const existingItem = editingPortfolioId
+        ? portfolioItems.find((i) => i.id === editingPortfolioId)
+        : undefined;
       const item: PublicPortfolioItem = {
         id: editingPortfolioId || `port-${nowMs}`,
         title: portfolioTitle.trim(),
@@ -446,8 +454,8 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
         description: portfolioDesc.trim(),
         imageUrl: safeImg,
         isSample: false,
-        sortOrder: isNew ? 0 : portfolioItems.find((i) => i.id === editingPortfolioId)?.sortOrder ?? 0,
-        createdAt: nowIso,
+        sortOrder: isNew ? 0 : existingItem?.sortOrder ?? 0,
+        createdAt: existingItem?.createdAt || nowIso,
         updatedAt: nowIso,
       };
       await onSavePortfolioItem(item, isNew);
@@ -597,6 +605,9 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
       const isNew = !editingPostId;
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
+      const existingPost = editingPostId
+        ? posts.find((p) => p.id === editingPostId)
+        : undefined;
       const convertedPostImg = postImageInput.trim() ? convertExternalImageUrl(postImageInput) : null;
       await onSavePost(
         {
@@ -605,8 +616,8 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
           body: postBody.trim(),
           imageUrl: convertedPostImg?.ok ? convertedPostImg.url : '',
           published: postPublished,
-          authorName: 'ეკოNail',
-          createdAt: nowIso,
+          authorName: existingPost?.authorName || 'ეკოNail',
+          createdAt: existingPost?.createdAt || nowIso,
           updatedAt: nowIso,
         },
         isNew
@@ -1156,7 +1167,16 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDeletePortfolioItem(item.id)}
+                        onClick={() =>
+                          setDeleteConfirm({
+                            title: 'ნამუშევრის წაშლა',
+                            message: `დარწმუნებული ხართ, რომ გსურთ ნამუშევრის „${item.title}“ წაშლა გალერეიდან?`,
+                            confirmLabel: 'წაშლა',
+                            danger: true,
+                            onConfirm: () => onDeletePortfolioItem(item.id),
+                          })
+                        }
+                        aria-label="ნამუშევრის წაშლა"
                         className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1455,7 +1475,16 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void onDeletePost(post.id)}
+                          onClick={() =>
+                            setDeleteConfirm({
+                              title: 'პოსტის წაშლა',
+                              message: `დარწმუნებული ხართ, რომ გსურთ პოსტის „${post.title}“ წაშლა საიტიდან?`,
+                              confirmLabel: 'წაშლა',
+                              danger: true,
+                              onConfirm: () => onDeletePost(post.id),
+                            })
+                          }
+                          aria-label="პოსტის წაშლა"
                           className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -2218,6 +2247,8 @@ export const SiteCmsView: React.FC<SiteCmsViewProps> = ({
           </div>
         </div>
       )}
+
+      <ConfirmDialog config={deleteConfirm} onClose={() => setDeleteConfirm(null)} />
     </div>
   );
 };

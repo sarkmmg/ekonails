@@ -702,9 +702,26 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       : calculateTravelCost(travel.distanceKm, settings.transportMode, settings);
 
     let newClient: Client | undefined;
-    let resolvedClientId = selectedClientId;
+    let resolvedClientId = (selectedClientId || '').trim();
 
-    if (clientMode === 'new' && !editingAppointment) {
+    if (!resolvedClientId && editingAppointment?.clientId?.trim()) {
+      resolvedClientId = editingAppointment.clientId.trim();
+    }
+
+    if (!resolvedClientId && clientMode === 'existing') {
+      const cleanPhoneDigits = clientPhone.replace(/\D/g, '').slice(-9);
+      const cleanNameLower = clientName.trim().toLowerCase();
+      const matchedExisting =
+        (cleanPhoneDigits.length >= 9
+          ? clients.find((c) => c.phone.replace(/\D/g, '').slice(-9) === cleanPhoneDigits)
+          : undefined) ||
+        clients.find((c) => c.name.trim().toLowerCase() === cleanNameLower && !cleanPhoneDigits);
+      if (matchedExisting) {
+        resolvedClientId = matchedExisting.id;
+      }
+    }
+
+    if ((clientMode === 'new' && !editingAppointment) || !resolvedClientId) {
       resolvedClientId = `cli-${Date.now()}`;
       newClient = {
         id: resolvedClientId,
@@ -738,6 +755,12 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
         : 0
       : totalPrice;
 
+    const effectivePriceUnknown =
+      (effectiveServiceUnknown && !keepExistingPrice) ||
+      (!effectiveServiceUnknown &&
+        Boolean(editingAppointment?.priceUnknown) &&
+        (!Number.isFinite(finalPrice) || finalPrice <= 0));
+
     const appointment: Appointment = {
       id: editingAppointment?.id || `apt-${Date.now()}`,
       ownerId: editingAppointment?.ownerId || settings.ownerId,
@@ -758,7 +781,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       serviceIds: effectiveServiceUnknown ? [] : selectedServices.map((s) => s.id),
       serviceNames: effectiveServiceUnknown ? [] : selectedServices.map((s) => s.name),
       serviceUnknown: effectiveServiceUnknown,
-      priceUnknown: effectiveServiceUnknown && !keepExistingPrice,
+      priceUnknown: effectivePriceUnknown,
       baseDurationMinutes: effectiveServiceUnknown ? 0 : baseDuration,
       bufferMinutes: effectiveServiceUnknown ? 0 : bufferDuration,
       useBuffer: effectiveServiceUnknown ? false : useBuffer,
@@ -774,7 +797,7 @@ export const BookingSheetModal: React.FC<BookingSheetModalProps> = ({
       travelCost,
       travelSource: travel.source,
       transportMode: settings.transportMode,
-      calendarEventId: effectiveTimeUnknown ? '' : editingAppointment?.calendarEventId || '',
+      calendarEventId: editingAppointment?.calendarEventId || '',
       ...(editingAppointment?.sourcePublicBookingId
         ? { sourcePublicBookingId: editingAppointment.sourcePublicBookingId }
         : {}),

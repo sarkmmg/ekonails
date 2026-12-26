@@ -54,12 +54,13 @@ export function sanitizeAdminPermissions(
   const pick = (key: keyof AdminPermissions): boolean =>
     typeof src[key] === 'boolean' ? (src[key] as boolean) : DEFAULT_ADMIN_PERMISSIONS[key];
   return {
-    canManageBookings: pick('canManageBookings'),
-    canManageClients: pick('canManageClients'),
-    canManageServices: pick('canManageServices'),
-    canManageRestDays: pick('canManageRestDays'),
-    canViewStats: pick('canViewStats'),
-    canUseAdminChat: pick('canUseAdminChat'),
+    // 6 core operational permissions are permanently enabled for all admins
+    canManageBookings: true,
+    canManageClients: true,
+    canManageServices: true,
+    canManageRestDays: true,
+    canViewStats: true,
+    canUseAdminChat: true,
     canManageSiteContent: pick('canManageSiteContent'),
     canManageGemini: pick('canManageGemini'),
     canManageWhatsApp: pick('canManageWhatsApp'),

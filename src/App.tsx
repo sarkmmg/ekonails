@@ -48,6 +48,7 @@ import {
   consumeGoogleRedirectResult,
   deleteAppointmentCloud,
   deleteClientCloud,
+  deleteExpenseCloud,
   deleteServiceCloud,
   getCalendarAccessToken,
   getCurrentFirebaseUser,
@@ -59,14 +60,17 @@ import {
   saveAppointmentCloud,
   saveBackupCloud,
   saveClientCloud,
+  saveExpenseCloud,
   saveServiceCloud,
   saveUserSettingsCloud,
+  SharedExpenseRecord,
   signInCustomerWithGoogle,
   signInWithEmailPassword,
   signInWithGoogle,
   signOutGoogle,
   signUpWithEmailPassword,
   subscribeAuth,
+  subscribeSharedExpenses,
   subscribeUserCollections,
   subscribeUserSettingsCloud,
 } from './services/firebase';
@@ -752,6 +756,7 @@ function EkoNailsWorkspace() {
   const publicSiteSettingsRef = useRef(publicSiteSettings);
   publicSiteSettingsRef.current = publicSiteSettings;
   const [adminNotificationEmails, setAdminNotificationEmails] = useState<string[]>([]);
+  const [sharedExpenses, setSharedExpenses] = useState<SharedExpenseRecord[]>([]);
   const adminNotificationEmailsRef = useRef<string[]>(adminNotificationEmails);
   adminNotificationEmailsRef.current = adminNotificationEmails;
   const [previewAsRegularAdmin, setPreviewAsRegularAdmin] = useState(false);
@@ -1049,6 +1054,7 @@ function EkoNailsWorkspace() {
   // Android Hardware Back Button / Swipe-Back Gesture Handler (@capacitor/app)
   const backStateRef = useRef({
     nativeGateState,
+    isQrScannerOpen,
     confirmDialog,
     pendingDuplicate,
     isAssistantOpen,
@@ -1064,6 +1070,7 @@ function EkoNailsWorkspace() {
   });
   backStateRef.current = {
     nativeGateState,
+    isQrScannerOpen,
     confirmDialog,
     pendingDuplicate,
     isAssistantOpen,
@@ -1085,6 +1092,11 @@ function EkoNailsWorkspace() {
     try {
       void CapApp.addListener('backButton', () => {
         const state = backStateRef.current;
+
+        if (state.isQrScannerOpen) {
+          setIsQrScannerOpen(false);
+          return;
+        }
 
         if (isNativeApp && state.nativeGateState !== 'unlocked') {
           void CapApp.exitApp();
@@ -1284,6 +1296,7 @@ function EkoNailsWorkspace() {
     let unsubSharedHomeBase: (() => void) | null = null;
     let unsubSharedDeletedClients: (() => void) | null = null;
     let unsubAdminNotifSettings: (() => void) | null = null;
+    let unsubSharedExpenses: (() => void) | null = null;
     let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
@@ -1563,6 +1576,10 @@ function EkoNailsWorkspace() {
         unsubAdminNotifSettings();
         unsubAdminNotifSettings = null;
       }
+      if (unsubSharedExpenses) {
+        unsubSharedExpenses();
+        unsubSharedExpenses = null;
+      }
 
       const nativeMode = isNativePlatformSafe();
 
@@ -1577,6 +1594,7 @@ function EkoNailsWorkspace() {
         setCustomerProfiles([]);
         setAdminEmails([]);
         setAdminNotificationEmails([]);
+        setSharedExpenses([]);
         setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
         setIsAdminUser(false);
         if (!nativeMode) {
@@ -2001,6 +2019,16 @@ function EkoNailsWorkspace() {
                 console.error(err);
               },
             });
+
+            unsubSharedExpenses = subscribeSharedExpenses(
+              (cloudExpenses) => {
+                if (currentEpoch !== authEpoch) return;
+                setSharedExpenses(cloudExpenses);
+              },
+              (err) => {
+                console.error(err);
+              }
+            );
           });
       });
     });
@@ -2019,6 +2047,7 @@ function EkoNailsWorkspace() {
       if (unsubSharedHomeBase) unsubSharedHomeBase();
       if (unsubSharedDeletedClients) unsubSharedDeletedClients();
       if (unsubAdminNotifSettings) unsubAdminNotifSettings();
+      if (unsubSharedExpenses) unsubSharedExpenses();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -2097,6 +2126,7 @@ function EkoNailsWorkspace() {
     setCustomerProfiles([]);
     setAdminEmails([]);
     setAdminNotificationEmails([]);
+    setSharedExpenses([]);
     setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
     setIsAdminUser(false);
     nativeLocalHydratedRef.current = false;
@@ -2118,6 +2148,55 @@ function EkoNailsWorkspace() {
     }
     showToast('გამოსვლა შესრულდა', 'info');
   };
+
+  const handleSaveSharedExpense = useCallback(
+    async (input: {
+      date: string;
+      category: SharedExpenseRecord['category'];
+      amount: number;
+      note: string;
+    }) => {
+      const uid = firebaseUser?.uid || settings.ownerId || 'shared-admin';
+      const expense: SharedExpenseRecord = {
+        id: `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        ownerId: uid,
+        date: input.date,
+        category: input.category,
+        amount: input.amount,
+        note: input.note,
+      };
+      setSharedExpenses((prev) => [expense, ...prev.filter((item) => item.id !== expense.id)]);
+      if (firebaseUser) {
+        try {
+          await saveExpenseCloud(firebaseUser.uid, expense, true);
+          showToast('ხარჯი დაემატა', 'success');
+        } catch (err) {
+          setSharedExpenses((prev) => prev.filter((item) => item.id !== expense.id));
+          showToast(formatFriendlyFirestoreOrAuthErrorKa(err), 'error');
+        }
+      } else {
+        showToast('ხარჯი შეინახა ლოკალურად', 'info');
+      }
+    },
+    [firebaseUser, settings.ownerId, showToast]
+  );
+
+  const handleDeleteSharedExpense = useCallback(
+    async (expenseId: string) => {
+      const prevSnapshot = sharedExpenses;
+      setSharedExpenses((prev) => prev.filter((item) => item.id !== expenseId));
+      if (firebaseUser) {
+        try {
+          await deleteExpenseCloud(expenseId);
+          showToast('ხარჯი წაიშალა', 'info');
+        } catch (err) {
+          setSharedExpenses(prevSnapshot);
+          showToast(formatFriendlyFirestoreOrAuthErrorKa(err), 'error');
+        }
+      }
+    },
+    [firebaseUser, sharedExpenses, showToast]
+  );
 
   const handleToggleCalendarSync = async (nextVal: boolean) => {
     if (nextVal && (!firebaseUser || !getCalendarAccessToken())) {
@@ -5993,11 +6072,14 @@ function EkoNailsWorkspace() {
   };
 
   // --- Admin Site CMS Handlers ---
-  const handleConfirmSiteBooking = async (booking: PublicBooking) => {
+  const createOrUpdateScheduleAppointmentFromPublicBooking = async (
+    booking: PublicBooking
+  ): Promise<{
+    ok: boolean;
+    resolvedConfirmEmail: string;
+    isUnknownTime: boolean;
+  }> => {
     const uid = firebaseUser?.uid || settingsRef.current.ownerId;
-    await updatePublicBookingStatusCloud(booking.id, 'confirmed');
-
-    // Match existing user by phone or create a clean new record
     let matchedClient = findClientByPhone(clientsRef.current, booking.customerPhone);
     const coords = resolveLocationCoords(
       booking.city || 'თბილისი',
@@ -6145,15 +6227,15 @@ function EkoNailsWorkspace() {
         }
         await Promise.all(tasks);
       } catch (err) {
-        console.error('[EkoNails] handleConfirmSiteBooking cloud save failed:', err);
+        console.error('[EkoNails] Schedule save from public booking failed:', err);
         pendingAppointmentMutationsRef.current.delete(newApt.id);
         commitAppointmentsState(prevAppointmentsSnapshot);
         setClients(prevClientsSnapshot);
         showToast(
-          'ვიზიტის განრიგში შენახვა ვერ მოხერხდა. შეამოწმეთ კავშირი და სცადეთ თავიდან.',
+          'ვიზიტის განრიგში შენახვა ვერ მოხერხდა. შეკვეთა არ დადასტურებულა — სცადეთ თავიდან.',
           'error'
         );
-        return;
+        return { ok: false, resolvedConfirmEmail, isUnknownTime };
       }
     }
 
@@ -6161,16 +6243,26 @@ function EkoNailsWorkspace() {
       triggerAutoFetchClientAvatar(clientToPersist.client);
     }
 
+    return { ok: true, resolvedConfirmEmail, isUnknownTime };
+  };
+
+  const handleConfirmSiteBooking = async (booking: PublicBooking) => {
+    // Persist appointment + user to schedule FIRST so a failed write never leaves public_bookings as 'confirmed'
+    const scheduled = await createOrUpdateScheduleAppointmentFromPublicBooking(booking);
+    if (!scheduled.ok) return;
+
+    await updatePublicBookingStatusCloud(booking.id, 'confirmed');
+
     // Silent email notification hook (never blocks confirmation)
     notifyCustomerBookingEmail({
       enabled: publicSiteSettingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
-      to: resolvedConfirmEmail,
+      to: scheduled.resolvedConfirmEmail,
       name: booking.customerName,
       event: 'confirmed',
       date: booking.date,
-      time: isUnknownTime ? 'დრო დასაზუსტებელია' : booking.time,
+      time: scheduled.isUnknownTime ? 'დრო დასაზუსტებელია' : booking.time,
       service: booking.serviceName,
       address: [booking.city, booking.district, booking.address].filter(Boolean).join(', '),
       adminComment: booking.adminComment || '',
@@ -6215,10 +6307,29 @@ function EkoNailsWorkspace() {
     booking: PublicBooking,
     patch: AdminEditPublicBookingInput
   ) => {
+    const linkedApt = appointmentsRef.current.find((a) => a.sourcePublicBookingId === booking.id);
+    const isPromotingToConfirmed = !linkedApt && patch.status === 'confirmed';
+
+    // When promoting pending -> confirmed via Edit modal, create the schedule visit FIRST
+    // so the order is never confirmed without an appointment in the schedule.
+    if (isPromotingToConfirmed) {
+      const mergedBooking: PublicBooking = {
+        ...booking,
+        date: patch.date || booking.date,
+        time: patch.timeUnknown ? '' : patch.time,
+        timeUnknown: Boolean(patch.timeUnknown || !patch.time),
+        serviceId: patch.serviceId !== undefined ? patch.serviceId : booking.serviceId,
+        serviceName: patch.serviceName || booking.serviceName,
+        adminComment: patch.adminComment ?? booking.adminComment,
+        status: 'confirmed',
+      };
+      const scheduled = await createOrUpdateScheduleAppointmentFromPublicBooking(mergedBooking);
+      if (!scheduled.ok) return;
+    }
+
     await updatePublicBookingByAdminCloud(booking.id, patch);
 
     // Sync any linked schedule Appointment in-place so rescheduling/cancelling reflects immediately without refresh
-    const linkedApt = appointmentsRef.current.find((a) => a.sourcePublicBookingId === booking.id);
     if (linkedApt) {
       if (patch.status === 'cancelled' || patch.status === 'rejected') {
         pendingAppointmentMutationsRef.current.set(linkedApt.id, {
@@ -6275,7 +6386,11 @@ function EkoNailsWorkspace() {
         ? customerProfiles.find((p) => p.uid === booking.userId)
         : undefined;
     const nextEvent: CustomerEmailEventType =
-      patch.status === 'cancelled' || patch.status === 'rejected' ? 'cancelled' : 'rescheduled';
+      patch.status === 'cancelled' || patch.status === 'rejected'
+        ? 'cancelled'
+        : isPromotingToConfirmed
+          ? 'confirmed'
+          : 'rescheduled';
     notifyCustomerBookingEmail({
       enabled: publicSiteSettingsRef.current.emailNotificationsEnabled !== false,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
@@ -6296,7 +6411,11 @@ function EkoNailsWorkspace() {
       adminComment: patch.adminComment,
       onStatus: handleEmailDeliveryStatus,
     });
-    showToast(`✓ „${booking.customerName}“-ის შეკვეთა დაკორექტირდა`);
+    showToast(
+      isPromotingToConfirmed
+        ? `✓ „${booking.customerName}“ დადასტურდა და დაემატა განრიგში (${patch.date})`
+        : `✓ „${booking.customerName}“-ის შეკვეთა დაკორექტირდა`
+    );
   };
 
   const handleSavePublicPortfolioItem = async (item: PublicPortfolioItem, isNew: boolean) => {
@@ -6960,7 +7079,13 @@ function EkoNailsWorkspace() {
               }
             />
           ) : (
-            <AnalyticsView appointments={appointments} settings={settings} />
+            <AnalyticsView
+              appointments={appointments}
+              settings={settings}
+              expenses={sharedExpenses}
+              onSaveExpense={handleSaveSharedExpense}
+              onDeleteExpense={handleDeleteSharedExpense}
+            />
           )}
           </div>
         </main>

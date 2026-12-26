@@ -765,6 +765,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
     const detected = extractCoordsFromText(nextVal);
     if (detected) {
       // Immediately keep text responsive while reverse geocoding fills clean Georgian street/city/district
+      lastCoordsRef.current = detected;
       onChange({
         address: nextVal,
         city,
@@ -775,26 +776,47 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
       void handleCoordResolution(detected);
       return;
     }
+    lastCoordsRef.current = null;
     onChange({
       address: nextVal,
       city,
       district,
+      lat: undefined,
+      lng: undefined,
     });
   };
 
   const handleSelectSuggestion = async (item: PlaceSuggestion) => {
     setStatusHint(null);
+    // Clear previous coordinates immediately so stale coords never survive a new address selection
+    lastCoordsRef.current = null;
+
     const immediate = extractCityDistrictFromSuggestion(item, address);
-    if (typeof immediate.lat === 'number' && typeof immediate.lng === 'number') {
-      lastCoordsRef.current = { lat: immediate.lat, lng: immediate.lng };
+    const hasImmediateCoords =
+      typeof immediate.lat === 'number' &&
+      typeof immediate.lng === 'number' &&
+      isValidLatLng(immediate.lat, immediate.lng);
+    if (hasImmediateCoords) {
+      lastCoordsRef.current = { lat: immediate.lat!, lng: immediate.lng! };
     }
-    const nextImmediateDistrict = district.trim() ? district : immediate.district;
+
+    const nextImmediateCity = immediate.city || city || 'თბილისი';
+    const prevDistValidForImmediateCity =
+      Boolean(district.trim()) &&
+      GEORGIA_DISTRICTS.some(
+        (d) =>
+          d.city.toLowerCase() === nextImmediateCity.trim().toLowerCase() &&
+          d.name.toLowerCase() === district.trim().toLowerCase()
+      );
+    const nextImmediateDistrict =
+      immediate.district || (prevDistValidForImmediateCity ? district : '');
+
     onChange({
       address: immediate.street,
-      city: immediate.city || city || 'თბილისი',
+      city: nextImmediateCity,
       district: nextImmediateDistrict,
-      lat: immediate.lat,
-      lng: immediate.lng,
+      lat: hasImmediateCoords ? immediate.lat : undefined,
+      lng: hasImmediateCoords ? immediate.lng : undefined,
     });
 
     if (item.source === 'live') {
@@ -804,18 +826,37 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
         address
       );
       sessionTokenRef.current = `smart-addr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      if (typeof resolved.lat === 'number' && typeof resolved.lng === 'number') {
-        lastCoordsRef.current = { lat: resolved.lat, lng: resolved.lng };
+      const hasResolvedCoords =
+        typeof resolved.lat === 'number' &&
+        typeof resolved.lng === 'number' &&
+        isValidLatLng(resolved.lat, resolved.lng);
+      if (hasResolvedCoords) {
+        lastCoordsRef.current = { lat: resolved.lat!, lng: resolved.lng! };
+      } else if (hasImmediateCoords) {
+        lastCoordsRef.current = { lat: immediate.lat!, lng: immediate.lng! };
+      } else {
+        lastCoordsRef.current = null;
       }
-      const nextResolvedDistrict = district.trim()
-        ? district
-        : resolved.district || immediate.district;
+
+      const nextResolvedCity = resolved.city || immediate.city || city || 'თბილისი';
+      const prevDistValidForResolvedCity =
+        Boolean(district.trim()) &&
+        GEORGIA_DISTRICTS.some(
+          (d) =>
+            d.city.toLowerCase() === nextResolvedCity.trim().toLowerCase() &&
+            d.name.toLowerCase() === district.trim().toLowerCase()
+        );
+      const nextResolvedDistrict =
+        resolved.district ||
+        immediate.district ||
+        (prevDistValidForResolvedCity ? district : '');
+
       onChange({
         address: resolved.street || immediate.street,
-        city: resolved.city || immediate.city || city || 'თბილისი',
+        city: nextResolvedCity,
         district: nextResolvedDistrict,
-        lat: resolved.lat ?? immediate.lat,
-        lng: resolved.lng ?? immediate.lng,
+        lat: hasResolvedCoords ? resolved.lat : hasImmediateCoords ? immediate.lat : undefined,
+        lng: hasResolvedCoords ? resolved.lng : hasImmediateCoords ? immediate.lng : undefined,
       });
       if (resolved.city || nextResolvedDistrict) {
         setStatusHint(
@@ -854,6 +895,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
               placeholder="მაგ: თბილისი"
               localSuggestions={citySuggestions}
               onChange={(nextCity) => {
+                lastCoordsRef.current = null;
                 const trimmed = nextCity.trim();
                 const currentDistMatches =
                   !district.trim() ||
@@ -866,9 +908,12 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
                   address,
                   city: nextCity,
                   district: currentDistMatches ? district : '',
+                  lat: undefined,
+                  lng: undefined,
                 });
               }}
               onSelect={(item) => {
+                lastCoordsRef.current = null;
                 const nextCity = item.mainText;
                 const currentDistMatches =
                   !district.trim() ||
@@ -881,6 +926,8 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
                   address,
                   city: nextCity,
                   district: currentDistMatches ? district : '',
+                  lat: undefined,
+                  lng: undefined,
                 });
               }}
               disabled={disabled}
@@ -894,6 +941,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
               placeholder="მაგ: დიდუბე"
               localSuggestions={districtSuggestions}
               onChange={(nextDistrict) => {
+                lastCoordsRef.current = null;
                 const owner = GEORGIA_DISTRICTS.find(
                   (d) => d.name.toLowerCase() === nextDistrict.trim().toLowerCase()
                 );
@@ -901,9 +949,12 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
                   address,
                   city: owner?.city || city || 'თბილისი',
                   district: nextDistrict,
+                  lat: undefined,
+                  lng: undefined,
                 });
               }}
               onSelect={(item) => {
+                lastCoordsRef.current = null;
                 const nextDistrict = item.mainText;
                 const owner = GEORGIA_DISTRICTS.find(
                   (d) => d.name.toLowerCase() === nextDistrict.trim().toLowerCase()
@@ -912,6 +963,8 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
                   address,
                   city: item.city || owner?.city || city || 'თბილისი',
                   district: nextDistrict,
+                  lat: undefined,
+                  lng: undefined,
                 });
               }}
               disabled={disabled}

@@ -27,7 +27,10 @@ let entrySeq = 0;
  * JWTs, Telegram bot tokens, email addresses, and Georgian phone numbers
  * so no sensitive credential or customer PII ever enters logs or exports.
  */
-export function sanitizeLogText(raw: unknown): string {
+export function sanitizeLogText(
+  raw: unknown,
+  options?: { preserveNewlines?: boolean }
+): string {
   if (raw === null || raw === undefined) return '';
   let text = typeof raw === 'string' ? raw : String(raw);
   if (!text) return '';
@@ -40,12 +43,12 @@ export function sanitizeLogText(raw: unknown): string {
 
   // 2. Authorization / API key headers in log strings
   text = text.replace(
-    /((?:authorization|x-goog-api-key|x-api-key|api-key)\s*[:=]\s*)(?:Bearer\s+)?[A-Za-z0-9._~+/=-]{6,}/gi,
+    /((?:authorization|x-goog-api-key|x-api-key|api-key)[ \t]*[:=][ \t]*)(?:Bearer[ \t]+)?[A-Za-z0-9._~+/=-]{6,}/gi,
     '$1[REDACTED_TOKEN]'
   );
 
   // 3. Bearer tokens
-  text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED_TOKEN]');
+  text = text.replace(/\bBearer[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED_TOKEN]');
 
   // 4. Google / Gemini / AI Studio / OAuth / Brevo / Firebase keys
   text = text.replace(/\bAQ\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_GEMINI_KEY]');
@@ -70,10 +73,20 @@ export function sanitizeLogText(raw: unknown): string {
 
   // 8. Georgian mobile & landline phone numbers (+995 5XX XX XX XX, 5XXXXXXXX, 05XXXXXXXX, etc.)
   text = text.replace(
-    /(?:\+?995[\s.-]?)?(?:\(?0?5\d{2}\)?[\s.-]?\d{2}[\s.-]?\d{2}[\s.-]?\d{2}|\(?0?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{3})\b/g,
+    /(?:\+?995[ \t.-]?)?(?:\(?0?5\d{2}\)?[ \t.-]?\d{2}[ \t.-]?\d{2}[ \t.-]?\d{2}|\(?0?5\d{2}\)?[ \t.-]?\d{3}[ \t.-]?\d{3})\b/g,
     '[REDACTED_PHONE]'
   );
   text = text.replace(/\b(?:\+?995|00995)?5\d{8}\b/g, '[REDACTED_PHONE]');
+
+  if (options?.preserveNewlines) {
+    return text
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trimEnd())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
 
   return text.replace(/\s+/g, ' ').trim();
 }

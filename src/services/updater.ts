@@ -431,14 +431,13 @@ export async function applyOtaBundleWithProgress(
     const bundle = await CapacitorUpdater.download(downloadOptions);
 
     onProgress({ stage: 'installing', percent: 100 });
+    onProgress({ stage: 'reloading', percent: 100 });
+    await CapacitorUpdater.set(bundle);
     try {
       localStorage.setItem(OTA_VERSION_STORAGE_KEY, downloadOptions.version);
     } catch {
       // Ignore storage quota errors
     }
-
-    onProgress({ stage: 'reloading', percent: 100 });
-    await CapacitorUpdater.set(bundle);
     return true;
   } finally {
     if (downloadListener) {

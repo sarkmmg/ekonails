@@ -219,10 +219,56 @@ function statusEmoji(status: DiagnosticStatus): string {
 
 function resolveOptionalBool(value: unknown): boolean | null {
   if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (
+      normalized === 'true' ||
+      normalized === '1' ||
+      normalized === 'ok' ||
+      normalized === 'ready' ||
+      normalized === 'connected' ||
+      normalized === 'open' ||
+      normalized === 'online' ||
+      normalized === 'active' ||
+      normalized === 'authenticated'
+    ) {
+      return true;
+    }
+    if (
+      normalized === 'false' ||
+      normalized === '0' ||
+      normalized === 'disconnected' ||
+      normalized === 'closed' ||
+      normalized === 'offline' ||
+      normalized === 'error' ||
+      normalized === 'fail' ||
+      normalized === 'failed' ||
+      normalized === 'unavailable' ||
+      normalized === 'not_ready' ||
+      normalized === 'unauthenticated' ||
+      normalized === 'qr' ||
+      normalized === 'qr_required' ||
+      normalized === 'connecting'
+    ) {
+      return false;
+    }
+  }
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>;
-    for (const key of ['ready', 'connected', 'configured', 'enabled', 'ok', 'authenticated']) {
-      if (typeof obj[key] === 'boolean') return obj[key] as boolean;
+    for (const key of [
+      'ready',
+      'connected',
+      'configured',
+      'enabled',
+      'ok',
+      'authenticated',
+      'status',
+      'state',
+    ]) {
+      if (key in obj) {
+        const parsed = resolveOptionalBool(obj[key]);
+        if (parsed !== null) return parsed;
+      }
     }
   }
   return null;
@@ -1059,9 +1105,11 @@ async function runBackendChecks(params: {
         // If server returned structured avatar/phone not-found JSON, route exists; otherwise route missing
         const isAvatarNotFound = /phone|avatar|not[_\s-]?found|whatsapp/i.test(waBodyHint);
         waReachable = isAvatarNotFound;
-        waStatus = isAvatarNotFound ? 'ok' : 'warn';
+        waStatus = isAvatarNotFound && waSessionReady !== false ? 'ok' : 'warn';
         waSummary = isAvatarNotFound
-          ? `${waEndpointLabel} → HTTP 404 (${waLatencyMs} ms, ${waBodyHint}) — WhatsApp Avatar ენდპოინტი აქტიურია.`
+          ? waSessionReady === false
+            ? `${waEndpointLabel} → HTTP 404 (${waLatencyMs} ms) — სერვერი ჩართულია, მაგრამ WhatsApp სესია არ არის დაკავშირებული (საჭიროა QR სკანირება).`
+            : `${waEndpointLabel} → HTTP 404 (${waLatencyMs} ms, ${waBodyHint}) — WhatsApp Avatar ენდპოინტი აქტიურია.`
           : `${waEndpointLabel} → HTTP 404 (${waLatencyMs} ms) — სერვერზე /avatar მარშრუტი არ მოიძებნა.`;
       } else if (waHttpStatus !== null && waHttpStatus >= 500) {
         waReachable = false;
@@ -1547,11 +1595,16 @@ export async function saveLastDiagnosticsReportCloud(
           .slice(0, 25)
           .map((s) => sanitizeLogText(s).slice(0, 320)),
       },
-      aiVerdict: report.aiVerdict ? sanitizeLogText(report.aiVerdict).slice(0, 4000) : null,
+      aiVerdict: report.aiVerdict
+        ? sanitizeLogText(report.aiVerdict, { preserveNewlines: true }).slice(0, 4000)
+        : null,
       aiVerdictSource: report.aiVerdictSource === 'gemini' ? 'gemini' : 'deterministic',
       aiVerdictModel: sanitizeLogText(report.aiVerdictModel || '').slice(0, 80),
       runtimeErrorCount: Math.max(0, Math.min(100, report.runtimeErrors.length)),
-      markdownReport: sanitizeLogText(report.markdownReport).slice(0, 24000),
+      markdownReport: sanitizeLogText(report.markdownReport, { preserveNewlines: true }).slice(
+        0,
+        24000
+      ),
       updatedAt: serverTimestamp(),
     };
 
