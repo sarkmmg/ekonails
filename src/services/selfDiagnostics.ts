@@ -1507,11 +1507,15 @@ function buildCompactMarkdownReport(params: {
 
   lines.push('');
   lines.push(`## სისტემური დასკვნა`);
-  lines.push(`- 🔴 **კრიტიკული:** ${deterministicVerdict.critical.map(sanitizeLogText).join(' | ')}`);
   lines.push(
-    `- 🟡 **გასაუმჯობესებელი:** ${deterministicVerdict.improvements.map(sanitizeLogText).join(' | ')}`
+    `- 🔴 **კრიტიკული:** ${deterministicVerdict.critical.map((s) => sanitizeLogText(s)).join(' | ')}`
   );
-  lines.push(`- 🟢 **გამართული:** ${deterministicVerdict.healthy.map(sanitizeLogText).join(', ')}`);
+  lines.push(
+    `- 🟡 **გასაუმჯობესებელი:** ${deterministicVerdict.improvements.map((s) => sanitizeLogText(s)).join(' | ')}`
+  );
+  lines.push(
+    `- 🟢 **გამართული:** ${deterministicVerdict.healthy.map((s) => sanitizeLogText(s)).join(', ')}`
+  );
 
   if (aiVerdict) {
     lines.push('');

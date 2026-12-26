@@ -391,7 +391,7 @@ async function callServerGeminiGenerateContent(params: {
   const maxAttempts = 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const startedAt = Date.now();
-    let response: Response;
+    let response: globalThis.Response;
     try {
       response = await fetchWithTimeout(
         endpoint,

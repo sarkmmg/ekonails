@@ -19,7 +19,7 @@ export interface UseAppEnvironmentAndUpdatesParams {
   setIsOnline: Dispatch<SetStateAction<boolean>>;
   setMapsConfigured: Dispatch<SetStateAction<boolean>>;
   setReleaseHistory: Dispatch<SetStateAction<ReleaseEntry[]>>;
-  setReleaseSource: Dispatch<SetStateAction<'github' | 'bundled'>>;
+  setReleaseSource: Dispatch<SetStateAction<'github' | 'local'>>;
   setWhatsNewRelease: Dispatch<SetStateAction<ReleaseEntry | null>>;
   setUpdateInfo: Dispatch<SetStateAction<UpdateCheckResult | null>>;
   setIsUpdateModalOpen: Dispatch<SetStateAction<boolean>>;

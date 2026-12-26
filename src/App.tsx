@@ -173,7 +173,10 @@ import {
   sanitizeAdminPermissions,
   sanitizePublicSitePermissions,
 } from './utils/cmsUtils';
-import { formatFirebaseAuthError } from './utils/firebaseConfig';
+import {
+  formatFirebaseAuthError,
+  formatFriendlyFirestoreOrAuthErrorKa,
+} from './utils/firebaseConfig';
 import {
   createCalendarEvent,
   deleteCalendarEvent,
