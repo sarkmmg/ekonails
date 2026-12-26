@@ -123,6 +123,17 @@ export async function fetchWhatsAppAvatar(params: {
   if (cleanKey) {
     headers['x-api-key'] = cleanKey;
   }
+  if (!params.fetchImpl) {
+    try {
+      const { getCurrentFirebaseIdToken } = await import('./firebase');
+      const idToken = await getCurrentFirebaseIdToken();
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+    } catch {
+      // Ignore in standalone/test environments
+    }
+  }
 
   const doFetch = params.fetchImpl || globalThis.fetch;
   if (typeof doFetch !== 'function') {

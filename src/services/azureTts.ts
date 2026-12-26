@@ -1,4 +1,5 @@
 import { DEFAULT_BACKEND_API_URL } from '../utils/cmsUtils';
+import { getCurrentFirebaseIdToken } from './firebase';
 import { normalizeWaAvatarApiUrl } from './whatsappAvatar';
 
 export const AI_TTS_STORAGE_KEY = 'ekonail_ai_tts_enabled';
@@ -324,6 +325,10 @@ export function createAzureTtsPlayer(
       const trimmedKey = (apiKey || '').trim();
       if (trimmedKey) {
         headers['x-api-key'] = trimmedKey;
+      }
+      const idToken = await getCurrentFirebaseIdToken();
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
       }
 
       const response = await fetch(`${baseUrl}/tts`, {

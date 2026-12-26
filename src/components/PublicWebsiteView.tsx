@@ -255,7 +255,9 @@ export const PublicWebsiteView: React.FC<PublicWebsiteViewProps> = ({
     useState<PublicServiceCatalogItem | null>(null);
 
   const effectiveIsAdmin = Boolean(
-    isAdmin || (firebaseUser?.email || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL
+    isAdmin ||
+      (firebaseUser?.emailVerified &&
+        (firebaseUser?.email || '').trim().toLowerCase() === SUPER_ADMIN_EMAIL)
   );
 
   const matchedCustomerProfile =

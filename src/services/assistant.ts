@@ -166,11 +166,16 @@ async function tryServerAssistantRoute(params: {
 }): Promise<AssistantChatResponse | null> {
   if (isNativePlatformSafe()) return null;
   try {
+    const { getCurrentFirebaseIdToken } = await import('./firebase');
+    const idToken = await getCurrentFirebaseIdToken();
     const res = await fetchWithTimeout(
       '/api/assistant/chat',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           message: params.message,
           history: params.history,

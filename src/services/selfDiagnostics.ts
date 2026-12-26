@@ -337,9 +337,26 @@ async function runFirebaseChecks(
       const hasAdminPermissions = Boolean(
         data.adminPermissions && typeof data.adminPermissions === 'object'
       );
-      emailNotificationsEnabled = data.emailNotificationsEnabled !== false;
-      adminEmailRecipientCount = Array.isArray(data.adminNotificationEmails)
-        ? data.adminNotificationEmails.filter((e) => typeof e === 'string' && e.trim().length > 0)
+      let adminSettingsData: Record<string, unknown> | null = null;
+      try {
+        const adminSettingsSnap = await getDoc(doc(db, 'config', 'admin_settings'));
+        if (adminSettingsSnap.exists()) {
+          adminSettingsData = adminSettingsSnap.data() as Record<string, unknown>;
+        }
+      } catch {
+        adminSettingsData = null;
+      }
+      emailNotificationsEnabled =
+        typeof adminSettingsData?.emailNotificationsEnabled === 'boolean'
+          ? adminSettingsData.emailNotificationsEnabled
+          : data.emailNotificationsEnabled !== false;
+      const rawAdminEmails = Array.isArray(adminSettingsData?.adminNotificationEmails)
+        ? adminSettingsData.adminNotificationEmails
+        : Array.isArray(data.adminNotificationEmails)
+          ? data.adminNotificationEmails
+          : settings.adminNotificationEmails;
+      adminEmailRecipientCount = Array.isArray(rawAdminEmails)
+        ? rawAdminEmails.filter((e) => typeof e === 'string' && e.trim().length > 0)
             .length
         : 0;
       const adminChatOnline = data.adminChatOnline === true;
@@ -988,6 +1005,8 @@ async function runBackendChecks(params: {
       let waBodyHint = '';
 
       try {
+        const { getCurrentFirebaseIdToken } = await import('./firebase');
+        const idToken = await getCurrentFirebaseIdToken();
         const waProbeRes = await fetchWithTimeout(
           `${waBaseUrl}/avatar`,
           {
@@ -995,6 +1014,7 @@ async function runBackendChecks(params: {
             headers: {
               Accept: 'application/json',
               ...(apiKey ? { 'x-api-key': apiKey } : {}),
+              ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
             },
           },
           SUB_PROBE_TIMEOUT_MS

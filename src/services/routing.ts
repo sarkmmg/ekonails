@@ -148,6 +148,13 @@ async function postMapsProxyJson(
   signal?: AbortSignal
 ): Promise<Response | null> {
   const urls = getMapsProxyUrls(path);
+  let idToken: string | null = null;
+  try {
+    const { getCurrentFirebaseIdToken } = await import('./firebase');
+    idToken = await getCurrentFirebaseIdToken();
+  } catch {
+    idToken = null;
+  }
   let lastRes: Response | null = null;
   for (const url of urls) {
     if (signal?.aborted) return null;
@@ -156,7 +163,10 @@ async function postMapsProxyJson(
         url,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
           body: JSON.stringify(body),
         },
         timeoutMs,

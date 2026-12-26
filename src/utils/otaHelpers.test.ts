@@ -74,17 +74,17 @@ test('buildCapgoDownloadOptions emits clean semver and includes checksum when av
   });
 });
 
-test('WhatsApp Avatar API defaults populate https://ekonails-app.onrender.com and Basibasi', () => {
+test('WhatsApp Avatar API defaults populate https://ekonails-app.onrender.com with no hardcoded secret key', () => {
   const defaults = createDefaultSettings();
   assert.equal(defaults.waAvatarApiUrl, DEFAULT_WA_AVATAR_API_URL);
   assert.equal(defaults.waAvatarApiKey, DEFAULT_WA_AVATAR_API_KEY);
   assert.equal(defaults.waAvatarApiUrl, 'https://ekonails-app.onrender.com');
-  assert.equal(defaults.waAvatarApiKey, 'Basibasi');
+  assert.equal(defaults.waAvatarApiKey, '');
 
-  // Legacy empty stored settings migrate cleanly to defaults
+  // Legacy empty stored settings migrate cleanly without hardcoded secret
   const migrated = normalizeUserSettings({ waAvatarApiUrl: '', waAvatarApiKey: '' });
   assert.equal(migrated.waAvatarApiUrl, 'https://ekonails-app.onrender.com');
-  assert.equal(migrated.waAvatarApiKey, 'Basibasi');
+  assert.equal(migrated.waAvatarApiKey, '');
 
   // Custom saved settings are preserved
   const custom = normalizeUserSettings({

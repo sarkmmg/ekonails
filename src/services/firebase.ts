@@ -202,6 +202,17 @@ export function getCurrentFirebaseUser(): User | null {
   return auth?.currentUser || null;
 }
 
+export async function getCurrentFirebaseIdToken(forceRefresh = false): Promise<string | null> {
+  ensureFirebaseInit();
+  const user = auth?.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeAuth(callback: (user: User | null) => void): Unsubscribe {
   ensureFirebaseInit();
   if (!auth) {
@@ -508,6 +519,7 @@ export const SHARED_COLLECTIONS = {
 
 const SHARED_WORKSPACE_SETTINGS_DOC = ['ekonails_shared', 'workspace_settings'] as const;
 const SHARED_WORKSPACE_BACKUP_DOC = ['ekonails_shared', 'workspace_backup'] as const;
+const SHARED_ADMIN_STATE_DOC = ['ekonails_shared', 'admin_state'] as const;
 const SHARED_STATE_DOC = ['ekonails_shared', 'state'] as const;
 const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -706,12 +718,22 @@ export async function migrateLegacyUserDataToSharedCloud(uid: string): Promise<{
   legacyMigrationRunInMemory.add(uid);
 
   try {
-    const stateRef = doc(db, SHARED_STATE_DOC[0], SHARED_STATE_DOC[1]);
-    const stateSnap = await getDoc(stateRef).catch(() => null);
-    const existingMigratedUids = Array.isArray(stateSnap?.data()?.migratedLegacyUids)
-      ? (stateSnap!.data()!.migratedLegacyUids as unknown[])
-          .filter((item): item is string => typeof item === 'string' && VALID_DOC_ID_RE.test(item))
-      : [];
+    const adminStateRef = doc(db, SHARED_ADMIN_STATE_DOC[0], SHARED_ADMIN_STATE_DOC[1]);
+    const legacyStateRef = doc(db, SHARED_STATE_DOC[0], SHARED_STATE_DOC[1]);
+    const [adminStateSnap, legacyStateSnap] = await Promise.all([
+      getDoc(adminStateRef).catch(() => null),
+      getDoc(legacyStateRef).catch(() => null),
+    ]);
+    const parseUids = (raw: unknown): string[] =>
+      Array.isArray(raw)
+        ? raw.filter((item): item is string => typeof item === 'string' && VALID_DOC_ID_RE.test(item))
+        : [];
+    const existingMigratedUids = Array.from(
+      new Set([
+        ...parseUids(adminStateSnap?.data()?.migratedLegacyUids),
+        ...parseUids(legacyStateSnap?.data()?.migratedLegacyUids),
+      ])
+    );
 
     if (existingMigratedUids.includes(uid)) {
       try {
@@ -871,7 +893,7 @@ export async function migrateLegacyUserDataToSharedCloud(uid: string): Promise<{
 
     const nextMigratedUids = Array.from(new Set([...existingMigratedUids, uid])).slice(0, 30);
     await setDoc(
-      stateRef,
+      adminStateRef,
       {
         migratedLegacyUids: nextMigratedUids,
         updatedAt: serverTimestamp(),

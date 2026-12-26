@@ -1,6 +1,6 @@
 import { DEFAULT_BACKEND_API_URL } from '../utils/cmsUtils';
-import { DEFAULT_WA_AVATAR_API_KEY } from '../data/sampleData';
 import { EmailDeliveryEventType, EmailDeliveryStatus } from '../types';
+import { getCurrentFirebaseIdToken } from './firebase';
 
 export type CustomerEmailEventType =
   | 'booking_created'
@@ -10,6 +10,7 @@ export type CustomerEmailEventType =
 
 export interface CustomerBookingEmailParams {
   enabled?: boolean;
+  bookingId?: string;
   to?: string;
   name: string;
   event: CustomerEmailEventType;
@@ -27,6 +28,7 @@ export interface CustomerBookingEmailParams {
 
 export interface AdminOrderCopyEmailParams {
   enabled?: boolean;
+  bookingId?: string;
   adminEmails?: string[];
   excludeEmail?: string;
   customerName: string;
@@ -137,8 +139,7 @@ export function resolveEmailApiBase(customUrl?: string): string {
 export function resolveEmailApiKey(customKey?: string): string {
   const direct = String(customKey || '').trim();
   if (direct) return direct;
-  const envKey = String(import.meta.env.VITE_WA_AVATAR_API_KEY || '').trim();
-  return envKey || DEFAULT_WA_AVATAR_API_KEY;
+  return String(import.meta.env.VITE_WA_AVATAR_API_KEY || '').trim();
 }
 
 function escapeHtml(raw: string | undefined | null): string {
@@ -499,23 +500,26 @@ async function postEmailNotifyWithRetry(
       : null;
 
     try {
+      const idToken = await getCurrentFirebaseIdToken();
       const res = await fetch(url, {
         method: 'POST',
         signal: controller?.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { 'x-api-key': apiKey } : {}),
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
         body: JSON.stringify(payload),
       });
 
       lastHttpStatus = res.status;
       const bodyText = await res.text().catch(() => '');
-      let json: { ok?: boolean; error?: string; reason?: string; message?: string } | null = null;
+      let json: { ok?: boolean; success?: boolean; error?: string; reason?: string; message?: string } | null = null;
       if (bodyText) {
         try {
           json = JSON.parse(bodyText) as {
             ok?: boolean;
+            success?: boolean;
             error?: string;
             reason?: string;
             message?: string;
@@ -525,7 +529,7 @@ async function postEmailNotifyWithRetry(
         }
       }
 
-      if (res.ok && json?.ok !== false) {
+      if (res.ok && json?.ok !== false && !(json?.ok === undefined && json?.success === false)) {
         return {
           ok: true,
           httpStatus: res.status,
@@ -579,9 +583,9 @@ async function postEmailNotifyWithRetry(
 }
 
 /**
- * Fire-and-forget customer email notification via companion server (`POST /email/notify`).
- * Respects `enabled` toggle, records delivery status (sent / skipped / error),
- * and silently logs errors without blocking any booking flow.
+ * Fire-and-forget customer email notification via companion server.
+ * Uses `/email/booking-notify` (verified server-side against Firestore) when a new public
+ * booking is created, and `/email/notify` (authenticated via Firebase Admin token) for admin status emails.
  */
 export function notifyCustomerBookingEmail(params: CustomerBookingEmailParams): void {
   const cleanTo = String(params.to || '').trim().toLowerCase();
@@ -629,7 +633,11 @@ export function notifyCustomerBookingEmail(params: CustomerBookingEmailParams): 
     adminComment: params.adminComment,
   });
 
-  void postEmailNotifyWithRetry(`${baseUrl}/email/notify`, apiKey, {
+  const useBookingNotify = params.event === 'booking_created' && Boolean(params.bookingId);
+  const endpoint = useBookingNotify ? `${baseUrl}/email/booking-notify` : `${baseUrl}/email/notify`;
+
+  void postEmailNotifyWithRetry(endpoint, apiKey, {
+    ...(useBookingNotify ? { bookingId: params.bookingId, target: 'customer' } : {}),
     to: cleanTo,
     name: params.name || '',
     event: params.event,
@@ -664,17 +672,13 @@ export function notifyCustomerBookingEmail(params: CustomerBookingEmailParams): 
 }
 
 /**
- * Optional admin copy notifications when a new online booking arrives.
- * Deduplicates against the customer's own email and never blocks order submission.
+ * Admin copy notifications when a new online booking arrives.
+ * When `bookingId` is provided, delegates recipient lookup strictly server-side (`/email/booking-notify`)
+ * so admin email addresses are never exposed to public website visitors.
  */
 export function notifyAdminOrderCopyEmails(params: AdminOrderCopyEmailParams): void {
   if (params.enabled === false) return;
   const exclude = String(params.excludeEmail || '').trim().toLowerCase();
-  const recipients = sanitizeNotificationEmailsList(params.adminEmails).filter(
-    (email) => email !== exclude
-  );
-  if (recipients.length === 0) return;
-
   const baseUrl = resolveEmailApiBase(params.apiBaseUrl);
   const apiKey = resolveEmailApiKey(params.apiKey);
   const template = buildAdminOrderCopyTemplate({
@@ -687,6 +691,40 @@ export function notifyAdminOrderCopyEmails(params: AdminOrderCopyEmailParams): v
     address: params.address,
     note: params.note,
   });
+
+  if (params.bookingId) {
+    void postEmailNotifyWithRetry(`${baseUrl}/email/booking-notify`, apiKey, {
+      bookingId: params.bookingId,
+      target: 'admin',
+      excludeEmail: exclude,
+      subject: template.subject,
+      html: template.html,
+      text: template.text,
+    }).then((result) => {
+      if (!result.ok) {
+        console.warn(`[EmailNotify] Server-side admin copy failed: ${result.reason}`);
+      }
+      if (!exclude || !result.ok) {
+        emitEmailStatus(
+          {
+            status: result.ok ? 'sent' : 'error',
+            to: 'admin',
+            event: 'admin_copy',
+            ...(typeof result.httpStatus === 'number' ? { httpStatus: result.httpStatus } : {}),
+            reason: result.ok ? 'ახალი შეკვეთის ასლი გაიგზავნა' : result.reason,
+            timestamp: new Date().toISOString(),
+          },
+          params.onStatus
+        );
+      }
+    });
+    return;
+  }
+
+  const recipients = sanitizeNotificationEmailsList(params.adminEmails).filter(
+    (email) => email !== exclude
+  );
+  if (recipients.length === 0) return;
 
   recipients.forEach((adminEmail) => {
     void postEmailNotifyWithRetry(`${baseUrl}/email/notify`, apiKey, {
@@ -707,7 +745,6 @@ export function notifyAdminOrderCopyEmails(params: AdminOrderCopyEmailParams): v
       if (!result.ok) {
         console.warn(`[EmailNotify] Admin copy failed for ${adminEmail}: ${result.reason}`);
       }
-      // Report admin copy status when no customer email was present, or on error
       if (!exclude || !result.ok) {
         emitEmailStatus(
           {
@@ -772,12 +809,14 @@ export async function sendTestCustomerEmail(
     : null;
 
   try {
+    const idToken = await getCurrentFirebaseIdToken();
     const res = await fetch(`${baseUrl}/email/test`, {
       method: 'POST',
       signal: controller?.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
       body: JSON.stringify({
         to,
@@ -790,12 +829,13 @@ export async function sendTestCustomerEmail(
 
     const json = (await res.json().catch(() => null)) as {
       ok?: boolean;
+      success?: boolean;
       message?: string;
       error?: string;
       reason?: string;
     } | null;
 
-    if (!res.ok || json?.ok === false) {
+    if (!res.ok || json?.ok === false || (json?.ok === undefined && json?.success === false)) {
       const errMsg =
         json?.error ||
         json?.reason ||

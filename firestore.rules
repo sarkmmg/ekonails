@@ -552,13 +552,23 @@ service cloud.firestore {
       return data.keys().hasAll(['showPricesOnPublicSite', 'allowGuestBooking', 'updatedAt'])
         && data.keys().hasOnly([
           'showPricesOnPublicSite', 'allowGuestBooking', 'workStart', 'workEnd',
-          'emailNotificationsEnabled', 'adminNotificationEmails', 'adminPermissions',
+          'emailNotificationsEnabled', 'adminPermissions',
           'publicPermissions', 'adminChatOnline', 'updatedAt'
         ])
         && data.showPricesOnPublicSite is bool
         && data.allowGuestBooking is bool
         && (!('workStart' in data) || isValidTimeString(data.workStart))
         && (!('workEnd' in data) || isValidTimeString(data.workEnd))
+        && (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled is bool)
+        && (!('adminPermissions' in data) || isValidAdminPermissions(data.adminPermissions))
+        && (!('publicPermissions' in data) || isValidPublicSitePermissions(data.publicPermissions))
+        && (!('adminChatOnline' in data) || data.adminChatOnline is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminSettingsConfig(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly(['emailNotificationsEnabled', 'adminNotificationEmails', 'updatedAt'])
         && (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled is bool)
         && (!('adminNotificationEmails' in data) || (
           data.adminNotificationEmails is list
@@ -568,9 +578,6 @@ service cloud.firestore {
             && data.adminNotificationEmails[0].size() <= 160
           ))
         ))
-        && (!('adminPermissions' in data) || isValidAdminPermissions(data.adminPermissions))
-        && (!('publicPermissions' in data) || isValidPublicSitePermissions(data.publicPermissions))
-        && (!('adminChatOnline' in data) || data.adminChatOnline is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -693,17 +700,25 @@ service cloud.firestore {
       );
     }
 
+    // Public-safe shared state (ONLY active Gemini model + updatedAt; zero PII)
     function isValidSharedAppState(data) {
       return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly(['geminiModel', 'updatedAt'])
+        && isValidSharedGeminiModelField(data);
+    }
+
+    // Admin-only private shared state (home base GPS/address, deleted client keys, legacy migration markers)
+    function isValidSharedAdminState(data) {
+      return data.keys().hasAll(['updatedAt'])
         && data.keys().hasOnly([
-          'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
-          'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds',
-          'migratedLegacyUids', 'updatedAt'
+          'homeAddress', 'homeCity', 'homeDistrict',
+          'homeLat', 'homeLng', 'includeReturnTripHome',
+          'deletedClientIds', 'migratedLegacyUids', 'updatedAt'
         ])
-        && isValidSharedGeminiModelField(data)
         && isValidSharedHomeBaseFields(data)
         && isValidSharedDeletedClientsField(data)
-        && isValidSharedMigratedUidsField(data);
+        && isValidSharedMigratedUidsField(data)
+        && data.updatedAt is timestamp;
     }
 
     function isValidPublicAvailability(data) {
@@ -717,6 +732,12 @@ service cloud.firestore {
         && isValidTimeString(data.workStart)
         && isValidTimeString(data.workEnd)
         && data.updatedAt is timestamp;
+    }
+
+    function isOnlineBookingEnabled() {
+      return !exists(/databases/$(database)/documents/config/site_settings)
+        || !('publicPermissions' in get(/databases/$(database)/documents/config/site_settings).data)
+        || get(/databases/$(database)/documents/config/site_settings).data.publicPermissions.enableOnlineBooking != false;
     }
 
     function isGuestBookingAllowed() {
@@ -1123,12 +1144,16 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Dynamic Config Documents (config/admins, config/telegram & config/telegram_status = Admin Read; config/last_diagnostics = Super Admin Only; config/site_settings & config/public_ai = Public Read, Admin Write)
+    // Dynamic Config Documents:
+    // - config/site_settings & config/public_ai = Public Read (zero PII/emails), Admin Write
+    // - config/admins = Admin Read, Super Admin Write ONLY
+    // - config/admin_settings, config/telegram & config/telegram_status = Admin-Only Read/Write
+    // - config/last_diagnostics = Super Admin Only
     match /config/{configId} {
       allow get: if isValidId(configId)
         && (
           configId in ['site_settings', 'public_ai']
-          || (configId in ['admins', 'telegram', 'telegram_status'] && isAdmin())
+          || (configId in ['admins', 'admin_settings', 'telegram', 'telegram_status'] && isAdmin())
           || (configId == 'last_diagnostics' && isSuperAdmin())
         );
       allow list, delete: if false;
@@ -1136,10 +1161,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
+            configId == 'admins'
+            && isSuperAdmin()
+            && isValidAdminsConfig(incoming())
+          )
+          || (
             isAdmin()
             && (
-              (configId == 'admins' && isValidAdminsConfig(incoming()))
+              (configId == 'admin_settings' && isValidAdminSettingsConfig(incoming()))
               || (configId == 'telegram' && isValidTelegramConfig(incoming()))
+              || (configId == 'telegram_status' && isValidTelegramDeliveryStatus(incoming()))
               || (
                 configId == 'site_settings'
                 && isValidSiteSettingsConfig(incoming())
@@ -1154,22 +1185,25 @@ service cloud.firestore {
             && isSuperAdmin()
             && isValidLastDiagnosticsReport(incoming())
           )
-          || (
-            configId == 'telegram_status'
-            && isSignedIn()
-            && isValidTelegramDeliveryStatus(incoming())
-          )
         );
       allow update: if isValidId(configId)
         && incoming().updatedAt == request.time
         && (
           (
+            configId == 'admins'
+            && isSuperAdmin()
+            && isValidAdminsConfig(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['emails', 'updatedAt'])
+          )
+          || (
             isAdmin()
             && (
               (
-                configId == 'admins'
-                && isValidAdminsConfig(incoming())
-                && incoming().diff(existing()).affectedKeys().hasOnly(['emails', 'updatedAt'])
+                configId == 'admin_settings'
+                && isValidAdminSettingsConfig(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'emailNotificationsEnabled', 'adminNotificationEmails', 'updatedAt'
+                ])
               )
               ||
               (
@@ -1177,6 +1211,14 @@ service cloud.firestore {
                 && isValidTelegramConfig(incoming())
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'enabled', 'botToken', 'recipients', 'chatIds', 'template', 'events', 'updatedAt'
+                ])
+              )
+              ||
+              (
+                configId == 'telegram_status'
+                && isValidTelegramDeliveryStatus(incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'ok', 'skipped', 'event', 'httpStatus', 'reason', 'timestamp', 'updatedAt'
                 ])
               )
               ||
@@ -1220,27 +1262,19 @@ service cloud.firestore {
               'markdownReport', 'updatedAt'
             ])
           )
-          ||
-          (
-            configId == 'telegram_status'
-            && isSignedIn()
-            && isValidTelegramDeliveryStatus(incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'ok', 'skipped', 'event', 'httpStatus', 'reason', 'timestamp', 'updatedAt'
-            ])
-          )
         );
     }
 
     // Shared App State & Workspace Docs:
-    // - ekonails_shared/state: Public Read (active Gemini model), Admin-Only Write
+    // - ekonails_shared/state: Public Read (ONLY active Gemini model + updatedAt; ZERO PII), Admin-Only Write
+    // - ekonails_shared/admin_state: Admin-Only Read/Write (home base GPS/address, deletedClientIds, migratedLegacyUids)
     // - ekonails_shared/workspace_settings: Admin-Only Read/Write (shared schedule, vehicle, travel settings)
     // - ekonails_shared/workspace_backup: Admin-Only Read/Write (shared cloud backup snapshot)
     match /ekonails_shared/{docId} {
       allow get: if isValidId(docId)
         && (
           docId == 'state'
-          || (docId in ['workspace_settings', 'workspace_backup'] && isAdmin())
+          || (docId in ['admin_state', 'workspace_settings', 'workspace_backup'] && isAdmin())
         );
       allow list, delete: if false;
       allow create: if isValidId(docId)
@@ -1248,6 +1282,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (docId == 'state' && isValidSharedAppState(incoming()))
+          || (docId == 'admin_state' && isValidSharedAdminState(incoming()))
           || (docId == 'workspace_settings' && isValidSharedWorkspaceSettings(incoming()))
           || (docId == 'workspace_backup' && isValidSharedWorkspaceBackup(incoming()))
         );
@@ -1262,6 +1297,16 @@ service cloud.firestore {
               'geminiModel', 'homeAddress', 'homeCity', 'homeDistrict',
               'homeLat', 'homeLng', 'includeReturnTripHome', 'deletedClientIds',
               'migratedLegacyUids', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            docId == 'admin_state'
+            && isValidSharedAdminState(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'homeAddress', 'homeCity', 'homeDistrict',
+              'homeLat', 'homeLng', 'includeReturnTripHome',
+              'deletedClientIds', 'migratedLegacyUids', 'updatedAt'
             ])
           )
           ||
@@ -1419,6 +1464,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDirectChatAttachment(att) {
+      return att is map
+        && att.keys().hasAll(['id', 'name', 'mimeType', 'sizeBytes', 'kind'])
+        && att.keys().hasOnly(['id', 'name', 'mimeType', 'sizeBytes', 'kind', 'dataUrl', 'textContent'])
+        && att.id is string && att.id.size() >= 1 && att.id.size() <= 64
+        && att.name is string && att.name.size() >= 1 && att.name.size() <= 120
+        && att.mimeType is string && att.mimeType.size() >= 1 && att.mimeType.size() <= 80
+        && att.sizeBytes is number && att.sizeBytes >= 0 && att.sizeBytes <= 20000000
+        && att.kind in ['image', 'file']
+        && (!('dataUrl' in att) || (
+          att.dataUrl is string
+          && att.dataUrl.size() <= 160000
+          && att.dataUrl.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        ))
+        && (!('textContent' in att) || (
+          att.textContent is string && att.textContent.size() <= 3000
+        ));
+    }
+
     function isValidDirectChatMessage(data, chatId, messageId) {
       return data.keys().hasAll([
           'id', 'chatId', 'senderUid', 'senderName', 'senderRole',
@@ -1438,7 +1502,10 @@ service cloud.firestore {
         && data.text is string && data.text.size() <= 2000
         && data.attachments is list
         && data.attachments.size() <= 4
-        && (data.attachments.size() == 0 || data.attachments[0] is map)
+        && (data.attachments.size() < 1 || isValidDirectChatAttachment(data.attachments[0]))
+        && (data.attachments.size() < 2 || isValidDirectChatAttachment(data.attachments[1]))
+        && (data.attachments.size() < 3 || isValidDirectChatAttachment(data.attachments[2]))
+        && (data.attachments.size() < 4 || isValidDirectChatAttachment(data.attachments[3]))
         && data.createdAt is timestamp;
     }
 
@@ -1450,6 +1517,7 @@ service cloud.firestore {
       allow list: if isSignedIn()
         && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(bookingId)
+        && isOnlineBookingEnabled()
         && isValidPublicBooking(incoming(), bookingId)
         && incoming().status == 'pending'
         && incoming().createdAt == request.time
@@ -1459,15 +1527,14 @@ service cloud.firestore {
             isSignedIn()
             && incoming().userId == request.auth.uid
             && (!('isGuest' in incoming()) || incoming().isGuest == false)
+            && (!('source' in incoming()) || incoming().source != 'ai_chat' || isAiChatBookingAllowed())
           )
           || (
             !isSignedIn()
             && incoming().userId == 'guest'
-            && (!('isGuest' in incoming()) || incoming().isGuest == true)
-            && (
-              isGuestBookingAllowed()
-              || (('source' in incoming()) && incoming().source == 'ai_chat' && isAiChatBookingAllowed())
-            )
+            && incoming().isGuest == true
+            && isGuestBookingAllowed()
+            && (!('source' in incoming()) || incoming().source != 'ai_chat' || isAiChatBookingAllowed())
           )
         );
       allow update: if isValidId(bookingId)
@@ -1489,7 +1556,7 @@ service cloud.firestore {
       allow delete: if isValidId(bookingId) && isAdmin();
     }
 
-    // Direct 1:1 Customer-Admin Chat Threads (Strict Owner / Admin Isolation)
+    // Direct 1:1 Customer-Admin Chat Threads (Strict Owner / Admin Isolation + Anti-Spoofing)
     match /direct_chats/{chatId} {
       allow get: if isValidId(chatId)
         && isSignedIn()
@@ -1499,10 +1566,19 @@ service cloud.firestore {
       allow create: if isValidId(chatId)
         && isSignedIn()
         && isValidDirectChat(incoming(), chatId)
-        && (isUidOwner(chatId) || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && incoming().lastMessageAt == request.time;
+        && incoming().lastMessageAt == request.time
+        && (
+          isAdmin()
+          || (
+            isUidOwner(chatId)
+            && incoming().lastMessageSenderRole == 'customer'
+            && incoming().unreadByAdmin >= 0 && incoming().unreadByAdmin <= 1
+            && incoming().unreadByCustomer == 0
+            && (!('mode' in incoming()) || incoming().mode == 'admin')
+          )
+        );
       allow update: if isValidId(chatId)
         && isSignedIn()
         && isValidDirectChat(incoming(), chatId)
@@ -1514,11 +1590,24 @@ service cloud.firestore {
           isAdmin()
           || (
             isUidOwner(chatId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'customerName', 'customerEmail', 'customerPhone',
-              'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
-              'unreadByAdmin', 'unreadByCustomer', 'mode', 'updatedAt'
-            ])
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['unreadByCustomer', 'updatedAt'])
+                && incoming().unreadByCustomer == 0
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'customerName', 'customerEmail', 'customerPhone',
+                  'lastMessageText', 'lastMessageSenderRole', 'lastMessageAt',
+                  'unreadByAdmin', 'unreadByCustomer', 'updatedAt'
+                ])
+                && incoming().lastMessageSenderRole == 'customer'
+                && incoming().lastMessageAt == request.time
+                && incoming().unreadByCustomer == 0
+                && incoming().unreadByAdmin >= existing().unreadByAdmin
+                && incoming().unreadByAdmin <= existing().unreadByAdmin + 1
+              )
+            )
           )
         );
       allow delete: if isValidId(chatId) && isAdmin();

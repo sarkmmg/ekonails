@@ -5,6 +5,7 @@ import {
   TelegramRecipient,
 } from '../types';
 import { DEFAULT_BACKEND_API_URL } from '../utils/cmsUtils';
+import { getCurrentFirebaseIdToken } from './firebase';
 
 export interface TelegramNotifyVars {
   name?: string;
@@ -84,8 +85,7 @@ export function resolveTelegramApiBase(waAvatarApiUrl?: string): string {
 function resolveTelegramApiKey(waAvatarApiKey?: string): string {
   const direct = String(waAvatarApiKey || '').trim();
   if (direct) return direct;
-  const envKey = String(import.meta.env.VITE_WA_AVATAR_API_KEY || '').trim();
-  return envKey || 'Basibasi';
+  return String(import.meta.env.VITE_WA_AVATAR_API_KEY || '').trim();
 }
 
 function isRetryableHttpStatus(status: number): boolean {
@@ -128,11 +128,13 @@ async function postTelegramJsonOnce(
   }, timeoutMs);
 
   try {
+    const idToken = await getCurrentFirebaseIdToken();
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -140,6 +142,7 @@ async function postTelegramJsonOnce(
 
     const json = (await res.json().catch(() => null)) as {
       ok?: boolean;
+      success?: boolean;
       sent?: number;
       skipped?: boolean;
       reason?: string;
@@ -147,7 +150,7 @@ async function postTelegramJsonOnce(
       message?: string;
     } | null;
 
-    if (!res.ok || json?.ok === false) {
+    if (!res.ok || json?.ok === false || (json?.ok === undefined && json?.success === false && !json?.skipped)) {
       const reason = String(
         json?.error || json?.reason || json?.message || `HTTP ${res.status}`
       ).slice(0, 240);
@@ -242,6 +245,7 @@ async function postTelegramWithRetry(
 export async function notifyTelegramEvent(params: {
   event: TelegramEventKey;
   vars: TelegramNotifyVars;
+  bookingId?: string;
   apiBaseUrl?: string;
   apiKey?: string;
   onStatus?: (status: TelegramDeliveryStatus) => void;
@@ -251,6 +255,7 @@ export async function notifyTelegramEvent(params: {
   const endpoint = `${baseUrl}/telegram/notify`;
   const payload = {
     event: params.event,
+    ...(params.bookingId ? { bookingId: params.bookingId } : {}),
     vars: {
       name: params.vars.name || '',
       phone: params.vars.phone || '',
@@ -306,11 +311,13 @@ export async function detectTelegramChats(params: {
   const apiKey = resolveTelegramApiKey(params.apiKey);
 
   try {
+    const idToken = await getCurrentFirebaseIdToken();
     const res = await fetch(`${baseUrl}/telegram/detect-chats`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(apiKey ? { 'x-api-key': apiKey } : {}),
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
       body: JSON.stringify({
         ...(params.botToken?.trim() ? { botToken: params.botToken.trim() } : {}),

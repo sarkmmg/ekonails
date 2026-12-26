@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -94,19 +95,19 @@ export interface AdminAccessCheckResult {
 
 /**
  * Checks whether the signed-in user is Super Admin or listed in `config/admins`.
- * Recognizes SUPER_ADMIN_EMAIL (`sarkmmg@gmail.com`) immediately BEFORE any Firestore read.
+ * Enforces `emailVerified === true` to match `firestore.rules` strictly.
  * Regular customers or transient Firestore errors are safely caught so login is NEVER blocked.
  */
 export async function checkAndLoadAdminAccess(
   userEmail: string | null | undefined,
-  _emailVerified = false
+  emailVerified = false
 ): Promise<AdminAccessCheckResult> {
   const cleanEmail = (userEmail || '').trim().toLowerCase();
-  const isSuper = Boolean(cleanEmail && cleanEmail === SUPER_ADMIN_EMAIL);
-
-  if (!cleanEmail) {
+  if (!cleanEmail || !emailVerified) {
     return { isAdmin: false, isSuperAdmin: false, emails: [] };
   }
+
+  const isSuper = cleanEmail === SUPER_ADMIN_EMAIL;
 
   const { db } = getFirebaseInstances();
   if (!db) {
@@ -287,6 +288,54 @@ export async function saveTelegramDeliveryStatusCloud(
   }
 }
 
+export interface AdminNotificationSettings {
+  emailNotificationsEnabled: boolean;
+  adminNotificationEmails: string[];
+  updatedAt?: string;
+}
+
+export function subscribeAdminNotificationSettingsCloud(
+  onSettings: (settings: AdminNotificationSettings) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const { db } = getFirebaseInstances();
+  if (!db) {
+    onSettings({ emailNotificationsEnabled: true, adminNotificationEmails: [] });
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'config', 'admin_settings'),
+    (snap) => {
+      if (!snap.exists()) {
+        onSettings({ emailNotificationsEnabled: true, adminNotificationEmails: [] });
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const emails = Array.isArray(data.adminNotificationEmails)
+        ? Array.from(
+            new Set(
+              data.adminNotificationEmails
+                .map((e) => String(e ?? '').trim().toLowerCase())
+                .filter((e) => e.length >= 5 && e.length <= 160 && e.includes('@') && e.includes('.'))
+            )
+          ).slice(0, 10)
+        : [];
+      onSettings({
+        emailNotificationsEnabled:
+          typeof data.emailNotificationsEnabled === 'boolean'
+            ? data.emailNotificationsEnabled
+            : true,
+        adminNotificationEmails: emails,
+        updatedAt: timestampToIso(data.updatedAt),
+      });
+    },
+    (err) => {
+      if (isFirestoreOfflineError(err)) return;
+      if (onError) onError(err as Error);
+    }
+  );
+}
+
 export function subscribePublicSiteSettings(
   onSettings: (settings: PublicSiteSettings) => void,
   onError?: (err: Error) => void
@@ -315,9 +364,8 @@ export function subscribePublicSiteSettings(
           typeof data.emailNotificationsEnabled === 'boolean'
             ? data.emailNotificationsEnabled
             : true,
-        adminNotificationEmails: Array.isArray(data.adminNotificationEmails)
-          ? (data.adminNotificationEmails as string[])
-          : [],
+        // Never expose adminNotificationEmails via public site_settings
+        adminNotificationEmails: [],
         adminPermissions:
           data.adminPermissions && typeof data.adminPermissions === 'object'
             ? sanitizeAdminPermissions(data.adminPermissions as Partial<AdminPermissions>)
@@ -344,8 +392,9 @@ export async function savePublicSiteSettingsCloud(
 ): Promise<PublicSiteSettings> {
   const { db } = getFirebaseInstances();
   const sanitized = sanitizePublicSiteSettings(settings);
-  saveCachedPublicSiteSettings(sanitized);
-  if (!db) return sanitized;
+  const publicSafe = { ...sanitized, adminNotificationEmails: [] };
+  saveCachedPublicSiteSettings(publicSafe);
+  if (!db) return publicSafe;
   const path = 'config/site_settings';
   try {
     await setDoc(
@@ -354,7 +403,6 @@ export async function savePublicSiteSettingsCloud(
         showPricesOnPublicSite: sanitized.showPricesOnPublicSite,
         allowGuestBooking: sanitized.allowGuestBooking,
         emailNotificationsEnabled: sanitized.emailNotificationsEnabled !== false,
-        adminNotificationEmails: sanitized.adminNotificationEmails || [],
         ...(sanitized.workStart ? { workStart: sanitized.workStart } : {}),
         ...(sanitized.workEnd ? { workEnd: sanitized.workEnd } : {}),
         updatedAt: serverTimestamp(),
@@ -382,17 +430,32 @@ export async function savePublicEmailNotificationSettingsCloud(
     emailNotificationsEnabled,
     adminNotificationEmails,
   });
-  saveCachedPublicSiteSettings(next);
+  saveCachedPublicSiteSettings({ ...next, adminNotificationEmails: [] });
 
   const { db } = getFirebaseInstances();
   if (!db) return next;
 
-  const path = 'config/site_settings';
-  const ref = doc(db, 'config', 'site_settings');
+  const adminSettingsRef = doc(db, 'config', 'admin_settings');
+  const siteSettingsRef = doc(db, 'config', 'site_settings');
   try {
-    await updateDoc(ref, {
+    await setDoc(
+      adminSettingsRef,
+      {
+        emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
+        adminNotificationEmails: next.adminNotificationEmails || [],
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'config/admin_settings');
+  }
+
+  const path = 'config/site_settings';
+  try {
+    await updateDoc(siteSettingsRef, {
       emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
-      adminNotificationEmails: next.adminNotificationEmails || [],
+      adminNotificationEmails: deleteField(),
       updatedAt: serverTimestamp(),
     });
     return {
@@ -404,12 +467,11 @@ export async function savePublicEmailNotificationSettingsCloud(
     if (code === 'not-found') {
       try {
         await setDoc(
-          ref,
+          siteSettingsRef,
           {
             showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
             allowGuestBooking: Boolean(next.allowGuestBooking),
             emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
-            adminNotificationEmails: next.adminNotificationEmails || [],
             ...(next.workStart ? { workStart: next.workStart } : {}),
             ...(next.workEnd ? { workEnd: next.workEnd } : {}),
             updatedAt: serverTimestamp(),
@@ -438,6 +500,7 @@ export async function saveAdminPermissionsCloud(
   const next = sanitizePublicSiteSettings({
     ...base,
     adminPermissions: clean,
+    adminNotificationEmails: [],
   });
   saveCachedPublicSiteSettings(next);
 
@@ -462,7 +525,6 @@ export async function saveAdminPermissionsCloud(
             showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
             allowGuestBooking: Boolean(next.allowGuestBooking),
             emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
-            adminNotificationEmails: next.adminNotificationEmails || [],
             adminPermissions: clean,
             ...(next.workStart ? { workStart: next.workStart } : {}),
             ...(next.workEnd ? { workEnd: next.workEnd } : {}),
@@ -503,6 +565,7 @@ export async function savePublicSiteControlsCloud(
         ? patch.allowGuestBooking
         : base.allowGuestBooking,
     publicPermissions: cleanPublicPerms,
+    adminNotificationEmails: [],
   });
   saveCachedPublicSiteSettings(next);
 
@@ -532,7 +595,6 @@ export async function savePublicSiteControlsCloud(
             showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
             allowGuestBooking: Boolean(next.allowGuestBooking),
             emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
-            adminNotificationEmails: next.adminNotificationEmails || [],
             publicPermissions: cleanPublicPerms,
             ...(next.workStart ? { workStart: next.workStart } : {}),
             ...(next.workEnd ? { workEnd: next.workEnd } : {}),
@@ -562,6 +624,7 @@ export async function saveAdminChatOnlineCloud(
   const next = sanitizePublicSiteSettings({
     ...base,
     adminChatOnline: cleanOnline,
+    adminNotificationEmails: [],
   });
   saveCachedPublicSiteSettings(next);
 
@@ -586,7 +649,6 @@ export async function saveAdminChatOnlineCloud(
             showPricesOnPublicSite: Boolean(next.showPricesOnPublicSite),
             allowGuestBooking: Boolean(next.allowGuestBooking),
             emailNotificationsEnabled: next.emailNotificationsEnabled !== false,
-            adminNotificationEmails: next.adminNotificationEmails || [],
             adminChatOnline: cleanOnline,
             ...(next.workStart ? { workStart: next.workStart } : {}),
             ...(next.workEnd ? { workEnd: next.workEnd } : {}),
@@ -621,6 +683,7 @@ export async function savePublicWorkingHoursCloud(
     ...cached,
     workStart: cleanStart,
     workEnd: cleanEnd,
+    adminNotificationEmails: [],
   });
 
   const { db } = getFirebaseInstances();
@@ -646,7 +709,6 @@ export async function savePublicWorkingHoursCloud(
             showPricesOnPublicSite: Boolean(base.showPricesOnPublicSite),
             allowGuestBooking: Boolean(base.allowGuestBooking),
             emailNotificationsEnabled: base.emailNotificationsEnabled !== false,
-            adminNotificationEmails: base.adminNotificationEmails || [],
             workStart: cleanStart,
             workEnd: cleanEnd,
             updatedAt: serverTimestamp(),
@@ -773,8 +835,7 @@ export async function saveSharedGeminiModelCloud(model: string): Promise<string>
       {
         geminiModel: sanitized,
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
+      }
     );
     return sanitized;
   } catch (error) {
@@ -783,6 +844,176 @@ export async function saveSharedGeminiModelCloud(model: string): Promise<string>
 }
 
 const HOME_BASE_STORAGE_KEY = 'ekonails_home_base_v1';
+const DELETED_CLIENT_IDS_STORAGE_KEY = 'ekonails_deleted_client_ids_v1';
+
+export function clearAdminPrivateLocalCache(): void {
+  try {
+    localStorage.removeItem(HOME_BASE_STORAGE_KEY);
+    localStorage.removeItem(DELETED_CLIENT_IDS_STORAGE_KEY);
+    localStorage.removeItem('ekonails_last_telegram_status_v1');
+    localStorage.removeItem('ekonails_last_email_status_v1');
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+/**
+ * Zero-data-loss one-time admin migration that moves any legacy private fields:
+ * 1) `ekonails_shared/state` (homeAddress/GPS, deletedClientIds, migratedLegacyUids) -> `ekonails_shared/admin_state`
+ *    and scrubs `ekonails_shared/state` down to ONLY `{ geminiModel, updatedAt }`.
+ * 2) `config/site_settings.adminNotificationEmails` -> `config/admin_settings`
+ *    and deletes `adminNotificationEmails` from public `config/site_settings`.
+ */
+let privacyDocsMigrationAttempted = false;
+
+export async function migrateAndScrubLegacyPublicPrivacyDocsCloud(): Promise<void> {
+  if (privacyDocsMigrationAttempted) return;
+  const { db } = getFirebaseInstances();
+  if (!db) return;
+  privacyDocsMigrationAttempted = true;
+
+  try {
+    const publicStateRef = doc(db, 'ekonails_shared', 'state');
+    const adminStateRef = doc(db, 'ekonails_shared', 'admin_state');
+    const [publicStateSnap, adminStateSnap] = await Promise.all([
+      getDoc(publicStateRef).catch(() => null),
+      getDoc(adminStateRef).catch(() => null),
+    ]);
+
+    if (publicStateSnap?.exists()) {
+      const pubData = publicStateSnap.data() as Record<string, unknown>;
+      const legacyKeys = [
+        'homeAddress',
+        'homeCity',
+        'homeDistrict',
+        'homeLat',
+        'homeLng',
+        'includeReturnTripHome',
+        'deletedClientIds',
+        'migratedLegacyUids',
+      ];
+      const hasLegacyPrivateFields = legacyKeys.some((k) => pubData[k] !== undefined);
+      if (hasLegacyPrivateFields) {
+        const existingAdmin = (adminStateSnap?.exists() ? adminStateSnap.data() : {}) as Record<
+          string,
+          unknown
+        >;
+        const adminPayload: Record<string, unknown> = {
+          updatedAt: serverTimestamp(),
+        };
+        if (existingAdmin.homeAddress === undefined && typeof pubData.homeAddress === 'string') {
+          adminPayload.homeAddress = pubData.homeAddress.slice(0, 240);
+        }
+        if (existingAdmin.homeCity === undefined && typeof pubData.homeCity === 'string') {
+          adminPayload.homeCity = pubData.homeCity.slice(0, 80);
+        }
+        if (existingAdmin.homeDistrict === undefined && typeof pubData.homeDistrict === 'string') {
+          adminPayload.homeDistrict = pubData.homeDistrict.slice(0, 80);
+        }
+        if (
+          existingAdmin.homeLat === undefined &&
+          (pubData.homeLat === null || typeof pubData.homeLat === 'number')
+        ) {
+          adminPayload.homeLat = pubData.homeLat;
+        }
+        if (
+          existingAdmin.homeLng === undefined &&
+          (pubData.homeLng === null || typeof pubData.homeLng === 'number')
+        ) {
+          adminPayload.homeLng = pubData.homeLng;
+        }
+        if (
+          existingAdmin.includeReturnTripHome === undefined &&
+          typeof pubData.includeReturnTripHome === 'boolean'
+        ) {
+          adminPayload.includeReturnTripHome = pubData.includeReturnTripHome;
+        }
+        if (Array.isArray(pubData.deletedClientIds)) {
+          const mergedDeleted = sanitizeDeletedClientIds([
+            ...(Array.isArray(existingAdmin.deletedClientIds)
+              ? (existingAdmin.deletedClientIds as string[])
+              : []),
+            ...(pubData.deletedClientIds as string[]),
+          ]);
+          adminPayload.deletedClientIds = mergedDeleted;
+        }
+        if (Array.isArray(pubData.migratedLegacyUids)) {
+          const mergedUids = Array.from(
+            new Set([
+              ...(Array.isArray(existingAdmin.migratedLegacyUids)
+                ? (existingAdmin.migratedLegacyUids as string[])
+                : []),
+              ...(pubData.migratedLegacyUids as string[]),
+            ])
+          )
+            .filter((u) => typeof u === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(u))
+            .slice(0, 30);
+          adminPayload.migratedLegacyUids = mergedUids;
+        }
+
+        await setDoc(adminStateRef, adminPayload, { merge: true });
+
+        const cleanModel = sanitizeGeminiModelSelection(pubData.geminiModel);
+        await setDoc(publicStateRef, {
+          ...(cleanModel ? { geminiModel: cleanModel } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    const siteSettingsRef = doc(db, 'config', 'site_settings');
+    const adminSettingsRef = doc(db, 'config', 'admin_settings');
+    const [siteSnap, adminSettingsSnap] = await Promise.all([
+      getDoc(siteSettingsRef).catch(() => null),
+      getDoc(adminSettingsRef).catch(() => null),
+    ]);
+
+    if (siteSnap?.exists()) {
+      const siteData = siteSnap.data() as Record<string, unknown>;
+      if ('adminNotificationEmails' in siteData) {
+        const legacyEmails = Array.isArray(siteData.adminNotificationEmails)
+          ? Array.from(
+              new Set(
+                siteData.adminNotificationEmails
+                  .map((e) => String(e ?? '').trim().toLowerCase())
+                  .filter((e) => e.length >= 5 && e.length <= 160 && e.includes('@') && e.includes('.'))
+              )
+            ).slice(0, 10)
+          : [];
+        const existingAdminSettings = (
+          adminSettingsSnap?.exists() ? adminSettingsSnap.data() : {}
+        ) as Record<string, unknown>;
+        const existingEmails = Array.isArray(existingAdminSettings.adminNotificationEmails)
+          ? (existingAdminSettings.adminNotificationEmails as string[])
+          : [];
+        const mergedEmails = Array.from(new Set([...existingEmails, ...legacyEmails])).slice(0, 10);
+
+        await setDoc(
+          adminSettingsRef,
+          {
+            emailNotificationsEnabled:
+              typeof existingAdminSettings.emailNotificationsEnabled === 'boolean'
+                ? existingAdminSettings.emailNotificationsEnabled
+                : siteData.emailNotificationsEnabled !== false,
+            adminNotificationEmails: mergedEmails,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        await updateDoc(siteSettingsRef, {
+          adminNotificationEmails: deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (err) {
+    privacyDocsMigrationAttempted = false;
+    if (!isFirestoreOfflineError(err)) {
+      console.warn('[PrivacyMigration] Legacy doc scrub skipped safely:', err);
+    }
+  }
+}
 
 export function loadStoredHomeBase(): HomeBaseConfig {
   try {
@@ -814,7 +1045,7 @@ export function subscribeSharedHomeBase(
     return () => {};
   }
   return onSnapshot(
-    doc(db, 'ekonails_shared', 'state'),
+    doc(db, 'ekonails_shared', 'admin_state'),
     (snap) => {
       if (!snap.exists()) {
         onHome(loadStoredHomeBase());
@@ -858,10 +1089,10 @@ export async function saveSharedHomeBaseCloud(
   const { db } = getFirebaseInstances();
   const clean = saveStoredHomeBase(home);
   if (!db) return clean;
-  const path = 'ekonails_shared/state';
+  const path = 'ekonails_shared/admin_state';
   try {
     await setDoc(
-      doc(db, 'ekonails_shared', 'state'),
+      doc(db, 'ekonails_shared', 'admin_state'),
       {
         homeAddress: clean.address,
         homeCity: clean.city,
@@ -878,8 +1109,6 @@ export async function saveSharedHomeBaseCloud(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
-
-const DELETED_CLIENT_IDS_STORAGE_KEY = 'ekonails_deleted_client_ids_v1';
 
 export function sanitizeDeletedClientIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -926,7 +1155,7 @@ export function subscribeSharedDeletedClientIds(
     return () => {};
   }
   return onSnapshot(
-    doc(db, 'ekonails_shared', 'state'),
+    doc(db, 'ekonails_shared', 'admin_state'),
     (snap) => {
       if (!snap.exists()) {
         onIds(loadStoredDeletedClientIds());
@@ -952,10 +1181,10 @@ export async function saveSharedDeletedClientIdsCloud(ids: string[]): Promise<st
   const clean = saveStoredDeletedClientIds(ids);
   const { db } = getFirebaseInstances();
   if (!db) return clean;
-  const path = 'ekonails_shared/state';
+  const path = 'ekonails_shared/admin_state';
   try {
     await setDoc(
-      doc(db, 'ekonails_shared', 'state'),
+      doc(db, 'ekonails_shared', 'admin_state'),
       {
         deletedClientIds: clean,
         updatedAt: serverTimestamp(),

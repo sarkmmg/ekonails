@@ -569,11 +569,12 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     }
   };
 
-  const renderToggleList = (items: PermissionToggleMeta[]) => (
+  const renderToggleList = (items: PermissionToggleMeta[], options?: { alwaysEnabled?: boolean }) => (
     <div className="divide-y divide-outline/65">
       {items.map((item) => {
         const Icon = item.icon;
-        const checked = permissions[item.key];
+        const lockedOn = options?.alwaysEnabled === true;
+        const checked = lockedOn ? true : permissions[item.key];
         const busy = savingKey === item.key || savingKey === '__reset__';
         return (
           <div
@@ -602,7 +603,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         : 'bg-surface-variant text-on-surface-variant'
                     }`}
                   >
-                    {checked ? 'ჩართულია' : 'დამალულია'}
+                    {lockedOn ? 'მუდმივად ჩართული' : checked ? 'ჩართულია' : 'დამალულია'}
                   </span>
                 </div>
                 <p className="text-xs text-on-surface-variant leading-relaxed mt-0.5">
@@ -611,24 +612,34 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={checked}
-              aria-label={item.title}
-              data-testid={`super-admin-perm-${item.key}`}
-              disabled={busy}
-              onClick={() => void handleToggle(item.key)}
-              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 ${
-                checked ? 'bg-[#9E5242]' : 'bg-outline'
-              } ${busy ? 'cursor-wait opacity-60' : 'cursor-pointer'}`}
-            >
+            {lockedOn ? (
               <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                  checked ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
+                data-testid={`super-admin-perm-${item.key}`}
+                aria-label={`${item.title} — მუდმივად ჩართული`}
+                className="px-2.5 py-1 rounded-xl bg-fits-container/80 text-on-fits-container text-[11px] font-bold shrink-0 select-none"
+              >
+                მუდმივად ჩართული
+              </span>
+            ) : (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={item.title}
+                data-testid={`super-admin-perm-${item.key}`}
+                disabled={busy}
+                onClick={() => void handleToggle(item.key)}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 ${
+                  checked ? 'bg-[#9E5242]' : 'bg-outline'
+                } ${busy ? 'cursor-wait opacity-60' : 'cursor-pointer'}`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    checked ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            )}
           </div>
         );
       })}
@@ -846,11 +857,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-xl bg-fits-container text-on-fits-container text-[11px] font-bold tabular-nums shrink-0">
-                {workEnabledCount} / {WORK_PERMISSION_ITEMS.length}
+                {WORK_PERMISSION_ITEMS.length} / {WORK_PERMISSION_ITEMS.length}
               </span>
             </div>
 
-            {renderToggleList(WORK_PERMISSION_ITEMS)}
+            {renderToggleList(WORK_PERMISSION_ITEMS, { alwaysEnabled: true })}
           </section>
 
           {/* Card 2: Technical / Site Permissions */}

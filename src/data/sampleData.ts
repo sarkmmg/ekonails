@@ -10,7 +10,7 @@ export function getLocalIsoDate(offsetDays = 0, baseDate = new Date()): string {
 }
 
 export const DEFAULT_WA_AVATAR_API_URL = 'https://ekonails-app.onrender.com';
-export const DEFAULT_WA_AVATAR_API_KEY = 'Basibasi';
+export const DEFAULT_WA_AVATAR_API_KEY = '';
 
 function readEnvString(
   key: 'VITE_WA_AVATAR_API_URL' | 'VITE_WA_AVATAR_API_KEY',

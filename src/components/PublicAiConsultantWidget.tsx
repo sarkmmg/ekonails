@@ -97,7 +97,9 @@ export const PublicAiConsultantWidget: React.FC<PublicAiConsultantWidgetProps> =
   const directTabEnabled =
     publicPerms.enableDirectChat && (Boolean(firebaseUser) || publicPerms.enableCustomerAuth);
   const effectiveAllowChatBooking =
-    publicAiConfig.allowChatBooking && publicPerms.enableOnlineBooking;
+    publicAiConfig.allowChatBooking &&
+    publicPerms.enableOnlineBooking &&
+    (Boolean(firebaseUser) || siteSettings.allowGuestBooking);
 
   const restDaysSet = useMemo(() => new Set(restDays), [restDays]);
   const isEkoOnline = siteSettings.adminChatOnline === true;

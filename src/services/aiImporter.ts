@@ -37,7 +37,7 @@ async function callImporterGeminiRest(params: {
   const { apiKey, model, text, todayIso, serviceCatalog } = params;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  )}:generateContent`;
 
   let response: Response;
   try {
@@ -45,7 +45,10 @@ async function callImporterGeminiRest(params: {
       endpoint,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           systemInstruction: {
             parts: [{ text: buildImporterSystemPrompt(todayIso, serviceCatalog) }],

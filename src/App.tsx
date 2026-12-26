@@ -51,6 +51,7 @@ import {
   deleteServiceCloud,
   getCalendarAccessToken,
   getCurrentFirebaseUser,
+  getFirebaseInstances,
   getGoogleAccessToken,
   loadBackupCloud,
   loadUserSettingsCloud,
@@ -82,12 +83,14 @@ import { QrScannerModal } from './components/QrScannerModal';
 import {
   AdminEditPublicBookingInput,
   checkAndLoadAdminAccess,
+  clearAdminPrivateLocalCache,
   createPublicBookingCloud,
   deleteCustomerProfileCloud,
   deletePublicPortfolioItemCloud,
   deletePublicPostCloud,
   loadStoredDeletedClientIds,
   loadStoredHomeBase,
+  migrateAndScrubLegacyPublicPrivacyDocsCloud,
   PublicServiceCatalogItem,
   saveAdminChatOnlineCloud,
   saveAdminEmailsCloud,
@@ -105,6 +108,7 @@ import {
   saveSharedHomeBaseCloud,
   saveTelegramConfigCloud,
   saveTelegramDeliveryStatusCloud,
+  subscribeAdminNotificationSettingsCloud,
   subscribeAllCustomerProfiles,
   subscribeAllPublicBookings,
   subscribeCustomerProfileCloud,
@@ -308,6 +312,19 @@ const LS_KEYS = {
   gpsOnboardingSeen: 'ekonails_gps_onboarding_seen_v1',
 } as const;
 
+function clearAdminSessionLocalStorage(): void {
+  try {
+    localStorage.removeItem(LS_KEYS.settings);
+    localStorage.removeItem(LS_KEYS.services);
+    localStorage.removeItem(LS_KEYS.clients);
+    localStorage.removeItem(LS_KEYS.appointments);
+    localStorage.removeItem('ekonails_wa_avatars_v1');
+    clearAdminPrivateLocalCache();
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
 interface ClientScheduleSlot {
   date: string;
   time: string;
@@ -469,11 +486,13 @@ function bootstrapWorkspaceData(): InitialWorkspaceSeed {
 
 function EkoNailsWorkspace() {
   const isNativeApp = isNativePlatformSafe();
+  const hasFirebaseBackend = Boolean(getFirebaseInstances().db);
+  const requiresAdminAuthForCache = isNativeApp || hasFirebaseBackend;
   const updatePolicy = getPlatformUpdatePolicy(isNativeApp);
 
-  // SECURITY: On native Android APK, NEVER hydrate cached local admin records until authorized Admin Google sign-in succeeds
+  // SECURITY: NEVER hydrate cached local admin records until authorized Admin sign-in succeeds
   const [initialSeed] = useState<InitialWorkspaceSeed>(() =>
-    isNativeApp
+    requiresAdminAuthForCache
       ? {
           settings: createDefaultSettings('local-user'),
           services: [],
@@ -482,8 +501,8 @@ function EkoNailsWorkspace() {
         }
       : bootstrapWorkspaceData()
   );
-  const nativeLocalHydratedRef = useRef<boolean>(!isNativeApp);
-  const [nativeDataReady, setNativeDataReady] = useState<boolean>(() => !isNativeApp);
+  const nativeLocalHydratedRef = useRef<boolean>(!requiresAdminAuthForCache);
+  const [nativeDataReady, setNativeDataReady] = useState<boolean>(() => !requiresAdminAuthForCache);
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
 
   const [activeTab, setActiveTab] = useState<TabId>('schedule');
@@ -732,9 +751,13 @@ function EkoNailsWorkspace() {
   );
   const publicSiteSettingsRef = useRef(publicSiteSettings);
   publicSiteSettingsRef.current = publicSiteSettings;
+  const [adminNotificationEmails, setAdminNotificationEmails] = useState<string[]>([]);
+  const adminNotificationEmailsRef = useRef<string[]>(adminNotificationEmails);
+  adminNotificationEmailsRef.current = adminNotificationEmails;
   const [previewAsRegularAdmin, setPreviewAsRegularAdmin] = useState(false);
   const adminChatOnline = publicSiteSettings.adminChatOnline === true;
-  const isRealSuperAdmin = isSuperAdminEmail(firebaseUser?.email);
+  const isRealSuperAdmin =
+    Boolean(firebaseUser?.emailVerified) && isSuperAdminEmail(firebaseUser?.email);
   const isEffectiveSuperAdmin = isRealSuperAdmin && !previewAsRegularAdmin;
   const liveAdminPermissions = useMemo(
     () => sanitizeAdminPermissions(publicSiteSettings.adminPermissions),
@@ -920,11 +943,15 @@ function EkoNailsWorkspace() {
     }
   }, [theme]);
 
-  // Hydrate cached local admin data on native APK ONLY after authorized Admin unlock, and wipe memory on lock
-  useEffect(() => {
-    if (!isNativeApp) return;
+  const isAdminCacheAuthorized = isNativeApp
+    ? nativeGateState === 'unlocked'
+    : !hasFirebaseBackend || (Boolean(firebaseUser) && isAdminUser && adminAccessResolved);
 
-    if (nativeGateState === 'unlocked') {
+  // Hydrate cached local admin data ONLY after authorized Admin sign-in, and wipe memory when unauthorized/signed out
+  useEffect(() => {
+    if (!requiresAdminAuthForCache) return;
+
+    if (isAdminCacheAuthorized) {
       if (!nativeLocalHydratedRef.current) {
         const cached = bootstrapWorkspaceData();
         setSettings((prev) => (prev.ownerId === 'local-user' ? cached.settings : prev));
@@ -940,31 +967,35 @@ function EkoNailsWorkspace() {
       setServices([]);
       setClients([]);
       setAppointments([]);
-      setSettings(createDefaultSettings('local-user'));
+      setSettings((prev) => ({ ...createDefaultSettings('local-user'), theme: prev.theme }));
+      setAssistantMessages([]);
+      setWaAvatarsByPhone({});
+      setDeletedClientIds([]);
       setAllPublicBookings([]);
       setCustomerProfiles([]);
       setAdminEmails([]);
+      setAdminNotificationEmails([]);
       setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
     }
-  }, [isNativeApp, nativeGateState]);
+  }, [requiresAdminAuthForCache, isAdminCacheAuthorized]);
 
-  // Persist local state to localStorage for instant offline fallback (guarded on locked APK so empty state never overwrites cache)
+  // Persist local state to localStorage for instant offline fallback (guarded so unauthenticated sessions never persist admin cache)
   useEffect(() => {
-    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    if (requiresAdminAuthForCache && (!nativeDataReady || !isAdminCacheAuthorized)) return;
     localStorage.setItem(LS_KEYS.settings, JSON.stringify(settings));
-  }, [settings, isNativeApp, nativeDataReady, nativeGateState]);
+  }, [settings, requiresAdminAuthForCache, nativeDataReady, isAdminCacheAuthorized]);
   useEffect(() => {
-    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    if (requiresAdminAuthForCache && (!nativeDataReady || !isAdminCacheAuthorized)) return;
     localStorage.setItem(LS_KEYS.services, JSON.stringify(services));
-  }, [services, isNativeApp, nativeDataReady, nativeGateState]);
+  }, [services, requiresAdminAuthForCache, nativeDataReady, isAdminCacheAuthorized]);
   useEffect(() => {
-    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    if (requiresAdminAuthForCache && (!nativeDataReady || !isAdminCacheAuthorized)) return;
     localStorage.setItem(LS_KEYS.clients, JSON.stringify(clients));
-  }, [clients, isNativeApp, nativeDataReady, nativeGateState]);
+  }, [clients, requiresAdminAuthForCache, nativeDataReady, isAdminCacheAuthorized]);
   useEffect(() => {
-    if (isNativeApp && (!nativeDataReady || nativeGateState !== 'unlocked')) return;
+    if (requiresAdminAuthForCache && (!nativeDataReady || !isAdminCacheAuthorized)) return;
     localStorage.setItem(LS_KEYS.appointments, JSON.stringify(appointments));
-  }, [appointments, isNativeApp, nativeDataReady, nativeGateState]);
+  }, [appointments, requiresAdminAuthForCache, nativeDataReady, isAdminCacheAuthorized]);
 
   // Online/Offline listener + Maps status
   useEffect(() => {
@@ -1252,6 +1283,7 @@ function EkoNailsWorkspace() {
     let unsubTelegramStatus: (() => void) | null = null;
     let unsubSharedHomeBase: (() => void) | null = null;
     let unsubSharedDeletedClients: (() => void) | null = null;
+    let unsubAdminNotifSettings: (() => void) | null = null;
     let authEpoch = 0;
 
     void consumeGoogleRedirectResult()
@@ -1527,6 +1559,10 @@ function EkoNailsWorkspace() {
         unsubSharedDeletedClients();
         unsubSharedDeletedClients = null;
       }
+      if (unsubAdminNotifSettings) {
+        unsubAdminNotifSettings();
+        unsubAdminNotifSettings = null;
+      }
 
       const nativeMode = isNativePlatformSafe();
 
@@ -1540,6 +1576,7 @@ function EkoNailsWorkspace() {
         setAllPublicBookings([]);
         setCustomerProfiles([]);
         setAdminEmails([]);
+        setAdminNotificationEmails([]);
         setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
         setIsAdminUser(false);
         if (!nativeMode) {
@@ -1548,9 +1585,10 @@ function EkoNailsWorkspace() {
         return;
       }
 
-      // 0. Recognize Super Admin (`sarkmmg@gmail.com`) IMMEDIATELY before ANY Firestore read
+      // 0. Recognize Super Admin (`sarkmmg@gmail.com`) IMMEDIATELY only when email is verified (matches firestore.rules)
       const cleanEmail = (user.email || '').trim().toLowerCase();
-      const isSuperAdminImmediate = cleanEmail === SUPER_ADMIN_EMAIL;
+      const isSuperAdminImmediate =
+        Boolean(user.emailVerified) && cleanEmail === SUPER_ADMIN_EMAIL;
       if (isSuperAdminImmediate) {
         setIsAdminUser(true);
         setAdminAccessResolved(true);
@@ -1630,7 +1668,25 @@ function EkoNailsWorkspace() {
 
           setNativeLockError(null);
 
-          // 3. ONLY authorized admins attach private studio listeners & CMS admin streams
+          // 3. ONLY authorized admins migrate/scrub legacy public docs & attach private studio listeners
+          void migrateAndScrubLegacyPublicPrivacyDocsCloud();
+
+          unsubAdminNotifSettings = subscribeAdminNotificationSettingsCloud((adminNotif) => {
+            if (currentEpoch !== authEpoch) return;
+            setAdminNotificationEmails(adminNotif.adminNotificationEmails);
+            setSettings((prev) =>
+              normalizeUserSettings(
+                {
+                  ...prev,
+                  emailNotificationsEnabled: adminNotif.emailNotificationsEnabled,
+                  adminNotificationEmails: adminNotif.adminNotificationEmails,
+                },
+                prev.ownerId,
+                prev.theme
+              )
+            );
+          });
+
           unsubAllBookings = subscribeAllPublicBookings((items) => {
             if (currentEpoch === authEpoch) setAllPublicBookings(items);
           });
@@ -1962,6 +2018,7 @@ function EkoNailsWorkspace() {
       if (unsubTelegramStatus) unsubTelegramStatus();
       if (unsubSharedHomeBase) unsubSharedHomeBase();
       if (unsubSharedDeletedClients) unsubSharedDeletedClients();
+      if (unsubAdminNotifSettings) unsubAdminNotifSettings();
       serviceSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
       serviceSaveTimersRef.current.clear();
     };
@@ -1978,12 +2035,14 @@ function EkoNailsWorkspace() {
       setSettings(normalized);
       setTheme(normalized.theme);
       localStorage.setItem(LS_KEYS.theme, normalized.theme);
-      localStorage.setItem(LS_KEYS.settings, JSON.stringify(normalized));
+      if (!requiresAdminAuthForCache || isAdminCacheAuthorized) {
+        localStorage.setItem(LS_KEYS.settings, JSON.stringify(normalized));
+      }
       if (uid) {
         void saveUserSettingsCloud(uid, normalized).catch(console.error);
       }
     },
-    [firebaseUser]
+    [firebaseUser, requiresAdminAuthForCache, isAdminCacheAuthorized]
   );
 
   const handleToggleTheme = () => {
@@ -1992,7 +2051,9 @@ function EkoNailsWorkspace() {
     localStorage.setItem(LS_KEYS.theme, nextTheme);
     setSettings((prev) => {
       const next = { ...prev, theme: nextTheme };
-      localStorage.setItem(LS_KEYS.settings, JSON.stringify(next));
+      if (!requiresAdminAuthForCache || isAdminCacheAuthorized) {
+        localStorage.setItem(LS_KEYS.settings, JSON.stringify(next));
+      }
       return next;
     });
   };
@@ -2035,18 +2096,26 @@ function EkoNailsWorkspace() {
     setAllPublicBookings([]);
     setCustomerProfiles([]);
     setAdminEmails([]);
+    setAdminNotificationEmails([]);
     setTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG });
     setIsAdminUser(false);
+    nativeLocalHydratedRef.current = false;
+    setNativeDataReady(false);
+    setServices([]);
+    setClients([]);
+    setAppointments([]);
+    setAssistantMessages([]);
+    setWaAvatarsByPhone({});
+    setDeletedClientIds([]);
+    setSettings((prev) => ({
+      ...createDefaultSettings('local-user'),
+      theme: prev.theme,
+      googleCalendarSync: false,
+    }));
+    clearAdminSessionLocalStorage();
     if (!isNativeApp) {
       setWebViewMode('public');
-    } else {
-      nativeLocalHydratedRef.current = false;
-      setNativeDataReady(false);
-      setServices([]);
-      setClients([]);
-      setAppointments([]);
     }
-    setSettings((prev) => ({ ...prev, googleCalendarSync: false }));
     showToast('გამოსვლა შესრულდა', 'info');
   };
 
@@ -2180,14 +2249,15 @@ function EkoNailsWorkspace() {
 
   const handleUpdateEmailNotifications = async (
     emailNotificationsEnabled: boolean,
-    adminNotificationEmails?: string[]
+    nextAdminNotificationEmails?: string[]
   ) => {
     const nextAdminEmails =
-      adminNotificationEmails !== undefined
-        ? sanitizeNotificationEmailsList(adminNotificationEmails)
+      nextAdminNotificationEmails !== undefined
+        ? sanitizeNotificationEmailsList(nextAdminNotificationEmails)
         : sanitizeNotificationEmailsList(
-            publicSiteSettingsRef.current.adminNotificationEmails ??
-              settingsRef.current.adminNotificationEmails
+            adminNotificationEmailsRef.current.length > 0
+              ? adminNotificationEmailsRef.current
+              : settingsRef.current.adminNotificationEmails
           );
     const prevSiteSettings = publicSiteSettingsRef.current;
     try {
@@ -2196,7 +2266,8 @@ function EkoNailsWorkspace() {
         nextAdminEmails,
         prevSiteSettings
       );
-      setPublicSiteSettings(savedSite);
+      setPublicSiteSettings({ ...savedSite, adminNotificationEmails: [] });
+      setAdminNotificationEmails(nextAdminEmails);
       persistSettingsChange({
         ...settingsRef.current,
         emailNotificationsEnabled,
@@ -2380,8 +2451,9 @@ function EkoNailsWorkspace() {
   };
 
   useEffect(() => {
+    if (requiresAdminAuthForCache && (!nativeDataReady || !isAdminCacheAuthorized)) return;
     saveCachedWaAvatarsByPhone(waAvatarsByPhone);
-  }, [waAvatarsByPhone]);
+  }, [waAvatarsByPhone, requiresAdminAuthForCache, nativeDataReady, isAdminCacheAuthorized]);
 
   const mergedClients = useMemo(
     () =>
@@ -5692,10 +5764,11 @@ function EkoNailsWorkspace() {
       .filter(Boolean)
       .join(', ');
 
-    // Always notify Render backend in background (fire-and-forget) regardless of client Firestore config/telegram read permissions
+    // Always notify Render backend in background (fire-and-forget); backend verifies bookingId in Firestore
     void notifyTelegramEvent({
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
+      bookingId: created.id,
       event: 'new_booking',
       vars: {
         name: created.customerName,
@@ -5719,6 +5792,7 @@ function EkoNailsWorkspace() {
 
     notifyCustomerBookingEmail({
       enabled: publicSiteSettingsRef.current.emailNotificationsEnabled !== false,
+      bookingId: created.id,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
       to: resolvedCustomerEmail,
@@ -5734,7 +5808,7 @@ function EkoNailsWorkspace() {
 
     notifyAdminOrderCopyEmails({
       enabled: publicSiteSettingsRef.current.emailNotificationsEnabled !== false,
-      adminEmails: publicSiteSettingsRef.current.adminNotificationEmails || [],
+      bookingId: created.id,
       excludeEmail: resolvedCustomerEmail,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
@@ -5759,6 +5833,9 @@ function EkoNailsWorkspace() {
     }
     if (!publicAiConfig.enabled || !publicAiConfig.allowChatBooking) {
       throw new Error('ჩატით ჩაწერა დროებით გამორთულია.');
+    }
+    if (!firebaseUser && !publicSiteSettingsRef.current.allowGuestBooking) {
+      throw new Error('ონლაინ ჩაწერა შესაძლებელია მხოლოდ რეგისტრირებული მომხმარებლებისთვის.');
     }
     const cleanName = draft.customerName.trim();
     const phoneCheck = normalizeGeorgianPhone(draft.customerPhone);
@@ -5815,10 +5892,11 @@ function EkoNailsWorkspace() {
       .join(', ');
 
     const telegramNote = combinedNote ? `[AI ჩატიდან] ${combinedNote}` : '[AI ჩატიდან]';
-    // Always notify Render backend in background (fire-and-forget) regardless of client Firestore config/telegram read permissions
+    // Always notify Render backend in background (fire-and-forget); backend verifies bookingId in Firestore
     void notifyTelegramEvent({
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
+      bookingId: created.id,
       event: 'new_booking',
       vars: {
         name: created.customerName,
@@ -5842,6 +5920,7 @@ function EkoNailsWorkspace() {
 
     notifyCustomerBookingEmail({
       enabled: publicSiteSettingsRef.current.emailNotificationsEnabled !== false,
+      bookingId: created.id,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
       to: resolvedAiCustomerEmail,
@@ -5857,7 +5936,7 @@ function EkoNailsWorkspace() {
 
     notifyAdminOrderCopyEmails({
       enabled: publicSiteSettingsRef.current.emailNotificationsEnabled !== false,
-      adminEmails: publicSiteSettingsRef.current.adminNotificationEmails || [],
+      bookingId: created.id,
       excludeEmail: resolvedAiCustomerEmail,
       apiBaseUrl: settingsRef.current.waAvatarApiUrl || '',
       apiKey: settingsRef.current.waAvatarApiKey || '',
@@ -6703,7 +6782,7 @@ function EkoNailsWorkspace() {
                 onUpdateWorkingHours={handleUpdateWorkingHours}
                 onUpdateWaAvatarConfig={handleUpdateWaAvatarConfig}
                 emailNotificationsEnabled={publicSiteSettings.emailNotificationsEnabled !== false}
-                adminNotificationEmails={publicSiteSettings.adminNotificationEmails || []}
+                adminNotificationEmails={adminNotificationEmails}
                 onUpdateEmailNotifications={handleUpdateEmailNotifications}
                 lastEmailStatus={lastEmailStatus}
                 onEmailStatusChange={handleEmailDeliveryStatus}
