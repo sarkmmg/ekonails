@@ -7,7 +7,11 @@ import {
   TelegramConfig,
   UserSettings,
 } from '../types';
-import { getFirebaseInstances, isFirebaseConfigured } from './firebase';
+import {
+  getCurrentFirebaseIdToken,
+  getFirebaseInstances,
+  isFirebaseConfigured,
+} from './firebase';
 import { getCurrentAppVersion } from './updater';
 import { loadLocalLastTelegramStatus, resolveTelegramApiBase } from './telegram';
 import { loadLocalLastEmailStatus, resolveEmailApiBase, resolveEmailApiKey } from './emailNotifications';
@@ -1143,8 +1147,44 @@ async function runBackendChecks(params: {
   return [healthResult.check, telegramCheck, brevoCheck, whatsappCheck];
 }
 
+const DEFAULT_AI_PROXY_ORIGIN = 'https://ekonails.onrender.com';
+
+function getAssistantStatusUrls(preferredModel?: string): string[] {
+  const query = preferredModel
+    ? `?model=${encodeURIComponent(preferredModel.trim().slice(0, 80))}`
+    : '';
+  const path = `/api/assistant/status${query}`;
+  const envBase = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const remoteBase = envBase || DEFAULT_AI_PROXY_ORIGIN;
+
+  let isNative = false;
+  try {
+    isNative = Capacitor.isNativePlatform();
+  } catch {
+    isNative = false;
+  }
+
+  if (isNative) {
+    return [`${remoteBase}${path}`];
+  }
+
+  const urls: string[] = [path];
+  if (typeof window !== 'undefined') {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    if (remoteBase && remoteBase !== origin) {
+      urls.push(`${remoteBase}${path}`);
+    }
+  } else if (remoteBase) {
+    urls.push(`${remoteBase}${path}`);
+  }
+  return urls;
+}
+
 /**
- * 4. Gemini AI Live Ping (x-goog-api-key HTTP header ONLY — NEVER ?key= query param, NEVER logs key!)
+ * 4. Gemini AI Live Ping / Server AI Proxy Status Check
+ *    (x-goog-api-key HTTP header or Firebase ID Token ONLY — NEVER ?key= query param, NEVER logs keys!)
  */
 async function runGeminiLivePing(params: {
   customGeminiApiKey?: string;
@@ -1163,19 +1203,122 @@ async function runGeminiLivePing(params: {
   const modelChain = resolveGeminiModelChain(params.preferredGeminiModel);
 
   if (!apiKey) {
+    const statusUrls = getAssistantStatusUrls(params.preferredGeminiModel);
+    let idToken: string | null = null;
+    try {
+      idToken = await getCurrentFirebaseIdToken();
+    } catch {
+      idToken = null;
+    }
+
+    let lastHttpStatus: number | null = null;
+    let lastLatencyMs: number | null = null;
+    let lastErrorText = '';
+
+    for (const url of statusUrls) {
+      const t0 = nowMs();
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+            },
+          },
+          GEMINI_PING_TIMEOUT_MS
+        );
+        const latencyMs = Math.round(nowMs() - t0);
+        lastLatencyMs = latencyMs;
+        lastHttpStatus = res.status;
+
+        const contentType = res.headers.get('content-type') || '';
+        const json = contentType.includes('application/json')
+          ? ((await res.json().catch(() => null)) as {
+              ok?: boolean;
+              configured?: boolean;
+              model?: string;
+              error?: string;
+            } | null)
+          : null;
+
+        if (res.ok && json?.ok === true) {
+          const serverModel = sanitizeLogText(json.model || modelChain[0] || 'auto').slice(0, 80);
+          if (json.configured === true) {
+            return {
+              check: {
+                id: 'gemini_live_ping',
+                category: 'gemini',
+                categoryLabelKa: 'Gemini AI',
+                titleKa: 'Gemini AI ცოცხალი პინგი',
+                status: 'ok',
+                latencyMs,
+                summaryKa: `სერვერული AI პროქსი აქტიურია · HTTP ${res.status} · მოდელი: ${serverModel} · ${latencyMs} ms.`,
+                metrics: {
+                  proxyMode: true,
+                  apiKeyConfigured: true,
+                  serverConfigured: true,
+                  model: serverModel,
+                  httpStatus: res.status,
+                },
+              },
+              workingModel: serverModel,
+              apiKeyAvailable: false,
+              resolvedApiKey: '',
+            };
+          }
+
+          return {
+            check: {
+              id: 'gemini_live_ping',
+              category: 'gemini',
+              categoryLabelKa: 'Gemini AI',
+              titleKa: 'Gemini AI ცოცხალი პინგი',
+              status: 'warn',
+              latencyMs,
+              summaryKa: `სერვერული AI პროქსი პასუხობს (HTTP ${res.status}), მაგრამ სერვერზე GEMINI_API_KEY არ არის მითითებული.`,
+              metrics: {
+                proxyMode: true,
+                apiKeyConfigured: false,
+                serverConfigured: false,
+                model: serverModel,
+                httpStatus: res.status,
+              },
+            },
+            workingModel: null,
+            apiKeyAvailable: false,
+            resolvedApiKey: '',
+          };
+        }
+
+        if (res.status === 401 || res.status === 403) {
+          lastErrorText = 'საჭიროა ადმინის ავტორიზაცია';
+          break;
+        }
+        lastErrorText = sanitizeLogText(json?.error || res.statusText || `HTTP ${res.status}`);
+      } catch (err) {
+        lastLatencyMs = Math.round(nowMs() - t0);
+        lastHttpStatus = isTimeoutError(err) ? 408 : null;
+        lastErrorText = sanitizeLogText(err instanceof Error ? err.message : String(err));
+      }
+    }
+
     return {
       check: {
         id: 'gemini_live_ping',
         category: 'gemini',
         categoryLabelKa: 'Gemini AI',
         titleKa: 'Gemini AI ცოცხალი პინგი',
-        status: 'warn',
-        latencyMs: null,
-        summaryKa: 'Gemini API გასაღები კლიენტში არ არის მითითებული — ცოცხალი პინგი გამოტოვებულია.',
+        status: lastHttpStatus !== null && lastHttpStatus >= 500 ? 'fail' : 'warn',
+        latencyMs: lastLatencyMs,
+        summaryKa: `სერვერული AI პროქსის შემოწმება ვერ დადასტურდა (${lastHttpStatus ? `HTTP ${lastHttpStatus}` : 'კავშირის შეცდომა'})${lastErrorText ? `: ${lastErrorText.slice(0, 120)}` : ''}.`,
         metrics: {
+          proxyMode: true,
           apiKeyConfigured: false,
+          serverConfigured: false,
           preferredModel: modelChain[0] || 'auto',
-          httpStatus: null,
+          httpStatus: lastHttpStatus,
         },
       },
       workingModel: null,

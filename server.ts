@@ -997,6 +997,75 @@ function parseJsonObjectLenient(rawText: string): Record<string, unknown> | null
 }
 
 /**
+ * Lightweight, admin-only AI proxy readiness check (Firebase ID Token required).
+ * Returns ONLY `{ ok: true, configured: boolean, model }` with zero key leakage
+ * and zero Gemini quota spend by default. Pass `?ping=1` for an optional live Gemini probe.
+ */
+app.get('/api/assistant/status', adminAiLimiter, requireAdminAuth, asyncHandler(async (req, res) => {
+  const apiKey = getServerGeminiApiKey();
+  const preferredModel =
+    typeof req.query.model === 'string' ? req.query.model.trim().slice(0, 80) : undefined;
+  const modelChain = resolveGeminiModelChain(preferredModel);
+  const primaryModel = modelChain[0] || 'gemini-2.5-flash';
+  const configured = Boolean(apiKey);
+  const shouldPing = String(req.query.ping || '').trim() === '1';
+
+  if (!shouldPing || !apiKey) {
+    return res.json({
+      ok: true,
+      configured,
+      model: primaryModel,
+      ...(shouldPing ? { pinged: false } : {}),
+    });
+  }
+
+  const startedAt = Date.now();
+  const pingResult = await runWithGeminiModelFallback(
+    async (model) => {
+      const result = await callServerGeminiGenerateContent({
+        apiKey,
+        model,
+        systemInstruction: 'უპასუხე მხოლოდ სიტყვით: OK',
+        contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
+        temperature: 0,
+      });
+      if (!result.ok) {
+        return result;
+      }
+      return { ok: true as const, model, data: { model } };
+    },
+    modelChain,
+    {
+      retryDelayMs: DEFAULT_GEMINI_FALLBACK_DELAY_MS,
+      logPrefix: 'AdminAiStatusPing',
+      apiKey,
+    }
+  );
+
+  const latencyMs = Math.round(Date.now() - startedAt);
+  if (pingResult.ok) {
+    return res.json({
+      ok: true,
+      configured: true,
+      model: pingResult.model || primaryModel,
+      pinged: true,
+      pingOk: true,
+      latencyMs,
+    });
+  }
+
+  return res.json({
+    ok: true,
+    configured: true,
+    model: pingResult.model || primaryModel,
+    pinged: true,
+    pingOk: false,
+    httpStatus: pingResult.status ?? null,
+    latencyMs,
+  });
+}));
+
+/**
  * Server-side Gemini AI Assistant for EkoNails ("ეკოს AI ასისტენტი").
  * Receives real live app schedule/clients/services/analytics snapshot and returns
  * a concise Georgian answer plus structured actionable chips.
