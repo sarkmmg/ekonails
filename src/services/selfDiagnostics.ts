@@ -1147,7 +1147,7 @@ async function runBackendChecks(params: {
   return [healthResult.check, telegramCheck, brevoCheck, whatsappCheck];
 }
 
-const DEFAULT_AI_PROXY_ORIGIN = 'https://ekonails.onrender.com';
+const DEFAULT_AI_PROXY_ORIGIN = 'https://ekonails-app.onrender.com';
 
 function getAssistantStatusUrls(preferredModel?: string): string[] {
   const query = preferredModel
@@ -1159,27 +1159,7 @@ function getAssistantStatusUrls(preferredModel?: string): string[] {
     .replace(/\/+$/, '');
   const remoteBase = envBase || DEFAULT_AI_PROXY_ORIGIN;
 
-  let isNative = false;
-  try {
-    isNative = Capacitor.isNativePlatform();
-  } catch {
-    isNative = false;
-  }
-
-  if (isNative) {
-    return [`${remoteBase}${path}`];
-  }
-
-  const urls: string[] = [path];
-  if (typeof window !== 'undefined') {
-    const origin = window.location.origin.replace(/\/+$/, '');
-    if (remoteBase && remoteBase !== origin) {
-      urls.push(`${remoteBase}${path}`);
-    }
-  } else if (remoteBase) {
-    urls.push(`${remoteBase}${path}`);
-  }
-  return urls;
+  return [`${remoteBase}${path}`];
 }
 
 /**

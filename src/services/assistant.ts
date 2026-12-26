@@ -158,7 +158,7 @@ async function callGeminiDirectRest(params: {
   return { ok: true, data: parsed };
 }
 
-const DEFAULT_ASSISTANT_SERVER_ORIGIN = 'https://ekonails.onrender.com';
+const DEFAULT_ASSISTANT_SERVER_ORIGIN = 'https://ekonails-app.onrender.com';
 
 function getAssistantProxyUrls(): string[] {
   const path = '/api/assistant/chat';
@@ -174,16 +174,7 @@ function getAssistantProxyUrls(): string[] {
     return [`${remoteBase}${path}`];
   }
 
-  const urls: string[] = [path];
-  if (typeof window !== 'undefined') {
-    const origin = window.location.origin.replace(/\/+$/, '');
-    if (remoteBase && remoteBase !== origin) {
-      urls.push(`${remoteBase}${path}`);
-    }
-  } else if (remoteBase) {
-    urls.push(`${remoteBase}${path}`);
-  }
-  return urls;
+  return [`${remoteBase}${path}`];
 }
 
 async function tryServerAssistantRoute(params: {
