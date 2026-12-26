@@ -43,6 +43,20 @@ export const ConfirmDialog: React.FC<{
     }
   };
 
+  const handleCancel = async () => {
+    if (!config.onCancel) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    try {
+      await config.onCancel();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
@@ -75,10 +89,10 @@ export const ConfirmDialog: React.FC<{
           <button
             type="button"
             disabled={busy}
-            onClick={onClose}
+            onClick={handleCancel}
             className="h-10 px-4 rounded-xl bg-surface-variant text-on-surface text-sm font-semibold hover:opacity-90 transition-opacity"
           >
-            {config.cancelLabel || ka.common.cancel}
+            {busy && config.onCancel ? ka.common.loading : config.cancelLabel || ka.common.cancel}
           </button>
           <button
             type="button"

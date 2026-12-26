@@ -89,14 +89,14 @@ test('shouldAutoFetchWhatsAppAvatar enforces 14-day cache TTL and skips clients 
   );
 });
 
-test('buildWhatsAppAvatarRequestUrl encodes phone and appends refresh=1 only when requested', () => {
+test('buildWhatsAppAvatarRequestUrl normalizes Georgian phone and appends refresh=1 only when requested', () => {
   assert.equal(
     buildWhatsAppAvatarRequestUrl(
       'https://ekonails-wa-avatar-api.onrender.com/',
       '+995 599 12 34 56',
       false
     ),
-    'https://ekonails-wa-avatar-api.onrender.com/avatar?phone=%2B995%20599%2012%2034%2056'
+    'https://ekonails-wa-avatar-api.onrender.com/avatar?phone=995599123456'
   );
   assert.equal(
     buildWhatsAppAvatarRequestUrl(
@@ -104,7 +104,7 @@ test('buildWhatsAppAvatarRequestUrl encodes phone and appends refresh=1 only whe
       '+995 599 12 34 56',
       true
     ),
-    'https://ekonails-wa-avatar-api.onrender.com/avatar?phone=%2B995%20599%2012%2034%2056&refresh=1'
+    'https://ekonails-wa-avatar-api.onrender.com/avatar?phone=995599123456&refresh=1'
   );
 });
 
@@ -132,7 +132,7 @@ test('fetchWhatsAppAvatar sends x-api-key header, returns dataUrl on 200, caches
 
   assert.equal(
     capturedUrl,
-    'https://ekonails-wa-avatar-api.onrender.com/avatar?phone=%2B995%20599%2011%2022%2033&refresh=1'
+    'https://ekonails-wa-avatar-api.onrender.com/avatar?phone=995599112233&refresh=1'
   );
   assert.equal(capturedHeaders['x-api-key'], 'secret-test-key');
   assert.deepEqual(okRes, { status: 'found', dataUrl: VALID_JPEG, updatedAt: 123456789 });

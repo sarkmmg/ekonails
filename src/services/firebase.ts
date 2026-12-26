@@ -31,6 +31,7 @@ import {
   collection,
   query,
   where,
+  orderBy,
   limit,
   onSnapshot,
   serverTimestamp,
@@ -1193,7 +1194,7 @@ export function subscribeSharedExpenses(
   if (!db) return () => {};
   const expensesPath = SHARED_COLLECTIONS.expenses;
   return onSnapshot(
-    query(collection(db, expensesPath), limit(1000)),
+    query(collection(db, expensesPath), orderBy('date', 'desc'), limit(1000)),
     (snap) => {
       onExpenses(
         snap.docs.map((d) => {
@@ -1234,7 +1235,7 @@ export function subscribeUserCollections(
   const aptsPath = SHARED_COLLECTIONS.appointments;
 
   const unsubServices = onSnapshot(
-    query(collection(db, servicesPath), limit(200)),
+    query(collection(db, servicesPath), orderBy('sortOrder', 'asc'), limit(200)),
     (snap) => {
       const items = snap.docs
         .map((d) => {
@@ -1275,7 +1276,7 @@ export function subscribeUserCollections(
   };
 
   const unsubClients = onSnapshot(
-    query(collection(db, clientsPath), limit(500)),
+    query(collection(db, clientsPath), orderBy('updatedAt', 'desc'), limit(1000)),
     (snap) => {
       const nowIso = new Date().toISOString();
       handlers.onClients(
@@ -1301,7 +1302,7 @@ export function subscribeUserCollections(
   );
 
   const unsubApts = onSnapshot(
-    query(collection(db, aptsPath), limit(1000)),
+    query(collection(db, aptsPath), orderBy('date', 'desc'), limit(1000)),
     (snap) => {
       handlers.onAppointments(
         snap.docs.map((d) => {

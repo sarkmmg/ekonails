@@ -7,6 +7,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -1225,7 +1226,7 @@ export function subscribePublicPortfolio(
   }
   const path = 'public_portfolio';
   return onSnapshot(
-    query(collection(db, path), limit(60)),
+    query(collection(db, path), orderBy('sortOrder', 'asc'), limit(60)),
     (snap) => {
       const items: PublicPortfolioItem[] = snap.docs
         .map((d) => {
@@ -1318,34 +1319,57 @@ export function subscribePublicPosts(
     return () => {};
   }
   const path = 'public_posts';
-  const q = onlyPublished
-    ? query(collection(db, path), where('published', '==', true), limit(40))
-    : query(collection(db, path), limit(60));
+  let activeUnsub: (() => void) | null = null;
+  let disposed = false;
 
-  return onSnapshot(
+  const handleSnap = (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => {
+    const posts: PublicPost[] = snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          title: String(data.title || ''),
+          body: String(data.body || ''),
+          imageUrl: String(data.imageUrl || ''),
+          published: Boolean(data.published),
+          authorName: String(data.authorName || 'ეკოNail'),
+          createdAt: timestampToIso(data.createdAt),
+          updatedAt: timestampToIso(data.updatedAt),
+        };
+      })
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    onPosts(posts);
+  };
+
+  const q = onlyPublished
+    ? query(collection(db, path), where('published', '==', true), orderBy('createdAt', 'desc'), limit(40))
+    : query(collection(db, path), orderBy('createdAt', 'desc'), limit(60));
+
+  activeUnsub = onSnapshot(
     q,
-    (snap) => {
-      const posts: PublicPost[] = snap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            body: String(data.body || ''),
-            imageUrl: String(data.imageUrl || ''),
-            published: Boolean(data.published),
-            authorName: String(data.authorName || 'ეკოNail'),
-            createdAt: timestampToIso(data.createdAt),
-            updatedAt: timestampToIso(data.updatedAt),
-          };
-        })
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      onPosts(posts);
-    },
+    handleSnap,
     (err) => {
+      const code = (err as { code?: string } | null)?.code;
+      if (onlyPublished && code === 'failed-precondition' && !disposed) {
+        console.warn('[PublicSite] Composite index missing for public_posts; falling back until firestore.indexes.json is deployed.');
+        activeUnsub?.();
+        activeUnsub = onSnapshot(
+          query(collection(db, path), where('published', '==', true), limit(40)),
+          handleSnap,
+          (fallbackErr) => {
+            if (onError) onError(fallbackErr as Error);
+          }
+        );
+        return;
+      }
       if (onError) onError(err as Error);
     }
   );
+
+  return () => {
+    disposed = true;
+    activeUnsub?.();
+  };
 }
 
 export async function savePublicPostCloud(post: PublicPost, isNew: boolean): Promise<void> {
@@ -1412,7 +1436,7 @@ export function subscribePublicServices(
   }
   const path = 'public_services';
   return onSnapshot(
-    query(collection(db, path), limit(60)),
+    query(collection(db, path), orderBy('sortOrder', 'asc'), limit(60)),
     (snap) => {
       const items: PublicServiceCatalogItem[] = snap.docs
         .map((d) => {
@@ -1574,7 +1598,7 @@ export function subscribeAllCustomerProfiles(
   }
   const path = 'customer_profiles';
   return onSnapshot(
-    query(collection(db, path), limit(200)),
+    query(collection(db, path), orderBy('updatedAt', 'desc'), limit(300)),
     (snap) => {
       const profiles: CustomerProfile[] = snap.docs.map((d) =>
         mapCustomerProfileDoc(d.id, d.data() as Record<string, unknown>)
@@ -1935,18 +1959,41 @@ export function subscribeMyPublicBookings(
     return () => {};
   }
   const path = 'public_bookings';
-  return onSnapshot(
-    query(collection(db, path), where('userId', '==', uid), limit(50)),
-    (snap) => {
-      const items = snap.docs
-        .map((d) => mapPublicBookingDoc(d.id, d.data() as Record<string, unknown>))
-        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      onBookings(items);
-    },
+  let activeUnsub: (() => void) | null = null;
+  let disposed = false;
+
+  const handleSnap = (snap: { docs: Array<{ id: string; data: () => unknown }> }) => {
+    const items = snap.docs
+      .map((d) => mapPublicBookingDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    onBookings(items);
+  };
+
+  activeUnsub = onSnapshot(
+    query(collection(db, path), where('userId', '==', uid), orderBy('createdAt', 'desc'), limit(50)),
+    handleSnap,
     (err) => {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'failed-precondition' && !disposed) {
+        console.warn('[PublicSite] Composite index missing for public_bookings; falling back until firestore.indexes.json is deployed.');
+        activeUnsub?.();
+        activeUnsub = onSnapshot(
+          query(collection(db, path), where('userId', '==', uid), limit(50)),
+          handleSnap,
+          (fallbackErr) => {
+            if (onError) onError(fallbackErr as Error);
+          }
+        );
+        return;
+      }
       if (onError) onError(err as Error);
     }
   );
+
+  return () => {
+    disposed = true;
+    activeUnsub?.();
+  };
 }
 
 export function subscribeAllPublicBookings(
@@ -1960,7 +2007,7 @@ export function subscribeAllPublicBookings(
   }
   const path = 'public_bookings';
   return onSnapshot(
-    query(collection(db, path), limit(100)),
+    query(collection(db, path), orderBy('createdAt', 'desc'), limit(200)),
     (snap) => {
       const items = snap.docs
         .map((d) => mapPublicBookingDoc(d.id, d.data() as Record<string, unknown>))

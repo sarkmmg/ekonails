@@ -3823,6 +3823,7 @@ function EkoNailsWorkspace() {
           confirmLabel: ka.calendarConfirm.confirm,
           cancelLabel: ka.calendarConfirm.skipCalendar,
           onConfirm: () => persistBooking(payload, true, options),
+          onCancel: () => persistBooking(payload, false, options),
         });
       } else {
         void persistBooking(payload, false, options);

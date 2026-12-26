@@ -12,8 +12,16 @@ export const REQUIRED_MANIFEST_ENTRIES = [
     xml: '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
   },
   {
+    key: 'android.permission.POST_NOTIFICATIONS',
+    xml: '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+  },
+  {
     key: 'android.permission.RECORD_AUDIO',
     xml: '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
+  },
+  {
+    key: 'android.permission.MODIFY_AUDIO_SETTINGS',
+    xml: '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
   },
   {
     key: 'android.permission.CAMERA',
@@ -31,8 +39,8 @@ export const REQUIRED_MANIFEST_ENTRIES = [
 
 /**
  * Idempotently injects required Android permissions (fine/coarse GPS location,
- * microphone for voice assistant, camera for QR scanner) into AndroidManifest.xml
- * right before <application>, preserving all existing permissions (including POST_NOTIFICATIONS).
+ * notifications, microphone/audio for voice assistant, camera for QR scanner)
+ * into AndroidManifest.xml right before <application>.
  */
 export function patchAndroidManifestXml(xml) {
   const missingEntries = REQUIRED_MANIFEST_ENTRIES.filter((entry) => !xml.includes(entry.key));
@@ -54,12 +62,28 @@ export function patchAndroidManifestXml(xml) {
 }
 
 /**
+ * Updates versionCode and versionName in android/app/build.gradle cleanly.
+ */
+export function patchAndroidBuildGradle(gradleSource, { versionCode, versionName } = {}) {
+  let updated = gradleSource;
+  const parsedCode = Number.parseInt(String(versionCode ?? ''), 10);
+  if (Number.isInteger(parsedCode) && parsedCode >= 1 && parsedCode <= 2100000000) {
+    updated = updated.replace(/(\bversionCode\s+)\d+/, `$1${parsedCode}`);
+  }
+  const cleanName = String(versionName ?? '').trim().replace(/^v/i, '');
+  if (cleanName && /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(cleanName)) {
+    updated = updated.replace(/(\bversionName\s+)(["'])[^"']*\2/, `$1"${cleanName}"`);
+  }
+  return updated;
+}
+
+/**
  * Generates MainActivity.java with:
  * 1. Native WindowInsetsCompat padding on android.R.id.content so WebView never goes
  *    underneath Android 15+ status bar, camera cutout, bottom system navigation bar, or IME keyboard.
- * 2. BridgeWebChromeClient.onPermissionRequest runtime CAMERA permission flow for WebView
- *    getUserMedia (QR scanner) while delegating microphone-only (RESOURCE_AUDIO_CAPTURE) and
- *    all other WebChromeClient requests cleanly to super.
+ * 2. BridgeWebChromeClient.onPermissionRequest with strict request.getOrigin() validation
+ *    and runtime CAMERA permission flow for WebView getUserMedia (QR scanner), while
+ *    delegating microphone-only (RESOURCE_AUDIO_CAPTURE) and other requests cleanly to super.
  * 3. ModifiedMainActivityForSocialLoginPlugin implementation so native Google Sign-In
  *    with Calendar/Drive scopes completes reliably without external browser redirects.
  */
@@ -69,6 +93,7 @@ export function buildMainActivityJava(packageName) {
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.PermissionRequest;
@@ -88,11 +113,29 @@ import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
 
     private static final int REQUEST_WEBVIEW_CAMERA_PERMISSION = 41021;
     private PermissionRequest pendingWebPermissionRequest = null;
+
+    private boolean isAllowedWebOrigin(Uri origin) {
+        if (origin == null) {
+            return false;
+        }
+        String scheme = origin.getScheme();
+        String host = origin.getHost();
+        if (scheme == null || host == null) {
+            return false;
+        }
+        String cleanScheme = scheme.toLowerCase(Locale.ROOT);
+        String cleanHost = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(cleanHost) || "127.0.0.1".equals(cleanHost)) {
+            return "https".equals(cleanScheme) || "http".equals(cleanScheme) || "capacitor".equals(cleanScheme);
+        }
+        return "https".equals(cleanScheme) && "ekonails.onrender.com".equals(cleanHost);
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -118,6 +161,16 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
                 @Override
                 public void onPermissionRequest(final PermissionRequest request) {
                     if (request == null) {
+                        return;
+                    }
+                    if (!isAllowedWebOrigin(request.getOrigin())) {
+                        runOnUiThread(() -> {
+                            try {
+                                request.deny();
+                            } catch (IllegalStateException ignored) {
+                                // Request was already cancelled by WebView
+                            }
+                        });
                         return;
                     }
                     String[] resources = request.getResources();
@@ -282,11 +335,12 @@ function findMainActivityFile(javaRootDir) {
   return null;
 }
 
-export function patchAndroidProject(projectRoot = process.cwd()) {
-  const androidAppMain = path.join(projectRoot, 'android', 'app', 'src', 'main');
+export function patchAndroidProject(projectRoot = process.cwd(), options = {}) {
+  const androidAppDir = path.join(projectRoot, 'android', 'app');
+  const androidAppMain = path.join(androidAppDir, 'src', 'main');
   if (!fs.existsSync(androidAppMain)) {
     console.log('[patch-android-native] android/ directory not present; skipping.');
-    return { manifestPatched: false, mainActivityPatched: false };
+    return { manifestPatched: false, mainActivityPatched: false, gradlePatched: false };
   }
 
   let manifestPatched = false;
@@ -298,7 +352,7 @@ export function patchAndroidProject(projectRoot = process.cwd()) {
       fs.writeFileSync(manifestPath, updated, 'utf8');
       manifestPatched = true;
       console.log(
-        '[patch-android-native] Injected GPS location, audio & camera permissions into AndroidManifest.xml.'
+        '[patch-android-native] Injected GPS location, notifications, audio & camera permissions into AndroidManifest.xml.'
       );
     } else {
       console.log('[patch-android-native] AndroidManifest.xml already contains required permissions.');
@@ -315,14 +369,30 @@ export function patchAndroidProject(projectRoot = process.cwd()) {
       fs.writeFileSync(mainActivityPath, updatedJava, 'utf8');
       mainActivityPatched = true;
       console.log(
-        `[patch-android-native] Patched ${path.relative(projectRoot, mainActivityPath)} with edge-to-edge WindowInsets, WebView Camera PermissionRequest & SocialLogin support.`
+        `[patch-android-native] Patched ${path.relative(projectRoot, mainActivityPath)} with edge-to-edge WindowInsets, origin-checked WebView Camera PermissionRequest & SocialLogin support.`
       );
     } else {
       console.log('[patch-android-native] MainActivity.java is already up to date.');
     }
   }
 
-  return { manifestPatched, mainActivityPatched };
+  let gradlePatched = false;
+  const buildGradlePath = path.join(androidAppDir, 'build.gradle');
+  const versionCode = options.versionCode ?? process.env.ANDROID_VERSION_CODE;
+  const versionName = options.versionName ?? process.env.ANDROID_VERSION_NAME ?? process.env.VITE_APP_VERSION;
+  if (fs.existsSync(buildGradlePath) && (versionCode || versionName)) {
+    const originalGradle = fs.readFileSync(buildGradlePath, 'utf8');
+    const updatedGradle = patchAndroidBuildGradle(originalGradle, { versionCode, versionName });
+    if (updatedGradle !== originalGradle) {
+      fs.writeFileSync(buildGradlePath, updatedGradle, 'utf8');
+      gradlePatched = true;
+      console.log(
+        `[patch-android-native] Updated android/app/build.gradle versionCode=${versionCode || '(unchanged)'} versionName=${versionName || '(unchanged)'}.`
+      );
+    }
+  }
+
+  return { manifestPatched, mainActivityPatched, gradlePatched };
 }
 
 const isDirectExecution =

@@ -514,12 +514,20 @@ async function postEmailNotifyWithRetry(
 
       lastHttpStatus = res.status;
       const bodyText = await res.text().catch(() => '');
-      let json: { ok?: boolean; success?: boolean; error?: string; reason?: string; message?: string } | null = null;
+      let json: {
+        ok?: boolean;
+        success?: boolean;
+        skipped?: boolean;
+        error?: string;
+        reason?: string;
+        message?: string;
+      } | null = null;
       if (bodyText) {
         try {
           json = JSON.parse(bodyText) as {
             ok?: boolean;
             success?: boolean;
+            skipped?: boolean;
             error?: string;
             reason?: string;
             message?: string;
@@ -529,7 +537,15 @@ async function postEmailNotifyWithRetry(
         }
       }
 
-      if (res.ok && json?.ok !== false && !(json?.ok === undefined && json?.success === false)) {
+      if (res.ok && json?.skipped && json?.ok !== false) {
+        return {
+          ok: true,
+          httpStatus: res.status,
+          reason: String(json.reason || 'გამოტოვებულია'),
+        };
+      }
+
+      if (res.ok && json?.ok !== false && json?.success !== false) {
         return {
           ok: true,
           httpStatus: res.status,
@@ -835,7 +851,7 @@ export async function sendTestCustomerEmail(
       reason?: string;
     } | null;
 
-    if (!res.ok || json?.ok === false || (json?.ok === undefined && json?.success === false)) {
+    if (!res.ok || json?.ok === false || json?.success === false) {
       const errMsg =
         json?.error ||
         json?.reason ||

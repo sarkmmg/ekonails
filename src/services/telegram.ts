@@ -150,7 +150,18 @@ async function postTelegramJsonOnce(
       message?: string;
     } | null;
 
-    if (!res.ok || json?.ok === false || (json?.ok === undefined && json?.success === false && !json?.skipped)) {
+    const isSkipped = Boolean(json?.skipped) && json?.ok !== false;
+    if (isSkipped) {
+      return {
+        ok: true,
+        skipped: true,
+        httpStatus: res.status,
+        reason: String(json?.reason || 'გამოტოვებულია (პარამეტრებში გამორთულია)').slice(0, 240),
+        retryable: false,
+      };
+    }
+
+    if (!res.ok || json?.ok === false || json?.success === false) {
       const reason = String(
         json?.error || json?.reason || json?.message || `HTTP ${res.status}`
       ).slice(0, 240);
@@ -160,16 +171,6 @@ async function postTelegramJsonOnce(
         httpStatus: res.status,
         reason,
         retryable: isRetryableHttpStatus(res.status),
-      };
-    }
-
-    if (json?.skipped) {
-      return {
-        ok: true,
-        skipped: true,
-        httpStatus: res.status,
-        reason: String(json.reason || 'გამოტოვებულია (პარამეტრებში გამორთულია)').slice(0, 240),
-        retryable: false,
       };
     }
 
@@ -326,6 +327,7 @@ export async function detectTelegramChats(params: {
 
     const json = (await res.json().catch(() => null)) as {
       ok?: boolean;
+      success?: boolean;
       chats?: Array<{
         id?: string | number;
         chatId?: string | number;
@@ -339,7 +341,7 @@ export async function detectTelegramChats(params: {
       message?: string;
     } | null;
 
-    if (!res.ok) {
+    if (!res.ok || json?.ok === false || json?.success === false) {
       return {
         ok: false,
         error:

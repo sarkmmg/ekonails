@@ -4,6 +4,7 @@ import {
   getDoc,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -120,7 +121,7 @@ export function subscribeAdminDirectChats(
   }
   const path = 'direct_chats';
   return onSnapshot(
-    query(collection(db, path), limit(50)),
+    query(collection(db, path), orderBy('lastMessageAt', 'desc'), limit(100)),
     (snap) => {
       const threads = snap.docs
         .map((d) => mapDirectChatThread(d.id, d.data() as Record<string, unknown>))
@@ -168,19 +169,52 @@ export function subscribeDirectChatMessages(
     onMessages([]);
     return () => {};
   }
-  const path = `direct_chats/${chatId}/messages`;
-  return onSnapshot(
-    query(collection(db, 'direct_chats', chatId, 'messages'), where('chatId', '==', chatId), limit(100)),
-    (snap) => {
-      const items = snap.docs
-        .map((d) => mapDirectChatMessage(d.id, chatId, d.data() as Record<string, unknown>))
-        .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
-      onMessages(items);
-    },
+  let activeUnsub: (() => void) | null = null;
+  let disposed = false;
+
+  const handleSnap = (snap: { docs: Array<{ id: string; data: () => unknown }> }) => {
+    const items = snap.docs
+      .map((d) => mapDirectChatMessage(d.id, chatId, d.data() as Record<string, unknown>))
+      .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+    onMessages(items);
+  };
+
+  const indexedQuery = query(
+    collection(db, 'direct_chats', chatId, 'messages'),
+    where('chatId', '==', chatId),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+
+  activeUnsub = onSnapshot(
+    indexedQuery,
+    handleSnap,
     (err) => {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'failed-precondition' && !disposed) {
+        console.warn('[DirectChats] Composite index missing for messages; falling back until firestore.indexes.json is deployed.');
+        activeUnsub?.();
+        activeUnsub = onSnapshot(
+          query(
+            collection(db, 'direct_chats', chatId, 'messages'),
+            where('chatId', '==', chatId),
+            limit(100)
+          ),
+          handleSnap,
+          (fallbackErr) => {
+            if (onError) onError(fallbackErr as Error);
+          }
+        );
+        return;
+      }
       if (onError) onError(err as Error);
     }
   );
+
+  return () => {
+    disposed = true;
+    activeUnsub?.();
+  };
 }
 
 export async function sendDirectChatMessageCloud(params: {

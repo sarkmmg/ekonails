@@ -10,8 +10,11 @@ import {
   GEORGIA_STREETS,
 } from '../data/georgiaLocations';
 import { isClientMapsKeyConfigured } from '../utils/firebaseConfig';
-import { DEFAULT_BACKEND_API_URL } from '../utils/cmsUtils';
 import { buildGoogleMapsMiniEmbedUrl } from '../utils/uiHelpers';
+
+// Maps proxy routes (/api/maps/*) are hosted by server.ts on ekonails.onrender.com,
+// NOT on the WhatsApp/Telegram companion service (ekonails-app.onrender.com).
+const DEFAULT_MAPS_PROXY_ORIGIN = 'https://ekonails.onrender.com';
 
 export interface PlaceSuggestion {
   id: string;
@@ -95,22 +98,36 @@ function writeGeocodeLsCache(key: string, result: GeocodedWaypointResult): void 
 }
 
 function getMapsProxyUrls(path: string): string[] {
-  const urls: string[] = [path];
+  const urls: string[] = [];
   const envBase = (
+    (import.meta.env.VITE_MAPS_API_BASE_URL as string | undefined) ||
     (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
-    (import.meta.env.VITE_BACKEND_URL as string | undefined) ||
     ''
   )
     .trim()
     .replace(/\/+$/, '');
-  const remoteBase = envBase || DEFAULT_BACKEND_API_URL;
+  const remoteBase = envBase || DEFAULT_MAPS_PROXY_ORIGIN;
+
   if (typeof window !== 'undefined') {
     const origin = window.location.origin.replace(/\/+$/, '');
+    const isCapacitorOrigin =
+      origin === 'capacitor://localhost' ||
+      origin === 'http://localhost' ||
+      origin === 'https://localhost';
+    if (!isCapacitorOrigin) {
+      urls.push(path);
+    }
     if (remoteBase && remoteBase !== origin) {
       urls.push(`${remoteBase}${path}`);
     }
-  } else if (remoteBase) {
-    urls.push(`${remoteBase}${path}`);
+    if (urls.length === 0) {
+      urls.push(path);
+    }
+  } else {
+    urls.push(path);
+    if (remoteBase) {
+      urls.push(`${remoteBase}${path}`);
+    }
   }
   return urls;
 }
@@ -989,14 +1006,22 @@ export async function checkMapsApiStatus(): Promise<boolean> {
   if (isClientMapsKeyConfigured(clientKey)) {
     return true;
   }
-  try {
-    const res = await fetch('/api/maps/status');
-    if (!res.ok) return false;
-    const data = (await res.json()) as { configured?: boolean };
-    return Boolean(data.configured);
-  } catch {
-    return false;
+  const urls = getMapsProxyUrls('/api/maps/status');
+  for (const url of urls) {
+    try {
+      const res = await fetchWithTimeout(url, { method: 'GET' }, 3500);
+      if (!res.ok) continue;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) continue;
+      const data = (await res.json()) as { configured?: boolean };
+      if (typeof data.configured === 'boolean') {
+        return data.configured;
+      }
+    } catch {
+      // Try next candidate URL
+    }
   }
+  return false;
 }
 
 async function fetchBrowserGooglePlacesAutocomplete(params: {

@@ -28,12 +28,10 @@ const SUPER_ADMIN_EMAIL = (process.env.SUPER_ADMIN_EMAIL || 'sarkmmg@gmail.com')
 
 function loadFirebaseServerMeta(): { projectId: string; databaseId: string } {
   let fileProjectId = '';
-  let fileDbId = '';
   try {
     const raw = fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    const parsed = JSON.parse(raw) as { projectId?: string };
     fileProjectId = String(parsed.projectId || '').trim();
-    fileDbId = String(parsed.firestoreDatabaseId || '').trim();
   } catch {
     // Optional fallback file
   }
@@ -43,13 +41,20 @@ function loadFirebaseServerMeta(): { projectId: string; databaseId: string } {
   const databaseId =
     String(
       process.env.FIRESTORE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || ''
-    ).trim() ||
-    fileDbId ||
-    '(default)';
+    ).trim() || '(default)';
   return { projectId, databaseId };
 }
 
 const FIREBASE_META = loadFirebaseServerMeta();
+
+// Express 4 async route/middleware safety wrapper (forwards rejections to global error handler)
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown> | unknown
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -284,7 +289,7 @@ async function isVerifiedAdminUser(user: VerifiedFirebaseUser): Promise<boolean>
   }
 }
 
-async function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
+const requireAdminAuth = asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
   const user = await verifyFirebaseIdToken(req);
   if (!user || !(await isVerifiedAdminUser(user))) {
     return res.status(401).json({
@@ -292,7 +297,7 @@ async function requireAdminAuth(req: Request, res: Response, next: NextFunction)
     });
   }
   return next();
-}
+});
 
 function requireAllowedPublicOrigin(req: Request, res: Response, next: NextFunction) {
   if (process.env.NODE_ENV !== 'production') return next();
@@ -476,7 +481,7 @@ app.get('/api/maps/status', (_req, res) => {
  * Server-side proxy for Google Maps Places API (New) Autocomplete.
  * Avoids browser CORS restrictions (CF1) and enforces field mask + solution attribution.
  */
-app.post('/api/maps/autocomplete', mapsProxyLimiter, requireAllowedPublicOrigin, async (req, res) => {
+app.post('/api/maps/autocomplete', mapsProxyLimiter, requireAllowedPublicOrigin, asyncHandler(async (req, res) => {
   const apiKey = getMapsApiKey();
   if (!apiKey) {
     return res.json({ configured: false, predictions: [] });
@@ -574,13 +579,13 @@ app.post('/api/maps/autocomplete', mapsProxyLimiter, requireAllowedPublicOrigin,
       predictions: [],
     });
   }
-});
+}));
 
 /**
  * Server-side proxy for Google Maps Places API (New) Place Details.
  * Extracts street, city, district, and coordinates from a selected Place ID using the same sessionToken.
  */
-app.post('/api/maps/place-details', mapsProxyLimiter, requireAllowedPublicOrigin, async (req, res) => {
+app.post('/api/maps/place-details', mapsProxyLimiter, requireAllowedPublicOrigin, asyncHandler(async (req, res) => {
   const apiKey = getMapsApiKey();
   if (!apiKey) {
     return res.json({ configured: false, result: null });
@@ -666,13 +671,13 @@ app.post('/api/maps/place-details', mapsProxyLimiter, requireAllowedPublicOrigin
       result: null,
     });
   }
-});
+}));
 
 /**
  * Server-side proxy for Google Maps Routes API (v2:computeRoutes).
  * Computes real-time traffic-aware driving or transit distance & duration.
  */
-app.post('/api/maps/route', mapsProxyLimiter, requireAdminAuth, async (req, res) => {
+app.post('/api/maps/route', mapsProxyLimiter, requireAdminAuth, asyncHandler(async (req, res) => {
   const apiKey = getMapsApiKey();
   if (!apiKey) {
     return res.json({ configured: false, route: null });
@@ -775,12 +780,12 @@ app.post('/api/maps/route', mapsProxyLimiter, requireAdminAuth, async (req, res)
       route: null,
     });
   }
-});
+}));
 
 /**
  * Server-side proxy for Google Maps Reverse Geocoding (lat, lng -> Georgian address, district, city).
  */
-app.post('/api/maps/reverse-geocode', mapsProxyLimiter, requireAdminAuth, async (req, res) => {
+app.post('/api/maps/reverse-geocode', mapsProxyLimiter, requireAdminAuth, asyncHandler(async (req, res) => {
   const apiKey = getMapsApiKey();
   if (!apiKey) {
     return res.json({ configured: false, result: null });
@@ -801,13 +806,11 @@ app.post('/api/maps/reverse-geocode', mapsProxyLimiter, requireAdminAuth, async 
     return res.status(400).json({ configured: true, error: 'Invalid coordinates', result: null });
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
   try {
     const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(
       `${lat},${lng}`
     )}&language=ka&key=${encodeURIComponent(apiKey)}`;
-    const upstream = await fetch(url, { signal: controller.signal });
+    const upstream = await fetchWithTimeout(url, { method: 'GET' }, 6000);
     if (!upstream.ok) {
       return res.status(upstream.status).json({
         configured: true,
@@ -854,16 +857,14 @@ app.post('/api/maps/reverse-geocode', mapsProxyLimiter, requireAdminAuth, async 
       error: 'Reverse geocode request failed',
       result: null,
     });
-  } finally {
-    clearTimeout(timer);
   }
-});
+}));
 
 /**
  * Server-side Gemini AI Smart Notes Parser using @google/genai Interactions API.
  * Parses unstructured Georgian messages/notes into structured clients & appointments.
  */
-app.post('/api/parse-notes', adminAiLimiter, requireAdminAuth, async (req, res) => {
+app.post('/api/parse-notes', adminAiLimiter, requireAdminAuth, asyncHandler(async (req, res) => {
   const reqBody = safeReqBody(req);
   const text = typeof reqBody.text === 'string' ? reqBody.text : '';
   const todayIso = typeof reqBody.todayIso === 'string' ? reqBody.todayIso : undefined;
@@ -968,7 +969,7 @@ app.post('/api/parse-notes', adminAiLimiter, requireAdminAuth, async (req, res) 
           ? 'Gemini API-ის კრედიტები ამოიწურა (HTTP 402). შეამოწმეთ API გასაღები და ბალანსი AI Studio-ში (Settings > Secrets).'
           : `Gemini API შეცდომა: ${fallbackResult.detail}`,
   });
-});
+}));
 
 function parseJsonObjectLenient(rawText: string): Record<string, unknown> | null {
   const cleaned = (rawText || '')
@@ -1000,7 +1001,7 @@ function parseJsonObjectLenient(rawText: string): Record<string, unknown> | null
  * Receives real live app schedule/clients/services/analytics snapshot and returns
  * a concise Georgian answer plus structured actionable chips.
  */
-app.post('/api/assistant/chat', adminAiLimiter, requireAdminAuth, async (req, res) => {
+app.post('/api/assistant/chat', adminAiLimiter, requireAdminAuth, asyncHandler(async (req, res) => {
   const reqBody = safeReqBody(req);
   const message = typeof reqBody.message === 'string' ? reqBody.message : '';
   const history = Array.isArray(reqBody.history)
@@ -1117,7 +1118,7 @@ ${contextJson}`;
           ? 'Gemini API-ის კრედიტები ამოიწურა (HTTP 402). გთხოვთ შეამოწმოთ ბალანსი ან API გასაღები AI Studio-ში (Settings > Secrets).'
           : `AI ასისტენტი დროებით გადატვირთულია (HTTP ${httpStatus}). სცადეთ რამდენიმე წამში.`,
   });
-});
+}));
 
 /**
  * Server-side Public Website AI Consultant ("✨ ეკოს კონსულტანტი").
@@ -1127,7 +1128,7 @@ ${contextJson}`;
  */
 let publicAiBillingCooldownUntil = 0;
 
-app.post('/api/public-ai/chat', publicAiLimiter, requireAllowedPublicOrigin, async (req, res) => {
+app.post('/api/public-ai/chat', publicAiLimiter, requireAllowedPublicOrigin, asyncHandler(async (req, res) => {
   const reqBody = safeReqBody(req);
   const message = typeof reqBody.message === 'string' ? reqBody.message : '';
   const history = Array.isArray(reqBody.history)
@@ -1430,6 +1431,17 @@ app.post('/api/public-ai/chat', publicAiLimiter, requireAllowedPublicOrigin, asy
       reason: diagReason,
     },
   });
+}));
+
+// Global Express 4 error middleware (catches unhandled asyncHandler rejections cleanly)
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const safeMsg = (err instanceof Error ? err.message : String(err || 'unknown')).replace(
+    /key=[^&\s]+/gi,
+    'key=[REDACTED]'
+  );
+  console.error('[EkoNailsServer] Unhandled Express error:', safeMsg);
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'სერვერის შიდა შეცდომა.' });
 });
 
 async function startServer() {

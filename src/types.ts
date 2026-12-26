@@ -246,6 +246,7 @@ export interface ConfirmDialogConfig {
   cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
+  onCancel?: () => void | Promise<void>;
 }
 
 export type AssistantActionType =
