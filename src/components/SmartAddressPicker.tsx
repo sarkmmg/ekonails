@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   Check,
+  Copy,
   Crosshair,
   Loader2,
   Map as MapIcon,
@@ -23,6 +24,11 @@ import {
   resolvePlaceAddressComponents,
   reverseGeocodeCoords,
 } from '../services/routing';
+import {
+  formatCompactPlusCodeForCoords,
+  parsePlusCodeFromText,
+  resolveGeorgiaCityFromText,
+} from '../utils/plusCode';
 import { filterCities, filterDistricts, filterStreets, resolveLocationCoords } from '../utils/scheduling';
 import { LocationAutocompleteInput } from './CommonUI';
 
@@ -116,6 +122,12 @@ export function extractCoordsFromText(raw: string): { lat: number; lng: number }
     const lat = Number(plainMatch[1]);
     const lng = Number(plainMatch[2]);
     if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 5. Offline Google Plus Code (full or short + city, e.g. "8HH6PRJH+WC2", "PRJH+WC2 თბილისი")
+  const plusCode = parsePlusCodeFromText(text);
+  if (plusCode && isValidLatLng(plusCode.lat, plusCode.lng)) {
+    return { lat: plusCode.lat, lng: plusCode.lng };
   }
 
   return null;
@@ -352,16 +364,38 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
     );
   };
 
+  const [copiedPlusCode, setCopiedPlusCode] = useState(false);
+
   const handleApplyCoordPaste = () => {
     const parsed = extractCoordsFromText(coordInput);
     if (!parsed) {
-      setGeoError('კოორდინატები ვერ ამოიცნო. მაგ.: 41.7151, 44.8271 ან Google Maps ბმული.');
+      setGeoError(
+        'კოორდინატები ან Plus Code ვერ ამოიცნო. მაგ.: 41.7151, 44.8271, PRJH+WC2 თბილისი ან Google Maps ბმული.'
+      );
       return;
     }
     setGeoError(null);
     setCenter(parsed);
     setZoom(16);
     setCoordInput('');
+  };
+
+  const centerPlusCode = useMemo(
+    () => formatCompactPlusCodeForCoords(center.lat, center.lng, preview.city),
+    [center.lat, center.lng, preview.city]
+  );
+
+  const handleCopyModalPlusCode = () => {
+    if (!centerPlusCode || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    void navigator.clipboard
+      .writeText(centerPlusCode.label)
+      .then(() => {
+        setCopiedPlusCode(true);
+        window.setTimeout(() => setCopiedPlusCode(false), 1600);
+      })
+      .catch(() => {
+        // Ignore clipboard permission errors
+      });
   };
 
   if (!open || typeof document === 'undefined') return null;
@@ -425,7 +459,7 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {/* Coordinate / Google Maps link paste bar */}
+          {/* Coordinate / Plus Code / Google Maps link paste bar */}
           <div className="flex items-center gap-2">
             <input
               type="text"
@@ -446,7 +480,7 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
                   handleApplyCoordPaste();
                 }
               }}
-              placeholder="ჩასვით კოორდინატები (41.7151, 44.8271) ან Google Maps ბმული..."
+              placeholder="კოორდინატები, Plus Code (PRJH+WC2) ან Maps ბმული..."
               className={`flex-1 min-w-0 h-10 px-3 rounded-xl border text-xs outline-none ${
                 isPublic
                   ? 'border-[#DED5D0] dark:border-[#3D332E] bg-white dark:bg-[#251F1C] text-[#1E1B1E] dark:text-[#F5EFEA] focus:border-[#9E2A4A]'
@@ -561,11 +595,11 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
               </button>
             </div>
 
-            {/* Coords readout pill */}
-            <div className="pointer-events-none absolute left-2.5 bottom-2.5 rounded-lg bg-black/70 px-2.5 py-1 text-[10px] font-mono text-white">
+            {/* Coords readout pill positioned top-left so it never overlaps © OpenStreetMap on 360px screens */}
+            <div className="pointer-events-none absolute left-2 top-2 max-w-[calc(100%-60px)] truncate rounded-lg bg-black/75 px-2.5 py-1 text-[10px] font-mono text-white shadow-xs">
               {center.lat.toFixed(5)}, {center.lng.toFixed(5)}
             </div>
-            <div className="pointer-events-none absolute right-2.5 bottom-2.5 rounded-md bg-white/85 dark:bg-black/65 px-1.5 py-0.5 text-[9px] text-slate-700 dark:text-slate-200">
+            <div className="pointer-events-none absolute right-2 bottom-2 rounded-md bg-white/85 dark:bg-black/65 px-1.5 py-0.5 text-[9px] text-slate-700 dark:text-slate-200">
               © OpenStreetMap
             </div>
           </div>
@@ -599,22 +633,43 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
             <div className="text-sm font-bold leading-snug break-words">
               {preview.address || `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`}
             </div>
-            <div className="mt-0.5 text-xs opacity-80">
-              {[preview.city, preview.district].filter(Boolean).join(', ') || 'საქართველო'}
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs opacity-80">
+              <span>
+                {[preview.city, preview.district].filter(Boolean).join(', ') || 'საქართველო'}
+              </span>
+              {centerPlusCode && (
+                <button
+                  type="button"
+                  onClick={handleCopyModalPlusCode}
+                  title="Plus Code-ის კოპირება"
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-mono font-semibold border cursor-pointer transition-colors ${
+                    isPublic
+                      ? 'border-[#E8D5DB] dark:border-[#4A2E38] bg-white/80 dark:bg-[#1B1614] text-[#6B1D3A] dark:text-[#F4B6C9]'
+                      : 'border-outline bg-surface-card text-on-surface'
+                  }`}
+                >
+                  <span>{centerPlusCode.shortCode}</span>
+                  {copiedPlusCode ? (
+                    <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Copy className="w-3 h-3 opacity-70 shrink-0" />
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Footer */}
+        {/* Footer — 360px-safe single-line buttons without fixed height overflow */}
         <div
-          className={`flex items-center justify-end gap-2 px-4 py-3 border-t ${
+          className={`flex items-center gap-2 px-4 py-3 border-t ${
             isPublic ? 'border-[#EFE5E1] dark:border-[#322A26]' : 'border-outline'
           }`}
         >
           <button
             type="button"
             onClick={onClose}
-            className={`h-10 px-4 rounded-xl text-xs font-semibold cursor-pointer ${
+            className={`min-h-[44px] h-auto px-3.5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
               isPublic
                 ? 'border border-[#DED5D0] dark:border-[#3D332E] text-[#574E52] dark:text-[#C2B3AA]'
                 : 'bg-surface-variant text-on-surface'
@@ -634,14 +689,15 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
               });
               onClose();
             }}
-            className={`h-10 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
+            className={`flex-1 min-w-0 min-h-[44px] h-auto px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm ${
               isPublic
                 ? 'bg-[#9E2A4A] hover:bg-[#84203C] text-white'
                 : 'bg-primary-deep text-on-primary-deep hover:opacity-95'
             }`}
           >
-            <Check className="w-4 h-4" />
-            <span>ამ წერტილის არჩევა</span>
+            <Check className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">წერტილის არჩევა</span>
+            <span className="hidden sm:inline">ამ წერტილის არჩევა</span>
           </button>
         </div>
       </div>
@@ -670,7 +726,17 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
   const [mapOpen, setMapOpen] = useState(false);
   const [resolvingPaste, setResolvingPaste] = useState(false);
   const [statusHint, setStatusHint] = useState<string | null>(null);
+  const [activeCoords, setActiveCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [copiedInlinePlusCode, setCopiedInlinePlusCode] = useState(false);
   const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  const plusCodeFallbackRef = useMemo(() => {
+    const matchedCity = resolveGeorgiaCityFromText(city);
+    if (matchedCity) {
+      return { lat: matchedCity.lat, lng: matchedCity.lng, cityName: matchedCity.name };
+    }
+    return { lat: TBILISI_CENTER.lat, lng: TBILISI_CENTER.lng, cityName: 'თბილისი' };
+  }, [city]);
 
   const localStreetSuggestions = useMemo<PlaceSuggestion[]>(() => {
     const primary = filterStreets(city, district, address);
@@ -678,6 +744,21 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
       primary.length > 0 || !address.trim() ? primary : filterStreets('', '', address);
     const seen = new Set<string>();
     const combined: PlaceSuggestion[] = [];
+
+    const parsedPlusCode = parsePlusCodeFromText(address, plusCodeFallbackRef);
+    if (parsedPlusCode && isValidLatLng(parsedPlusCode.lat, parsedPlusCode.lng)) {
+      seen.add(parsedPlusCode.displayLabel.toLowerCase());
+      combined.push({
+        id: `pluscode-${parsedPlusCode.fullCode}`,
+        mainText: parsedPlusCode.displayLabel,
+        secondaryText: `${parsedPlusCode.lat.toFixed(5)}, ${parsedPlusCode.lng.toFixed(5)} · Plus Code`,
+        source: 'offline' as const,
+        city: parsedPlusCode.cityName || plusCodeFallbackRef.cityName || 'თბილისი',
+        district: '',
+        lat: parsedPlusCode.lat,
+        lng: parsedPlusCode.lng,
+      });
+    }
 
     for (const extra of extraLocalSuggestions) {
       const key = extra.mainText.trim().toLowerCase();
@@ -703,7 +784,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
     }
 
     return combined.slice(0, 14);
-  }, [address, city, district, extraLocalSuggestions]);
+  }, [address, city, district, extraLocalSuggestions, plusCodeFallbackRef]);
 
   const citySuggestions = useMemo<PlaceSuggestion[]>(
     () =>
@@ -735,22 +816,32 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
   );
 
   const handleCoordResolution = useCallback(
-    async (coords: { lat: number; lng: number }) => {
+    async (
+      coords: { lat: number; lng: number },
+      opts?: { fallbackAddress?: string; fallbackCity?: string }
+    ) => {
       setResolvingPaste(true);
       setStatusHint(null);
       try {
         const res = await reverseGeocodeCoords(coords.lat, coords.lng);
         lastCoordsRef.current = coords;
+        setActiveCoords(coords);
+        const resolvedCity = res.city || opts?.fallbackCity || city || 'თბილისი';
+        const resolvedDistrict = res.district || district;
+        const resolvedAddress =
+          res.address ||
+          opts?.fallbackAddress ||
+          `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
         onChange({
-          address: res.address || `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`,
-          city: res.city || city || 'თბილისი',
-          district: res.district || district,
+          address: resolvedAddress,
+          city: resolvedCity,
+          district: resolvedDistrict,
           lat: coords.lat,
           lng: coords.lng,
         });
         setStatusHint(
-          res.city || res.district
-            ? `📍 ამოიცნო: ${[res.city, res.district].filter(Boolean).join(', ')}`
+          resolvedCity || resolvedDistrict
+            ? `📍 ამოიცნო: ${[resolvedCity, resolvedDistrict].filter(Boolean).join(', ')}`
             : '📍 კოორდინატები ჩასმულია'
         );
       } finally {
@@ -762,10 +853,29 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
 
   const handleAddressTextChange = (nextVal: string) => {
     setStatusHint(null);
+    const parsedPlusCode = parsePlusCodeFromText(nextVal, plusCodeFallbackRef);
+    if (parsedPlusCode && isValidLatLng(parsedPlusCode.lat, parsedPlusCode.lng)) {
+      const coords = { lat: parsedPlusCode.lat, lng: parsedPlusCode.lng };
+      lastCoordsRef.current = coords;
+      setActiveCoords(coords);
+      onChange({
+        address: nextVal,
+        city: parsedPlusCode.cityName || city || 'თბილისი',
+        district,
+        lat: coords.lat,
+        lng: coords.lng,
+      });
+      setStatusHint(
+        `📍 Plus Code: ${parsedPlusCode.displayLabel} (${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)})`
+      );
+      return;
+    }
+
     const detected = extractCoordsFromText(nextVal);
     if (detected) {
       // Immediately keep text responsive while reverse geocoding fills clean Georgian street/city/district
       lastCoordsRef.current = detected;
+      setActiveCoords(detected);
       onChange({
         address: nextVal,
         city,
@@ -777,6 +887,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
       return;
     }
     lastCoordsRef.current = null;
+    setActiveCoords(null);
     onChange({
       address: nextVal,
       city,
@@ -790,6 +901,30 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
     setStatusHint(null);
     // Clear previous coordinates immediately so stale coords never survive a new address selection
     lastCoordsRef.current = null;
+    setActiveCoords(null);
+
+    if (
+      item.id.startsWith('pluscode-') &&
+      typeof item.lat === 'number' &&
+      typeof item.lng === 'number' &&
+      isValidLatLng(item.lat, item.lng)
+    ) {
+      const coords = { lat: item.lat, lng: item.lng };
+      lastCoordsRef.current = coords;
+      setActiveCoords(coords);
+      onChange({
+        address: item.mainText,
+        city: item.city || city || 'თბილისი',
+        district: '',
+        lat: coords.lat,
+        lng: coords.lng,
+      });
+      await handleCoordResolution(coords, {
+        fallbackAddress: item.mainText,
+        fallbackCity: item.city,
+      });
+      return;
+    }
 
     const immediate = extractCityDistrictFromSuggestion(item, address);
     const hasImmediateCoords =
@@ -798,6 +933,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
       isValidLatLng(immediate.lat, immediate.lng);
     if (hasImmediateCoords) {
       lastCoordsRef.current = { lat: immediate.lat!, lng: immediate.lng! };
+      setActiveCoords({ lat: immediate.lat!, lng: immediate.lng! });
     }
 
     const nextImmediateCity = immediate.city || city || 'თბილისი';
@@ -1028,16 +1164,57 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
           variant={variant}
         />
 
-        {(resolvingPaste || statusHint) && (
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-            {resolvingPaste ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                <span>მისამართის ამოცნობა კოორდინატებით...</span>
-              </>
-            ) : (
-              <span>{statusHint}</span>
-            )}
+        {(resolvingPaste || statusHint || activeCoords) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {resolvingPaste ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  <span>მისამართის ამოცნობა კოორდინატებით...</span>
+                </>
+              ) : statusHint ? (
+                <span className="truncate">{statusHint}</span>
+              ) : null}
+            </div>
+            {activeCoords &&
+              (() => {
+                const compactPlus = formatCompactPlusCodeForCoords(
+                  activeCoords.lat,
+                  activeCoords.lng,
+                  city
+                );
+                if (!compactPlus) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+                      void navigator.clipboard
+                        .writeText(compactPlus.label)
+                        .then(() => {
+                          setCopiedInlinePlusCode(true);
+                          window.setTimeout(() => setCopiedInlinePlusCode(false), 1600);
+                        })
+                        .catch(() => {
+                          // Ignore clipboard errors
+                        });
+                    }}
+                    title="Plus Code-ის კოპირება"
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-mono font-semibold border cursor-pointer shrink-0 transition-colors ${
+                      isPublic
+                        ? 'border-[#E8D5DB] dark:border-[#4A2E38] bg-[#FCF7F8] dark:bg-[#251F1C] text-[#6B1D3A] dark:text-[#F4B6C9]'
+                        : 'border-outline bg-surface-variant text-on-surface'
+                    }`}
+                  >
+                    <span>{compactPlus.shortCode}</span>
+                    {copiedInlinePlusCode ? (
+                      <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                    ) : (
+                      <Copy className="w-3 h-3 opacity-70 shrink-0" />
+                    )}
+                  </button>
+                );
+              })()}
           </div>
         )}
       </div>
@@ -1051,6 +1228,7 @@ export const SmartAddressPicker: React.FC<SmartAddressPickerProps> = ({
         onConfirm={(picked) => {
           if (typeof picked.lat === 'number' && typeof picked.lng === 'number') {
             lastCoordsRef.current = { lat: picked.lat, lng: picked.lng };
+            setActiveCoords({ lat: picked.lat, lng: picked.lng });
           }
           onChange(picked);
           setStatusHint(
