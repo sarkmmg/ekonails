@@ -48,7 +48,14 @@ const INLINE_FIXED_REGEX =
 
 const HAS_GEORGIAN_REGEX = /[\u10A0-\u10FF]/;
 
-const BRAND_LATIN_REGEX = /\bekonails?\b/gi;
+// Matches standalone "EkoNail" / "EkoNails" (including Georgian suffixes like "EkoNails-ის"),
+// while strictly skipping URLs, domains, repo slugs, and paths (e.g. ekonails-app.onrender.com, sarkmmg/ekonails).
+const BRAND_LATIN_SAFE_REGEX =
+  /(?<![a-zA-Z0-9_./:-])ekonails?(?![a-zA-Z0-9_./]|-[a-zA-Z0-9_])/gi;
+
+function replaceBrandNameSafely(text: string): string {
+  return text.replace(BRAND_LATIN_SAFE_REGEX, 'ეკოNail');
+}
 
 function stripMarkdownDecorators(text: string): string {
   return text
@@ -77,7 +84,7 @@ export function normalizeReleaseTitle(
     return `ეკოNail v${cleanVer}`;
   }
 
-  let normalized = trimmed.replace(BRAND_LATIN_REGEX, 'ეკოNail');
+  let normalized = replaceBrandNameSafely(trimmed);
 
   // If title is only a bare version/tag like "v1.0.35" or "Release v1.0.35", brand it as "ეკოNail v1.0.35"
   if (/^(?:release\s+)?v?\d+\.\d+(?:\.\d+)?$/i.test(normalized)) {
@@ -98,18 +105,20 @@ export function normalizeReleaseTitle(
 /**
  * Converts English or technical GitHub commit notes (e.g. `Update android-release.yml`,
  * `Add files via upload`, `Rename ...`, `Merge pull request ...`) into natural Georgian,
- * while preserving authentic Georgian notes and normalizing `EkoNails` → `ეკოNail`.
+ * while preserving authentic Georgian notes and normalizing standalone `EkoNails` → `ეკოNail`
+ * without ever mangling URLs, domains, repo names, or file paths.
  */
 export function humanizeReleaseLineToGeorgian(line: string): string {
-  const cleaned = stripMarkdownDecorators(line).replace(BRAND_LATIN_REGEX, 'ეკოNail').trim();
-  if (!cleaned) return '';
+  const stripped = stripMarkdownDecorators(line).trim();
+  if (!stripped) return '';
 
-  // Already Georgian: return as-is with normalized brand name
-  if (HAS_GEORGIAN_REGEX.test(cleaned)) {
-    return cleaned;
+  // Check Georgian presence BEFORE brand normalization so English lines containing
+  // "EkoNails" are not misclassified as Georgian after brand replacement.
+  if (HAS_GEORGIAN_REGEX.test(stripped)) {
+    return replaceBrandNameSafely(stripped);
   }
 
-  const lower = cleaned.toLowerCase();
+  const lower = stripped.toLowerCase();
 
   // CI / workflow / build / Android release pipeline commits
   if (

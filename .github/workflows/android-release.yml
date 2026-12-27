@@ -44,6 +44,9 @@ jobs:
           CLEAN_VERSION="${TAG#v}"
           VERSION_CODE=$((100 + RUN_NUMBER))
           COMMIT_MSG=$(git log -1 --pretty=%s | tr '\r\n' ' ')
+          if ! printf '%s' "$COMMIT_MSG" | grep -Pq '[\x{10A0}-\x{10FF}]'; then
+            COMMIT_MSG="აპლიკაციის გაუმჯობესება და ხარვეზების გასწორება"
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "clean=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"

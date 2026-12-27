@@ -92,3 +92,24 @@ test('formats Georgian release dates and normalizes version strings', () => {
   assert.equal(normalizeVersion('v2.4.1'), '2.4.1');
   assert.equal(normalizeVersion('1.0.0'), '1.0.0');
 });
+
+test('never mangles URLs, domains, or repo slugs when normalizing EkoNails brand name', () => {
+  const georgianWithUrls = parseReleaseNotes(`
+### 🔄 ცვლილებები
+- AI პროქსი გადაერთო ekonails-app.onrender.com სერვერზე (sarkmmg/ekonails) და EkoNails-ის აპში
+- საიტი: https://ekonails.onrender.com/api/assistant/status
+`);
+  assert.deepEqual(georgianWithUrls.changed, [
+    'AI პროქსი გადაერთო ekonails-app.onrender.com სერვერზე (sarkmmg/ekonails) და ეკოNail-ის აპში',
+    'საიტი: https://ekonails.onrender.com/api/assistant/status',
+  ]);
+
+  // Pure English commit line mentioning ekonails-app.onrender.com must be humanized to Georgian (not leaked in English)
+  const englishWithUrl = parseReleaseNotes(`
+### 🔄 ცვლილებები
+- Point AI assistant and selfDiagnostics proxy to ekonails-app.onrender.com
+`);
+  assert.deepEqual(englishWithUrl.changed, [
+    'აპლიკაციის ოპტიმიზაცია და ვიზუალური განახლება',
+  ]);
+});
